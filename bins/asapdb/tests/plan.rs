@@ -90,16 +90,19 @@ fn explain_takes_its_threads_from_the_settings() {
     let explain = ["explain", "--plan", arg(&plan), "--cores", "16"];
     let (defaults, _) = exits_with(0, &explain);
     assert!(
-        defaults.contains("ingest: shards 4, close-time workers 4"),
+        defaults.contains("ingestion: 4 ingest threads, 4 precompute threads"),
         "{defaults}"
     );
     let settings = ["--config", arg(&config), "--set", "threads.query=5"];
     let (configured, _) = exits_with(0, &[&explain[..], &settings].concat());
     assert!(
-        configured.contains("ingest: shards 3, close-time workers 2"),
+        configured.contains("ingestion: 3 ingest threads, 2 precompute threads"),
         "{configured}"
     );
-    assert!(configured.contains("query: workers 5"), "{configured}");
+    assert!(
+        configured.contains("queries: 5 query threads"),
+        "{configured}"
+    );
     assert_ne!(
         exits_with(
             0,

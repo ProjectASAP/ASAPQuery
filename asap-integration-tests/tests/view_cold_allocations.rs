@@ -95,7 +95,7 @@ fn data_plane(
         // Tiered: nothing cached, every window read from its (sealed,
         // mapped) segment; one window per segment.
         view_cache_max_bytes: tiered.then_some(0),
-        view_cache_idle_ms: (!tiered).then_some(0),
+        view_cache_retention_period_ms: (!tiered).then_some(0),
         view_segment_ms: if tiered {
             10_000
         } else {

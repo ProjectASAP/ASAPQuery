@@ -26,16 +26,19 @@ mod reference;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// On SIGTERM or SIGINT, how long the shutdown may take in all: the
-    /// refreshed windows still queued are written and synced, then the
-    /// servers finish the requests in flight. Past it the server exits
-    /// anyway, with status 1 if windows were left unwritten.
+    /// When you stop the server (SIGTERM or SIGINT), it first finishes its
+    /// work: it writes its last windows to disk, it sends to the existing
+    /// database the writes that it accepted but has not sent yet, and it
+    /// answers the requests in progress. This setting is the longest time, in
+    /// seconds, that this may take. Windows and writes that are left then are
+    /// lost; the log says how many, and the server exits with status 1. Raise
+    /// it when that happens; stopping the server can then take longer.
     pub shutdown_timeout_seconds: u64,
     pub log: LogSettings,
     pub planning: PlanningSettings,
     pub listen: ListenSettings,
-    /// Where data comes from, one entry per source, each with its `type`.
-    /// The server accepts data from these sources only.
+    /// The ways in which samples reach AsapDB, one entry per source, each with
+    /// its `type`. AsapDB accepts samples from these sources only.
     pub data_sources: Vec<DataSource>,
     pub existing_database: Option<ExistingDatabase>,
     pub ingest: IngestSettings,
@@ -65,13 +68,15 @@ impl Default for Settings {
     }
 }
 
-/// The server's log.
+/// What the server writes to its log.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct LogSettings {
-    /// The least severe messages logged: `error`, `warn`, `info`, `debug` or
-    /// `trace`. The `RUST_LOG` environment variable overrides it.
+    /// How much the server logs: `error` (the least), `warn`, `info`, `debug`
+    /// or `trace` (the most). Use `debug` to investigate a problem; the log
+    /// then gets much larger. The environment variable `RUST_LOG` overrides
+    /// this setting.
     pub level: LogLevel,
 }
 
@@ -101,34 +106,48 @@ impl LogLevel {
     }
 }
 
-/// What the planner plans for, for `asapdb plan` and for a server given a
-/// workload.
+/// What the planner takes into account when it makes a plan. `asapdb plan` uses
+/// these settings, and so does a server that is given a workload.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct PlanningSettings {
-    /// The tables a SQL workload reads (a JSON file): a list of `{"name",
-    /// "time_column", "label_columns"}`, each a stored metric's samples.
+    /// Needed when the workload has SQL queries: a JSON file with the tables
+    /// that they read. It is a list such as `[{"name": "cpu_usage",
+    /// "time_column": "time", "label_columns": ["host"]}]`. Each table holds
+    /// the samples of the metric with the same name, and their values are in
+    /// the column `value`.
     pub sql_tables: Option<PathBuf>,
-    /// The deployment capabilities (a JSON file). A field the file leaves
-    /// out keeps what this server executes and keeps, as does no file.
+    /// A JSON file that says what the planner may use: whether AsapDB may keep
+    /// raw samples, which kinds of sketches it may keep, and parts of a plan
+    /// that you rule out. The
+    /// [format](../api-reference/formats/deployment-capabilities.md) lists the
+    /// fields. Without a file, or for a field that the file leaves out, the
+    /// planner may use all that this server can do. Set it to rule something
+    /// out; the plan can then cost more.
     pub deployment_capabilities: Option<PathBuf>,
-    /// The cost inputs (a JSON file): the cost model, the resource speed and
-    /// the measured operation costs. A field left out takes the planner's
-    /// default.
+    /// A JSON file with the prices by which the planner compares plans: the
+    /// price of CPU work, memory and disk, the speed of the machine, and the
+    /// measured time of each operation. Without a file, or for a field that the
+    /// file leaves out, the planner uses built-in values. Set it when you know
+    /// the prices or have measured the times on your own machine; you must
+    /// measure them again when the machine changes. The repository has files to
+    /// start from, in `tools/planner/dag-viewer/cost-inputs/`.
     pub cost_inputs: Option<PathBuf>,
-    /// Accept every query output regardless of its accuracy guarantee:
-    /// plans are compared on cost alone.
+    /// The planner normally accepts only a plan that is proven to meet the
+    /// accuracy target of every query. With `true`, the planner skips this
+    /// check and takes the cheapest plan. Set it when no plan meets the targets
+    /// and a rough answer is good enough; answers can then miss their targets.
     pub ignore_accuracy_guarantees: bool,
 }
 
-/// The addresses the server listens on.
+/// The address on which the server can be reached.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ListenSettings {
-    /// Address of every HTTP route: ingestion, the query APIs, status and
-    /// `/metrics`. `--listen` sets it.
+    /// The address and port of the server, for writes, queries, its status and
+    /// its metrics. `--listen` sets it.
     pub http: String,
 }
 
@@ -145,16 +164,18 @@ impl Default for ListenSettings {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DataSource {
-    /// Prometheus Remote Write, on `POST /api/v1/write`.
+    /// Prometheus sends its samples to `POST /api/v1/write` (Remote Write).
     PrometheusRemoteWrite {},
-    /// VictoriaMetrics' Remote Write, on `POST /api/v1/import`.
+    /// VictoriaMetrics sends its samples to `POST /api/v1/import` (its own
+    /// Remote Write).
     #[serde(rename = "victoriametrics_remote_write")]
     VictoriaMetricsRemoteWrite {},
-    /// OTLP metrics, on `POST /v1/metrics` and optionally over gRPC.
+    /// OpenTelemetry senders send their metrics to `POST /v1/metrics` (OTLP
+    /// over HTTP) and, if you set `grpc_listen`, over gRPC.
     Otlp(OtlpSource),
-    /// A CSV or JSON-lines file, read once at startup after the plan is
-    /// ready. The server answers queries meanwhile; a row that does not
-    /// parse stops it.
+    /// AsapDB reads the samples from a CSV or JSON-lines file, once, when the
+    /// server starts. The server already answers queries while it reads. A row
+    /// that AsapDB cannot read stops the server.
     File(FileSource),
 }
 
@@ -175,16 +196,18 @@ impl DataSource {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct OtlpSource {
-    /// Also accept OTLP over gRPC on this address (`0.0.0.0:4317` by
-    /// convention).
+    /// The address on which AsapDB also accepts OTLP over gRPC, usually
+    /// `0.0.0.0:4317`. Default: no gRPC.
     pub grpc_listen: Option<String>,
-    /// OTLP resource attributes, by their OTLP names, that are labels of
-    /// every series of their resource, as Prometheus'
-    /// `otlp.promote_resource_attributes`. With `--collector-views`, that
-    /// file's list is used, and this one, if given, must name the same
-    /// attributes. Without either, a resource gives only `job` (from
-    /// `service.namespace` and `service.name`) and `instance` (from
-    /// `service.instance.id`).
+    /// An OpenTelemetry sender describes itself with resource attributes, such
+    /// as `service.name` or `k8s.namespace.name`. By default, AsapDB uses only
+    /// three of them, as the labels `job` (from `service.namespace` and
+    /// `service.name`) and `instance` (from `service.instance.id`). The
+    /// attributes that you list here become labels of every series too. Set it
+    /// when your queries filter or group by such an attribute; there can then
+    /// be more series, which take more memory. With `--collector-views`, AsapDB
+    /// takes the list from that file, and the server does not start if you give
+    /// a different list here.
     pub promote_resource_attributes: Vec<String>,
 }
 
@@ -196,41 +219,46 @@ const FILE_BATCH_ROWS: usize = 1000;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FileSource {
-    /// The file.
+    /// The file to read.
     pub path: PathBuf,
-    /// `csv` (a header row naming the columns) or `json` (one JSON object
-    /// per line).
+    /// `csv`: the first row names the columns. `json`: each line is one JSON
+    /// object.
     #[serde(default)]
     pub format: FileFormat,
-    /// Every sample's metric name.
+    /// The name of the metric that all samples of the file belong to.
     pub metric: String,
-    /// The column holding each row's value.
+    /// The column with the value of each sample.
     pub value_column: String,
-    /// The columns that are labels.
+    /// The columns that become labels.
     #[serde(default)]
     pub label_columns: Vec<String>,
-    /// The column holding each row's timestamp: integer milliseconds (CSV),
-    /// or an integer or `YYYY-MM-DD HH:MM:SS` UTC time in `timestamp_unit`
-    /// (JSON, which requires it). A CSV row without one is at
-    /// `start_ts_ms + row * ts_step_ms`.
+    /// The column with the time of each row. In a CSV file, a time is a whole
+    /// number of milliseconds. In a JSON file, it is a whole number in
+    /// `timestamp_unit` or a UTC time such as `2026-01-31 12:00:00`. A JSON
+    /// file needs this setting. For a CSV file without such a column, set
+    /// `time_between_rows_ms`.
     #[serde(default)]
     pub timestamp_column: Option<String>,
-    /// JSON only: `seconds` (the default) or `millis`.
+    /// JSON only: the unit of times given as numbers, `seconds` (the default)
+    /// or `milliseconds`.
     #[serde(default)]
     pub timestamp_unit: Option<TimestampUnit>,
-    /// CSV without a timestamp column: the first row's timestamp (ms), by
-    /// default 0.
+    /// CSV without `timestamp_column` only: the time of the first row, as Unix
+    /// time in milliseconds. Default: 0.
     #[serde(default)]
-    pub start_ts_ms: Option<i64>,
-    /// CSV without a timestamp column: milliseconds between rows.
+    pub first_row_time_ms: Option<i64>,
+    /// CSV without `timestamp_column` only, and required there: the time
+    /// between one row and the next, in milliseconds.
     #[serde(default)]
-    pub ts_step_ms: Option<i64>,
-    /// Once the file is read, raise the event-time barrier to its newest
-    /// sample, so every window ending by then is refreshed at once. Only
-    /// when the file is the only source: the barrier makes any other sample
-    /// at or before it late.
+    pub time_between_rows_ms: Option<i64>,
+    /// After the last window's end, AsapDB normally waits for late samples
+    /// before it computes the window. With `true`, AsapDB does not wait: once
+    /// it has read the file, it computes every window up to the newest sample
+    /// in it. Set it when the file holds all the data. It needs the file to be
+    /// the only data source, because samples of other sources would then count
+    /// as late.
     #[serde(default)]
-    pub advance_watermark: bool,
+    pub close_windows_at_end: bool,
 }
 
 /// The `file` data source's `format`.
@@ -249,17 +277,17 @@ pub enum FileFormat {
 #[serde(rename_all = "lowercase")]
 pub enum TimestampUnit {
     Seconds,
-    Millis,
+    Milliseconds,
 }
 
 impl FileSource {
-    /// The file as the file adapter reads it; `Err` for keys that do not fit
-    /// together.
-    pub fn source(&self) -> anyhow::Result<asap_ingest_file::FileSource> {
+    /// The file adapter's description of the file; `Err` for keys that do not
+    /// fit together.
+    pub fn adapter_source(&self) -> anyhow::Result<asap_ingest_file::FileSource> {
         use asap_ingest_file::{CsvTimestamps, FileFormat as Format, TimestampUnit as Unit};
         for (key, is_set) in [
-            ("start_ts_ms", self.start_ts_ms.is_some()),
-            ("ts_step_ms", self.ts_step_ms.is_some()),
+            ("first_row_time_ms", self.first_row_time_ms.is_some()),
+            ("time_between_rows_ms", self.time_between_rows_ms.is_some()),
         ] {
             anyhow::ensure!(
                 !is_set || self.timestamp_column.is_none(),
@@ -275,17 +303,17 @@ impl FileSource {
             },
             (FileFormat::Csv, None) => Format::Csv {
                 timestamps: CsvTimestamps::Synthesized {
-                    start_ms: self.start_ts_ms.unwrap_or(0),
+                    start_ms: self.first_row_time_ms.unwrap_or(0),
                     step_ms: self
-                        .ts_step_ms
-                        .context("`ts_step_ms` is required without `timestamp_column`")?,
+                        .time_between_rows_ms
+                        .context("`time_between_rows_ms` is required without `timestamp_column`")?,
                 },
             },
             (FileFormat::Json, Some(timestamp_col)) => Format::JsonLines {
                 timestamp_col,
                 timestamp_unit: match self.timestamp_unit {
                     None | Some(TimestampUnit::Seconds) => Unit::Seconds,
-                    Some(TimestampUnit::Millis) => Unit::Millis,
+                    Some(TimestampUnit::Milliseconds) => Unit::Millis,
                 },
             },
             (FileFormat::Json, None) => {
@@ -303,41 +331,53 @@ impl FileSource {
     }
 }
 
-/// The database AsapDB sits in front of. It answers the queries the plan
-/// does not answer and, unless it is ClickHouse, every other request AsapDB
-/// does not serve, such as `/api/v1/labels`. Without one, they are refused.
+/// The database that AsapDB runs in front of. AsapDB passes the queries that
+/// its plan does not answer on to this database. Unless the database is
+/// ClickHouse, AsapDB also passes on every other request that it does not serve
+/// itself, such as `/api/v1/labels`. Without this group, AsapDB refuses them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExistingDatabase {
-    /// `prometheus` or `victoriametrics` for PromQL queries, `clickhouse`
-    /// for SQL queries.
+    /// `prometheus` or `victoriametrics` for PromQL queries, `clickhouse` for
+    /// SQL queries.
     #[serde(rename = "type")]
     pub database_type: DatabaseType,
-    /// Its base URL; for ClickHouse, that of its HTTP interface.
+    /// The base URL of the database, for example `http://prometheus:9090`. For
+    /// ClickHouse, the URL of its HTTP interface.
     pub url: String,
-    /// Required. The database your data sources send samples to: `asapdb`,
-    /// which writes them to the existing database, or `existing_database`,
-    /// which sends AsapDB a copy. `asapdb` needs type `victoriametrics`,
-    /// and `prometheus_remote_write` as the only data source.
-    #[serde(default)]
+    /// Where your senders send their samples. `existing_database`: to the
+    /// existing database, which sends AsapDB a copy. Choose this when that
+    /// database already receives the samples. `asapdb`: to AsapDB, which also
+    /// writes them to the existing database. Choose this when your senders can
+    /// send to one address only. It needs the type `victoriametrics`, and
+    /// `prometheus_remote_write` as the only data source.
+    #[cfg_attr(test, schemars(required))]
     pub ingest_through: Option<IngestThrough>,
-    /// Seconds a request sent to it may take before it fails with 502.
+    /// How long, in seconds, a request that AsapDB passes on to the existing
+    /// database may take. After that, the request fails, normally with 502.
+    /// Raise it when slow queries fail with 502; a client then waits longer
+    /// when the database hangs.
     #[serde(default = "default_existing_database_timeout_seconds")]
     pub timeout_seconds: u64,
-    /// `clickhouse` only: the database the queries run in, by default
-    /// `default`.
+    /// `clickhouse` only: the ClickHouse database in which the queries run.
+    /// Default: `default`.
     #[serde(default)]
     pub database: Option<String>,
-    /// `ingest_through: asapdb` only: bytes of write requests waiting to be
-    /// written to it beyond which AsapDB answers writes with 503, by default
-    /// 268435456.
+    /// Only with `ingest_through: asapdb`. AsapDB keeps samples in memory until
+    /// the existing database takes them. This setting limits that memory. At
+    /// the limit, AsapDB answers new writes with 503. Default: 268435456 (256
+    /// MiB). Raise it when writes get 503 while the existing database is slow
+    /// or down for a short time; the waiting samples take more memory, and more
+    /// of them are lost if AsapDB is killed.
     #[serde(default)]
     pub write_queue_max_bytes: Option<u64>,
-    /// `ingest_through: asapdb` only: write requests sent to it at once, by
-    /// default 4.
+    /// Only with `ingest_through: asapdb`: how many write requests AsapDB sends
+    /// to the existing database at the same time. Default: 4. Raise it when the
+    /// metric `asap_raw_forward_queued_bytes` keeps growing while the existing
+    /// database is not busy; that database then has more work at once.
     #[serde(default)]
-    pub write_concurrency: Option<usize>,
+    pub max_concurrent_writes: Option<usize>,
 }
 
 /// `existing_database.type`'s values.
@@ -376,7 +416,7 @@ impl ExistingDatabase {
             timeout_seconds: default_existing_database_timeout_seconds(),
             database: None,
             write_queue_max_bytes: None,
-            write_concurrency: None,
+            max_concurrent_writes: None,
         }
     }
 
@@ -384,7 +424,7 @@ impl ExistingDatabase {
         Duration::from_secs(self.timeout_seconds)
     }
 
-    /// How accepted writes reach it; `None` when AsapDB writes nothing to
+    /// How accepted writes reach it; `None` when AsapDB writes no samples to
     /// it.
     pub(crate) fn writes(&self) -> Option<RawForwardOptions> {
         if self.ingest_through != Some(IngestThrough::AsapDB) {
@@ -395,17 +435,17 @@ impl ExistingDatabase {
             max_queued_bytes: self
                 .write_queue_max_bytes
                 .unwrap_or(defaults.max_queued_bytes),
-            concurrency: self.write_concurrency.unwrap_or(defaults.concurrency),
+            concurrency: self.max_concurrent_writes.unwrap_or(defaults.concurrency),
             ..defaults
         })
     }
 
-    /// Checks that it can answer queries in `language`, those of `queries`
-    /// ("the workload").
+    /// Checks that it can answer queries in `language`. The error says whose
+    /// they are: `asked_by`, such as "the workload".
     pub(crate) fn ensure_answers(
         &self,
         language: &QueryLanguage,
-        queries: &str,
+        asked_by: &str,
     ) -> anyhow::Result<()> {
         let (answers, answered) = match self.database_type {
             DatabaseType::Prometheus | DatabaseType::VictoriaMetrics => {
@@ -416,7 +456,7 @@ impl ExistingDatabase {
         anyhow::ensure!(
             answered,
             "existing_database.type: this database answers {answers}, and the queries of \
-             {queries} are in another language"
+             {asked_by} are in another language"
         );
         Ok(())
     }
@@ -432,12 +472,18 @@ impl ExistingDatabase {
             self.url
         );
         anyhow::ensure!(
+            !self.url.contains(['?', '#']),
+            "existing_database.url: {:?} has a query string or a fragment; AsapDB adds the path of \
+             each request to this URL, so it must end before them",
+            self.url
+        );
+        anyhow::ensure!(
             self.timeout_seconds > 0,
             "existing_database.timeout_seconds: needs at least 1 second"
         );
         anyhow::ensure!(
-            self.write_concurrency != Some(0),
-            "existing_database.write_concurrency: needs at least 1"
+            self.max_concurrent_writes != Some(0),
+            "existing_database.max_concurrent_writes: needs at least 1"
         );
         anyhow::ensure!(
             self.database.is_none() || self.database_type == DatabaseType::ClickHouse,
@@ -470,12 +516,15 @@ impl ExistingDatabase {
                         "write_queue_max_bytes",
                         self.write_queue_max_bytes.is_some(),
                     ),
-                    ("write_concurrency", self.write_concurrency.is_some()),
+                    (
+                        "max_concurrent_writes",
+                        self.max_concurrent_writes.is_some(),
+                    ),
                 ] {
                     anyhow::ensure!(
                         !is_set,
                         "existing_database.{key}: needs `ingest_through: asapdb`; AsapDB writes \
-                         nothing to this database"
+                         no samples to this database"
                     );
                 }
             }
@@ -484,34 +533,50 @@ impl ExistingDatabase {
     }
 }
 
-/// Lateness, the first window, and back-pressure.
+/// How AsapDB handles late samples, its first window, and more samples than it
+/// can process.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct IngestSettings {
-    /// How long after the newest sample passes a window's end it is
-    /// refreshed. While no sample arrives, event time is taken to advance
-    /// with the wall clock: a window closes once no sample has come for its
-    /// end less the newest sample time, plus this, plus 1 s.
+    /// Samples can arrive late, so AsapDB does not compute a window at the
+    /// moment it ends. This setting is the time, in milliseconds, that it waits
+    /// first: it computes the window when it receives a sample that is this
+    /// much newer than the window's end, or, when no more samples arrive, when
+    /// its clock shows that time. A sample that arrives even later is added to
+    /// the finished window, or dropped if AsapDB no longer keeps that window.
+    /// Raise it when many samples arrive that late; the results of every window
+    /// are then ready that much later.
     pub allowed_lateness_ms: u64,
-    /// Samples further ahead of the wall clock than this are dropped.
+    /// AsapDB drops a sample whose time is more than this many milliseconds
+    /// ahead of the server's clock, because one such sample could end windows
+    /// too early. Raise it when the clock of a sender runs ahead and AsapDB
+    /// drops its samples; a sample with a wrong time can then make the samples
+    /// of other senders late.
     pub max_future_ms: u64,
-    /// Where the producers' stream starts (ms since the epoch): every raw
-    /// sample at or after it is written to the server, so a first window
-    /// that starts at or after it is complete and is refreshed. By default
-    /// the first window each refresh group sees is skipped. With view
-    /// persistence, any start on a data directory that ever held view data
-    /// is a restart, whatever the plan or stream start: its first window is
-    /// skipped (the samples before the restart are gone), so start a new
-    /// stream on an empty directory. With `storage.persist_views: false` a
-    /// restart cannot be detected: remove this key when restarting a stream
-    /// that has already begun.
-    pub stream_start_ms: Option<i64>,
-    /// Samples queued for one ingest thread beyond which writes get 503.
-    pub max_queued_samples: u64,
-    /// Windows closed and not yet refreshed beyond which ingestion waits
-    /// (and writes then get 503).
-    pub max_precompute_backlog_windows: usize,
+    /// A server usually starts in the middle of a window. It may have missed
+    /// samples of that window, so it does not compute it, and the plan does not
+    /// answer queries for it. If your senders send every sample from a known
+    /// time on, set this to that time (Unix time in milliseconds), and AsapDB
+    /// computes the window that contains it too. If samples after that time are
+    /// missing, the first answers are wrong, and nothing tells you. A server
+    /// that finds stored views when it starts ignores this setting. With
+    /// `persist_views: false`, remove it before a restart
+    /// ([example](../user-guide/operate/configuration.md#the-first-window)).
+    pub data_start_time_ms: Option<i64>,
+    /// Each ingest thread has a queue of samples that it has not processed yet.
+    /// This setting limits the number of samples in one queue. AsapDB answers a
+    /// write that does not fit with 503, and the sender can send it again.
+    /// Raise it when short bursts of writes get 503; the waiting samples take
+    /// more memory.
+    pub max_queued_samples_per_thread: u64,
+    /// When a time window ends, AsapDB computes its views. This setting limits
+    /// how many ended windows may wait for that computation. At the limit,
+    /// AsapDB takes no more samples from its queues until it catches up, and it
+    /// answers new writes with 503 when a queue is full. Raise it when many
+    /// windows end at the same time and writes get 503; the waiting windows
+    /// take more memory.
+    pub max_queued_windows: usize,
 }
 
 impl Default for IngestSettings {
@@ -520,53 +585,64 @@ impl Default for IngestSettings {
         Self {
             allowed_lateness_ms: ingestion.allowed_lateness_ms,
             max_future_ms: ingestion.max_future_ms,
-            stream_start_ms: None,
-            max_queued_samples: engine.max_queued_samples,
-            max_precompute_backlog_windows: engine.max_precompute_backlog,
+            data_start_time_ms: None,
+            max_queued_samples_per_thread: engine.max_queued_samples,
+            max_queued_windows: engine.max_precompute_backlog,
         }
     }
 }
 
-/// The data directory and the views in it.
+/// Where AsapDB stores the views, and how long it keeps them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct StorageSettings {
-    /// The directory the server keeps its files in: the views in `views/`,
-    /// and the plan it made from a workload. `--data-dir` sets it. Default:
-    /// `asapdb-data` in the working directory.
+    /// The directory in which the server keeps its files: the views, and the
+    /// plan that it made from a workload. Only one server at a time can use a
+    /// directory. `--data-dir` sets it. Default: `asapdb-data` in the working
+    /// directory.
     pub data_dir: Option<PathBuf>,
-    /// Write the views to `data_dir` and read them back at startup; `false`
-    /// keeps them in memory only.
+    /// AsapDB stores the views on disk and reads them back when it starts. With
+    /// `false`, AsapDB keeps the views only in memory, and a restart loses
+    /// them. Set it to `false` when nothing needs to survive a restart, for
+    /// example in a test; all views must then fit in memory.
     pub persist_views: bool,
-    /// How much longer than the plan's retention views and raw samples are
-    /// kept, so a query this far behind the newest refreshed window is still
-    /// answered.
-    pub view_retention_margin_ms: u64,
-    /// How often the view files are synced to disk: a refreshed window is
-    /// durable within this long (0: after every window).
+    /// AsapDB deletes views and samples when the planned queries no longer need
+    /// them. This setting keeps them for this many milliseconds longer, so that
+    /// the plan can also answer a query for a time slightly in the past. Raise
+    /// it when the plan does not answer such queries; the views and samples
+    /// then take more memory and disk.
+    pub extra_retention_ms: u64,
+    /// AsapDB writes new views to files. At this interval, in milliseconds, it
+    /// makes sure that they have reached the disk. A power failure can lose the
+    /// views written since the last time. 0: after every window. Raise it when
+    /// this slows down a busy disk; a power failure can then lose more.
     pub view_sync_interval_ms: u64,
-    /// Bytes of decoded view windows kept in memory; the other windows are
-    /// read from the view files. 0: every read is served from the files.
-    /// Default: from the cgroup's `memory.max`, or no limit. Needs
-    /// `persist_views`.
+    /// AsapDB stores the views on disk and keeps copies in memory, so that
+    /// queries are faster. This setting limits the memory that the copies take.
+    /// 0: every query reads from disk. Default: AsapDB works out a limit from
+    /// the memory limit of its container (the cgroup's `memory.max`); without
+    /// one, there is no limit. Lower it when the machine runs out of memory;
+    /// queries then read from disk more often and are slower. Only with
+    /// `persist_views: true`.
     pub view_cache_max_bytes: Option<u64>,
-    /// A decoded window not read for this long leaves memory (0: never).
-    /// Default: 60 s, or for a view twice the newest interval between
-    /// evaluations of the slowest query reading it, when that is longer and
-    /// at most 30 min.
-    pub view_cache_idle_ms: Option<u64>,
+    /// AsapDB stores the views on disk. When a query reads the view of a
+    /// window, a copy stays in memory, so that the next read is faster. This
+    /// setting says how long, in milliseconds, a copy that no query reads stays
+    /// in memory. If you do not set it, that is 1 minute, or twice the interval
+    /// of a query that repeats regularly, at most 30 minutes. If you set it,
+    /// your value applies to every copy. 0: no time limit. Raise it when a
+    /// query that is asked only now and then is slow each time; more memory is
+    /// then used
+    /// ([example](../user-guide/operate/configuration.md#how-long-views-stay-in-memory)).
+    /// Only with `persist_views: true`.
+    pub view_cache_retention_period_ms: Option<u64>,
 }
 
 impl StorageSettings {
     /// The data directory, set or by default.
     pub fn data_dir(&self) -> &Path {
         self.data_dir.as_deref().unwrap_or(Path::new("asapdb-data"))
-    }
-
-    /// Where the views are written; `None` when they are not.
-    pub(crate) fn views_dir(&self) -> Option<PathBuf> {
-        self.persist_views.then(|| self.data_dir().join("views"))
     }
 }
 
@@ -576,26 +652,38 @@ impl Default for StorageSettings {
         Self {
             data_dir: None,
             persist_views: true,
-            view_retention_margin_ms: IngestionOptions::default().view_retention_margin_ms,
+            extra_retention_ms: IngestionOptions::default().view_retention_margin_ms,
             view_sync_interval_ms: engine.view_sync_interval_ms,
             view_cache_max_bytes: None,
-            view_cache_idle_ms: None,
+            view_cache_retention_period_ms: None,
         }
     }
 }
 
-/// The results kept between queries.
+/// The results that AsapDB keeps in memory to answer later queries faster.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct QuerySettings {
-    /// Keep final query answers, so a repeated request computes only the
-    /// steps not answered before.
+    /// AsapDB keeps the answers of queries. When a query is repeated, AsapDB
+    /// computes only the times that it has not answered before. Set it to
+    /// `false` to save this memory when the same query is rarely repeated for
+    /// the same times; AsapDB then computes every query in full. The planner
+    /// takes this setting into account. So when you change it, a server that is
+    /// given a workload makes a new plan at the next start, and if the new plan
+    /// differs, the views stored for the old one are no longer used.
     pub result_cache: bool,
-    /// The most bytes of final query answers kept.
+    /// The most memory that the answers kept by `result_cache` may take. At the
+    /// limit, AsapDB drops the answers that were not used for the longest time.
+    /// Lower it when the machine runs out of memory; AsapDB then computes more
+    /// repeated queries again.
     pub result_cache_max_bytes: usize,
-    /// The most bytes of query-time results kept.
-    pub query_time_results_max_bytes: usize,
+    /// Several planned queries can need the same intermediate result. AsapDB
+    /// then computes it once and keeps it in memory for the others. This
+    /// setting limits the memory that these results take. At the limit, AsapDB
+    /// drops the oldest ones. Lower it when the machine runs out of memory;
+    /// AsapDB then computes some of these results more than once.
+    pub shared_results_max_bytes: usize,
 }
 
 impl Default for QuerySettings {
@@ -604,61 +692,77 @@ impl Default for QuerySettings {
         Self {
             result_cache: engine.result_cache,
             result_cache_max_bytes: engine.result_cache_max_bytes,
-            query_time_results_max_bytes: engine.query_time_results_max_bytes,
+            shared_results_max_bytes: engine.query_time_results_max_bytes,
         }
     }
 }
 
-/// How the views of a window are built.
+/// How AsapDB computes the views of a window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct PrecomputeSettings {
-    /// `push`: each ingest thread folds its samples into the open windows as
-    /// they arrive; views that cannot be built that way, such as wider
-    /// levels of a window chain, are built when their window closes.
-    /// `window`: every view is built when its window closes, from the
-    /// buffered raw samples.
+    /// Keep the default:
+    /// [#1303](https://github.com/ProjectASAP/AsapDB/issues/1303) will remove
+    /// this setting. `push`: AsapDB adds each sample to the views when the
+    /// sample arrives, where the plan allows it. `window`: AsapDB keeps the
+    /// samples of a window and computes the views when the window ends.
     pub mode: PrecomputeMode,
-    /// `push` only: bytes of open-window state all ingest threads may hold
-    /// together. Default: no limit.
-    pub memory_budget_bytes: Option<u64>,
+    /// Only with `mode: push`. AsapDB builds the views of a window in memory
+    /// until the window has ended and is computed. This setting limits that
+    /// memory. If the limit is reached while an earlier window is about to be
+    /// finished, AsapDB waits for that, because it frees memory. Otherwise it
+    /// gives up the window whose views take the most memory: queries that need
+    /// this window are not answered by the plan, and later windows are computed
+    /// again. Default: no limit. Set it when these views could use up the
+    /// machine's memory.
+    pub max_memory_bytes: Option<u64>,
 }
 
 impl Default for PrecomputeSettings {
     fn default() -> Self {
         Self {
             mode: PrecomputeMode::Push,
-            memory_budget_bytes: None,
+            max_memory_bytes: None,
         }
     }
 }
 
-/// The thread pools; a pool left out is sized from the cores.
+/// How many threads AsapDB uses for each kind of work. The defaults depend on
+/// the number of CPU cores.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ThreadSettings {
-    /// Ingest threads: each routes and appends the samples of the series
-    /// hashed to it. Default: a quarter of the cores, at least 1.
+    /// The threads that take in samples. Each series belongs to one of them.
+    /// Default: a quarter of the cores, at least 1. Raise it when writes get
+    /// 503 while the CPU is not busy; less CPU is then left for queries.
     pub ingest: Option<u32>,
-    /// Threads computing closed windows at once. 1 computes one window at a
-    /// time. Default: a quarter of the cores, from 1 to 4.
+    /// The threads that compute the views of ended windows. Default: a quarter
+    /// of the cores, at least 1 and at most 4. Raise it when `windows waiting`
+    /// in `asapdb status` keeps growing; less CPU is then left for writes and
+    /// queries.
     pub precompute: Option<u32>,
-    /// Query threads, the most queries run at once. Queries may hold up to
-    /// this many times `limits.max_memory_bytes_per_run`. Default: one per core.
+    /// The threads that run queries. This is also how many queries run at the
+    /// same time; the others wait. Default: one per core. Lower it when queries
+    /// take the CPU that writes need; more queries then wait.
     pub query: Option<u32>,
-    /// Threads that write the view files. Default: a quarter of the cores,
-    /// from 1 to 4.
+    /// The threads that write views to disk. Default: a quarter of the cores,
+    /// at least 1 and at most 4. Raise it when the metric
+    /// `asap_persist_backlog_windows` keeps growing while the disk is not busy;
+    /// more CPU then goes to writing files.
     pub persist: Option<u32>,
 }
 
-/// Resource limits.
+/// Limits that protect the machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct LimitSettings {
-    /// The most bytes one ingestion or query run may hold.
+    /// The most memory that one query, or the computation of one window, may
+    /// use. One that needs more fails. Raise it when a query or a window fails
+    /// because of this limit. Up to `threads.query` queries run at the same
+    /// time, and each may use this much.
     pub max_memory_bytes_per_run: usize,
 }
 
@@ -833,7 +937,7 @@ impl Settings {
     }
 
     /// The engine's options these settings give on a host with `cores`
-    /// cores.
+    /// cores, but where the views are written, which the data directory says.
     pub(crate) fn engine_options(&self, cores: u32) -> EngineOptions {
         let defaults = EngineOptions::default();
         let threads = self.threads_on(cores);
@@ -841,26 +945,25 @@ impl Settings {
             ingestion: IngestionOptions {
                 allowed_lateness_ms: self.ingest.allowed_lateness_ms,
                 max_future_ms: self.ingest.max_future_ms,
-                stream_start_ms: self.ingest.stream_start_ms,
-                view_retention_margin_ms: self.storage.view_retention_margin_ms,
+                stream_start_ms: self.ingest.data_start_time_ms,
+                view_retention_margin_ms: self.storage.extra_retention_ms,
                 ..IngestionOptions::default()
             },
-            max_queued_samples: self.ingest.max_queued_samples,
-            max_precompute_backlog: self.ingest.max_precompute_backlog_windows,
+            max_queued_samples: self.ingest.max_queued_samples_per_thread,
+            max_precompute_backlog: self.ingest.max_queued_windows,
             ingest_threads: threads.ingest as usize,
             precompute_threads: threads.precompute as usize,
             query_threads: threads.query as usize,
             persist_threads: threads.persist as usize,
             run_memory_limit_bytes: self.limits.max_memory_bytes_per_run,
-            query_time_results_max_bytes: self.query.query_time_results_max_bytes,
+            query_time_results_max_bytes: self.query.shared_results_max_bytes,
             result_cache: self.query.result_cache,
             result_cache_max_bytes: self.query.result_cache_max_bytes,
-            view_dir: self.storage.views_dir(),
             view_sync_interval_ms: self.storage.view_sync_interval_ms,
             view_cache_max_bytes: self.storage.view_cache_max_bytes,
-            view_cache_idle_ms: self.storage.view_cache_idle_ms,
+            view_cache_retention_period_ms: self.storage.view_cache_retention_period_ms,
             precompute_mode: self.precompute.mode,
-            precompute_memory_budget_bytes: self.precompute.memory_budget_bytes,
+            precompute_memory_budget_bytes: self.precompute.max_memory_bytes,
             ..defaults
         }
     }
@@ -881,11 +984,11 @@ impl Settings {
                 source.type_name()
             );
             if let DataSource::File(file) = source {
-                file.source()
+                file.adapter_source()
                     .with_context(|| format!("data_sources, {}", file.path.display()))?;
                 anyhow::ensure!(
-                    !file.advance_watermark || self.data_sources.len() == 1,
-                    "data_sources, {}: `advance_watermark` needs the file to be the only data \
+                    !file.close_windows_at_end || self.data_sources.len() == 1,
+                    "data_sources, {}: `close_windows_at_end` needs the file to be the only data \
                      source: it makes the other sources' samples late",
                     file.path.display()
                 );
@@ -901,6 +1004,35 @@ impl Settings {
                 threads != Some(0),
                 "threads.{pool}: needs at least 1 thread"
             );
+        }
+        anyhow::ensure!(
+            self.limits.max_memory_bytes_per_run > 0,
+            "limits.max_memory_bytes_per_run: needs at least 1 byte"
+        );
+        anyhow::ensure!(
+            self.ingest.max_queued_windows > 0,
+            "ingest.max_queued_windows: needs at least 1"
+        );
+        for (key, is_set, needed) in [
+            (
+                "storage.view_cache_max_bytes",
+                self.storage.view_cache_max_bytes.is_some() && !self.storage.persist_views,
+                "`storage.persist_views: true`; without it, every view stays in memory",
+            ),
+            (
+                "storage.view_cache_retention_period_ms",
+                self.storage.view_cache_retention_period_ms.is_some()
+                    && !self.storage.persist_views,
+                "`storage.persist_views: true`; without it, every view stays in memory",
+            ),
+            (
+                "precompute.max_memory_bytes",
+                self.precompute.max_memory_bytes.is_some()
+                    && self.precompute.mode == PrecomputeMode::Window,
+                "`precompute.mode: push`",
+            ),
+        ] {
+            anyhow::ensure!(!is_set, "{key}: needs {needed}");
         }
         listen_address("listen.http", &self.listen.http)?;
         if let Some(address) = self.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {
@@ -961,7 +1093,7 @@ mod tests {
              storage: {data_dir: data}\n\
              data_sources:\n\
              - {type: otlp, promote_resource_attributes: [host.name]}\n\
-             - {type: file, path: rows.csv, metric: m, value_column: v, ts_step_ms: 1}\n",
+             - {type: file, path: rows.csv, metric: m, value_column: v, time_between_rows_ms: 1}\n",
         )
         .unwrap();
         assert_eq!(settings.listen.http, "127.0.0.1:9000");
@@ -1085,18 +1217,18 @@ mod tests {
             ),
             (
                 "data_sources=[{type: otlp}, {type: file, path: a, metric: m, value_column: v, \
-                 timestamp_column: t, advance_watermark: true}]",
-                "`advance_watermark` needs the file to be the only data source",
+                 timestamp_column: t, close_windows_at_end: true}]",
+                "`close_windows_at_end` needs the file to be the only data source",
             ),
             (
                 "data_sources=[{type: file, path: a, metric: m, value_column: v, \
-                 timestamp_column: t, start_ts_ms: 1}]",
-                "`start_ts_ms`",
+                 timestamp_column: t, first_row_time_ms: 1}]",
+                "`first_row_time_ms`",
             ),
             (
                 "data_sources=[{type: file, path: a, metric: m, value_column: v, \
-                 timestamp_column: t, ts_step_ms: 1}]",
-                "`ts_step_ms`",
+                 timestamp_column: t, time_between_rows_ms: 1}]",
+                "`time_between_rows_ms`",
             ),
             ("threads.ingest=0", "threads.ingest"),
             ("threads.persist=0", "threads.persist"),
@@ -1107,7 +1239,7 @@ mod tests {
             ),
             (
                 "data_sources=[{type: file, path: a, metric: m, value_column: v}]",
-                "`ts_step_ms` is required",
+                "`time_between_rows_ms` is required",
             ),
             (
                 "data_sources=[{type: file, path: a, metric: m, value_column: v, format: json}]",

@@ -58,10 +58,14 @@ fn render_tables(command: &Command) -> String {
     out
 }
 
-/// `--flag`, followed by its value when it takes one: the possible values
+/// `--flag` (`-f, --flag` when it has a short name), followed by its value when it takes one: the possible values
 /// (`<csv|json>`) or the value name (`<PLAN>`).
 fn flag_with_value(arg: &clap::Arg) -> String {
-    let long = format!("--{}", arg.get_long().expect("filtered to long flags"));
+    let long = arg.get_long().expect("filtered to long flags");
+    let long = match arg.get_short() {
+        Some(short) => format!("-{short}, --{long}"),
+        None => format!("--{long}"),
+    };
     if !arg.get_action().takes_values() {
         return long;
     }

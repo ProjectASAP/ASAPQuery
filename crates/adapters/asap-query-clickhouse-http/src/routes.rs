@@ -10,7 +10,7 @@ use asap_query_engine::{
     ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 use axum::body::Bytes;
-use axum::extract::{RawQuery, State};
+use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -28,6 +28,10 @@ struct ClickHouseState {
     forward_by_post: Option<Arc<dyn FallbackClient>>,
 }
 
+/// The longest body of a query, which is read whole to look the query up in
+/// the plan; a longer one gets 413.
+const MAX_QUERY_BYTES: usize = 10 << 20;
+
 /// The ClickHouse routes over `query_engine`, forwarding the queries the
 /// plan does not answer to `fallback`; without one they are refused.
 pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<ClickHouseHttpFallback>) -> Router {
@@ -41,6 +45,7 @@ pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<ClickHouseHttpFal
             get(clickhouse_get).post(clickhouse_post),
         )
         .route("/clickhouse/ping", get(clickhouse_ping))
+        .layer(DefaultBodyLimit::max(MAX_QUERY_BYTES))
         .with_state(Arc::new(ClickHouseState {
             query_engine,
             forward_by_get,

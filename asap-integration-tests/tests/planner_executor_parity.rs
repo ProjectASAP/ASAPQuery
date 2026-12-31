@@ -41,6 +41,7 @@ use asap_executor::physical_planner::compile;
 use asap_executor::planner::ir::operator::Source;
 use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
+use asap_executor::planner::workload::bounds::source_name;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
 use asap_executor::values::Value;
@@ -49,7 +50,6 @@ use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
-use asap_storage_engine::stored_metric;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
@@ -134,7 +134,7 @@ fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
         (state >> 11) as f64 / (1u64 << 53) as f64
     };
     for source in scanned_schemas(plan).keys() {
-        let metric = stored_metric(source);
+        let metric = source_name(source);
         let counter = metric.ends_with("_total");
         let one_sign = plan.metric_signs.iter().any(|m| m.metric == metric);
         let lowest = if one_sign { 0.0 } else { -100.0 };
@@ -482,7 +482,7 @@ fn raw_tables(plan: &InstallablePlan, points: &[Point]) -> InMemoryDataStore {
         let schema = Arc::new(schema);
         let rows = points
             .iter()
-            .filter(|p| p.labels["__name__"] == stored_metric(&source))
+            .filter(|p| p.labels["__name__"] == source_name(&source))
             .map(|point| {
                 schema
                     .fields

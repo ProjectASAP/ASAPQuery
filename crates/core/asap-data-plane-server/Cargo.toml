@@ -49,6 +49,8 @@ tokio.workspace = true
 axum.workspace = true
 # `/api/v1/precompute/watermark`'s `time_ms` parameter.
 form_urlencoded = "1"
+# The path a database reads in a request (`request_path`).
+percent-encoding = "2"
 
 [dev-dependencies]
 asap-data-plane-server = { path = ".", features = ["test-support"] }

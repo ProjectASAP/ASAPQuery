@@ -24,7 +24,7 @@ fn start(dir: &Path, start_s: i64, persist_delay_ms: u64, shutdown_timeout_s: u6
     }
     let settings = [
         "ingest.allowed_lateness_ms=0".to_owned(),
-        format!("ingest.stream_start_ms={}", start_s * 1000),
+        format!("ingest.data_start_time_ms={}", start_s * 1000),
         "threads.persist=1".to_owned(),
         format!("shutdown_timeout_seconds={shutdown_timeout_s}"),
     ];

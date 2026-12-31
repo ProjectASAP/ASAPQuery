@@ -58,9 +58,27 @@ impl WorkloadToPlan {
         })
     }
 
+    /// The plan saved in `directory` if it can be reused, or a new one, saved
+    /// there: a plan file's text. Runs `before_planning` before it plans,
+    /// which can take minutes.
+    pub fn saved_or_new_plan(
+        &self,
+        directory: &DataDirectory,
+        build: ServerBuild,
+        before_planning: impl FnOnce(),
+    ) -> anyhow::Result<String> {
+        match self.saved_plan(directory, build)? {
+            Some(plan) => Ok(plan),
+            None => {
+                before_planning();
+                self.make_plan(directory, build)
+            }
+        }
+    }
+
     /// The plan saved in `directory` (a plan file's text), if `build` made
     /// it from this workload and these planning inputs.
-    pub fn saved_plan(
+    fn saved_plan(
         &self,
         directory: &DataDirectory,
         build: ServerBuild,
@@ -86,12 +104,8 @@ impl WorkloadToPlan {
     }
 
     /// Plans the workload, saves the plan in `directory` as `build`'s and
-    /// returns its text. Planning can take minutes.
-    pub fn make_plan(
-        &self,
-        directory: &DataDirectory,
-        build: ServerBuild,
-    ) -> anyhow::Result<String> {
+    /// returns its text.
+    fn make_plan(&self, directory: &DataDirectory, build: ServerBuild) -> anyhow::Result<String> {
         #[cfg(feature = "test-support")]
         crate::test_delays::sleep("ASAP_TEST_PLANNING_DELAY_MS");
         let (plan, _) = plan_workload(&self.workload, &self.planning)?;
@@ -105,6 +119,8 @@ impl WorkloadToPlan {
         ] {
             let path = directory.path().join(name);
             write_durably(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
+            #[cfg(feature = "test-support")]
+            crate::test_delays::sleep("ASAP_TEST_PLAN_SAVE_DELAY_MS");
         }
         Ok(plan)
     }

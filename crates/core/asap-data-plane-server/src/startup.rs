@@ -5,7 +5,7 @@
 //! made now ([`WorkloadToPlan::make_plan`]). `asapdb check` stops after the
 //! first step; `asapdb serve` binds its ports before the second.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use asap_collector_contract::views_file::CollectorViewsFile;
@@ -42,7 +42,8 @@ pub struct ServerInputs {
     pub settings: Settings,
     /// `None` when only a configuration was checked.
     pub plan_source: Option<PlanSource>,
-    collector_views: Option<CollectorViewsFile>,
+    /// With the path it was read from.
+    collector_views: Option<(PathBuf, CollectorViewsFile)>,
     otlp_label_options: LabelOptions,
 }
 
@@ -93,21 +94,16 @@ pub fn check(
                 .map_err(anyhow::Error::msg)
                 .with_context(|| format!("the views of {}", path.display()))?;
             if let Some(plan_id) = plan_id {
-                anyhow::ensure!(
-                    views.plan_id == plan_id,
-                    "{} is of another plan: it names plan {}, and the plan is {plan_id}",
-                    path.display(),
-                    views.plan_id,
-                );
+                ensure_views_of_plan(path, &views, &plan_id)?;
             }
-            Some(views)
+            Some((path.to_owned(), views))
         }
         None => None,
     };
     let otlp = settings.otlp();
     let mut otlp_label_options =
         LabelOptions::from_setting(otlp.map_or(&[], |otlp| &otlp.promote_resource_attributes));
-    if let Some(views) = &collector_views {
+    if let Some((_, views)) = &collector_views {
         anyhow::ensure!(
             otlp.is_some(),
             "--collector-views needs an `otlp` data source: a collector sends its views over OTLP"
@@ -123,6 +119,21 @@ pub fn check(
     })
 }
 
+/// Checks that `views`, read from `path`, are of the plan `plan_id`.
+fn ensure_views_of_plan(
+    path: &Path,
+    views: &CollectorViewsFile,
+    plan_id: &str,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        views.plan_id == plan_id,
+        "{} is of another plan: it names plan {}, and the plan is {plan_id}",
+        path.display(),
+        views.plan_id,
+    );
+    Ok(())
+}
+
 /// The language of `plan`'s queries.
 fn language(plan: &InstallablePlan) -> QueryLanguage {
     let is_sql = |query: &String| asap_query_engine::is_sql(query);
@@ -134,31 +145,51 @@ fn language(plan: &InstallablePlan) -> QueryLanguage {
 
 impl ServerInputs {
     /// Takes the data directory, for this process alone, when the server
-    /// writes to it: the plan it makes, or its views.
+    /// writes to it: the plan it makes, or its views. `Err` when either
+    /// cannot be written.
     pub fn open_data_directory(&self) -> anyhow::Result<Option<DataDirectory>> {
         let storage = &self.settings.storage;
         let makes_plan = matches!(self.plan_source, Some(PlanSource::Workload(_)));
-        (makes_plan || storage.persist_views)
-            .then(|| DataDirectory::open(storage.data_dir()))
-            .transpose()
+        if !makes_plan && !storage.persist_views {
+            return Ok(None);
+        }
+        let directory = DataDirectory::open(storage.data_dir())?;
+        if storage.persist_views {
+            directory.ensure_views_can_be_written()?;
+        }
+        Ok(Some(directory))
     }
 
     /// Builds the storage, both engines and the adapters' state with
-    /// `plan` (a plan file's text) installed.
-    pub fn install(&self, plan: &str) -> anyhow::Result<DataPlane> {
+    /// `plan` (a plan file's text) installed. The views are written to
+    /// `data_directory` ([`Self::open_data_directory`]); `Err` without one
+    /// when the settings persist them.
+    pub fn install(
+        &self,
+        plan: &str,
+        data_directory: Option<&DataDirectory>,
+    ) -> anyhow::Result<DataPlane> {
         #[cfg(feature = "test-support")]
         crate::test_delays::sleep("ASAP_TEST_INSTALL_DELAY_MS");
         let settings = &self.settings;
         let existing_database = settings.existing_database.as_ref();
         let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
         let mut options = settings.engine_options(u32::try_from(cores).unwrap_or(u32::MAX));
+        if settings.storage.persist_views {
+            let directory = data_directory.context("storing the views needs a data directory")?;
+            options.view_dir = Some(directory.views_dir());
+        }
         #[cfg(feature = "test-support")]
         {
             options.persist_delay_ms = crate::test_delays::delay_ms("ASAP_TEST_PERSIST_DELAY_MS");
         }
         let state = match &self.collector_views {
-            Some(views) => {
+            Some((path, views)) => {
+                // A plan made from a workload is known only now.
+                let plan_id = parse_plan(plan)?.dag.plan_id().to_string();
+                ensure_views_of_plan(path, views, &plan_id)?;
                 options.ingestion.raw_metrics = RawMetrics::of_views_file(views);
+                let view_dir = options.view_dir.clone();
                 let start = |previous_plan_match_keys| {
                     options.collector = CollectorViewOptions {
                         previous_plan_match_keys,
@@ -166,7 +197,7 @@ impl ServerInputs {
                     };
                     DataPlane::install(plan.to_owned(), options, existing_database)
                 };
-                match settings.storage.views_dir() {
+                match view_dir {
                     // The saved views file changes only after the plan is
                     // installed.
                     Some(dir) => collector_views_file::start_then_save(&dir, views, start)?,

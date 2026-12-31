@@ -1,7 +1,8 @@
 //! `ASAPDB_VERSION`: the package version and the git commit it was built
 //! from, for example `0.1.0 (1c67854cd5c6)`, which decides whether a server
 //! reuses the plan an earlier build saved. `(1c67854cd5c6, uncommitted
-//! changes)` says that a tracked file differed from the commit.
+//! changes)` says that a tracked file the build reads differed from the
+//! commit; `ASAPDB_UNCOMMITTED_CHANGES` says it as `true` or `false`.
 //!
 //! The commit is `ASAPDB_COMMIT` when that is set (an image build has no
 //! `.git`), else the checkout's; with neither, the version is the package
@@ -10,25 +11,41 @@
 use std::path::Path;
 use std::process::Command;
 
+/// What `cargo build -p asapdb` compiles, from this folder. Cargo looks for
+/// a newer file in the whole folders.
+const BUILD_INPUTS: [&str; 5] = [
+    "../../bins",
+    "../../crates",
+    "../../Cargo.toml",
+    "../../Cargo.lock",
+    "../../.cargo",
+];
+
 fn main() {
-    let commit = match std::env::var("ASAPDB_COMMIT") {
-        Ok(commit) if !commit.is_empty() => Some(short(&commit).to_owned()),
-        _ => checkout_commit(),
+    let (commit, uncommitted_changes) = match std::env::var("ASAPDB_COMMIT") {
+        Ok(commit) if !commit.is_empty() => (Some(commit), false),
+        _ => match checkout() {
+            Some((commit, uncommitted_changes)) => (Some(commit), uncommitted_changes),
+            None => (None, false),
+        },
     };
     let package_version = env!("CARGO_PKG_VERSION");
-    let version = match commit {
-        Some(commit) => format!("{package_version} ({commit})"),
-        None => package_version.to_owned(),
+    let commit = commit.as_deref().map(short);
+    let version = match (commit, uncommitted_changes) {
+        (Some(commit), true) => format!("{package_version} ({commit}, uncommitted changes)"),
+        (Some(commit), false) => format!("{package_version} ({commit})"),
+        (None, _) => package_version.to_owned(),
     };
     println!("cargo:rustc-env=ASAPDB_VERSION={version}");
+    println!("cargo:rustc-env=ASAPDB_UNCOMMITTED_CHANGES={uncommitted_changes}");
     println!("cargo:rerun-if-env-changed=ASAPDB_COMMIT");
     println!("cargo:rerun-if-changed=build.rs");
 }
 
-/// The checkout's commit, with `, uncommitted changes` if there are any;
+/// The checkout's commit, and whether [`BUILD_INPUTS`] differ from it;
 /// `None` outside a checkout of this repository. Cargo runs this script
 /// again when HEAD moves and when a file the build reads changes.
-fn checkout_commit() -> Option<String> {
+fn checkout() -> Option<(String, bool)> {
     // This folder's path from the checkout's root: another one means that
     // the sources were unpacked inside some other repository.
     if git(&["rev-parse", "--show-prefix"])? != "bins/asapdb/" {
@@ -47,17 +64,12 @@ fn checkout_commit() -> Option<String> {
             println!("cargo:rerun-if-changed={path}");
         }
     }
-    // What `cargo build -p asapdb` compiles: Cargo looks for a newer file
-    // in the whole folders.
-    for path in ["bins", "crates", "Cargo.toml", "Cargo.lock", ".cargo"] {
-        println!("cargo:rerun-if-changed=../../{path}");
+    for path in BUILD_INPUTS {
+        println!("cargo:rerun-if-changed={path}");
     }
-    let changes = git(&["status", "--porcelain", "--untracked-files=no"])?;
-    let mut commit = short(&commit).to_owned();
-    if !changes.is_empty() {
-        commit.push_str(", uncommitted changes");
-    }
-    Some(commit)
+    let status = ["status", "--porcelain", "--untracked-files=no", "--"];
+    let changes = git(&[&status[..], &BUILD_INPUTS].concat())?;
+    Some((commit, !changes.is_empty()))
 }
 
 fn short(commit: &str) -> &str {

@@ -10,34 +10,33 @@ use serde_json::Value;
 
 use crate::connection::ServerConnection;
 
-/// Send one query to a running server and print its answer, and who
-/// answered it (on standard error): PromQL on `/api/v1/query` (instant,
-/// at `--time`) or `/api/v1/query_range` (`--start`, `--end`, `--step`),
-/// or SQL on `/clickhouse/query`.
+/// Send one query to a server and print the answer. `query` also prints, on
+/// standard error, who answered: the plan, the existing database, or nobody.
+/// For PromQL, give `--time` for one point in time, or `--start`, `--end` and
+/// `--step` for a range.
 #[derive(clap::Args, Debug)]
 pub struct QueryArgs {
-    /// The query text.
+    /// The text of the query.
     #[arg(long, help_heading = "Query")]
     pub query_string: String,
-    /// The query's language.
+    /// The language of the query.
     #[arg(long, value_enum, default_value_t = QueryLanguage::Promql, help_heading = "Query")]
     pub language: QueryLanguage,
-    /// PromQL: the instant query's evaluation time (Unix seconds or RFC
-    /// 3339; default: the server's now).
+    /// PromQL: the time to answer the query for (Unix time in seconds, or RFC
+    /// 3339). Default: now, by the server's clock.
     #[arg(long, conflicts_with_all = ["start", "end", "step"], help_heading = "Query")]
     pub time: Option<String>,
-    /// PromQL: a range query's first evaluation time (Unix seconds or RFC
-    /// 3339).
+    /// PromQL: the first time of a range (Unix time in seconds, or RFC 3339).
     #[arg(long, requires_all = ["end", "step"], help_heading = "Query")]
     pub start: Option<String>,
-    /// PromQL: a range query's last evaluation time.
+    /// PromQL: the last time of a range (Unix time in seconds, or RFC 3339).
     #[arg(long, requires_all = ["start", "step"], help_heading = "Query")]
     pub end: Option<String>,
-    /// PromQL: a range query's step (seconds or a duration such as `15s`).
+    /// PromQL: the time between two points of a range, in seconds or as a
+    /// duration such as `15s`.
     #[arg(long, requires_all = ["start", "end"], help_heading = "Query")]
     pub step: Option<String>,
-    /// `table` (the default), or `json`: the server's response body as it
-    /// came (for SQL, ClickHouse's TabSeparated text).
+    /// How to print the answer.
     #[arg(long, value_enum, default_value_t = AnswerFormat::Table, help_heading = "Output")]
     pub format: AnswerFormat,
     #[command(flatten)]
@@ -47,18 +46,20 @@ pub struct QueryArgs {
 /// The query languages the server answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum QueryLanguage {
-    /// PromQL, on `/api/v1/query` or `/api/v1/query_range`.
+    /// PromQL.
     Promql,
-    /// SQL, on `/clickhouse/query`.
+    /// ClickHouse SQL.
     Sql,
 }
 
 /// How a query's answer is printed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum AnswerFormat {
-    /// A column per label, then `time` and `value`.
+    /// A table with one column per label, then `time` and `value`. A SQL answer
+    /// is printed as the server sent it.
     Table,
-    /// The server's response body as it came.
+    /// The body of the server's response, unchanged. For SQL, this is text with
+    /// tabs between the columns.
     Json,
 }
 

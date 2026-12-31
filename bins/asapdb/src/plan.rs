@@ -1,5 +1,5 @@
 //! `asapdb plan`: plan a workload into the plan file the server installs,
-//! with Stage 3's report; or write a plan's collector views.
+//! with the report of its cost; or write a plan's collector views.
 
 use std::path::{Path, PathBuf};
 
@@ -13,42 +13,43 @@ use asap_planner::{assign_to_source, InstallablePlan, SourceAssignment, SourceCa
 
 use crate::server_args::SettingsArgs;
 
-/// Plan a workload and print a summary: the views the server would keep, how
-/// it would answer each query, the predicted cost, and what the planner had
-/// to assume about the data. `--out` also writes the plan. With
-/// `--collector-capabilities`, write the part of the plan the collector runs
-/// (`--collector-views`), of this plan or of one saved before
+/// Plan a workload and print a summary: the views that the server would keep,
+/// how it would answer each query, the predicted cost, and what the planner had
+/// to assume about the data. `--out` also writes the plan to a file. With
+/// `--collector-capabilities`, `plan` also writes the part of the plan that a
+/// collector computes, for the workload or for a plan saved earlier
 /// (`--from-plan`).
 #[derive(clap::Args, Debug)]
 pub struct PlanArgs {
-    /// The workload file (JSON): the queries to answer and what is known
-    /// about the data.
+    /// The workload file (JSON): the queries that AsapDB must answer, and what
+    /// you know about the data.
     #[arg(long, required_unless_present = "from_plan", help_heading = "Inputs")]
     pub workload: Option<PathBuf>,
-    /// A plan this command wrote before, in place of planning `--workload`:
-    /// only its collector views are written.
+    /// A plan file that `asapdb plan --out` wrote. `plan` then does not plan
+    /// again. It only writes the part of this plan that the collector computes.
     #[arg(
         long,
         requires = "collector_capabilities",
         conflicts_with_all = [
-            "workload", "out", "report", "config", "set", "deployment_capabilities", "cost_inputs",
+            "workload", "out", "cost_report", "config", "set", "deployment_capabilities", "cost_inputs",
             "ignore_accuracy_guarantees", "sql_tables",
         ], help_heading = "Inputs")]
     pub from_plan: Option<PathBuf>,
-    /// What the collector runs (`asap-collector --print-capabilities`):
-    /// the views it can build in place of the data plane.
+    /// A file that says which views the collector can compute. `asap-collector
+    /// --print-capabilities` writes it.
     #[arg(long, requires = "collector_views", help_heading = "Collector")]
     pub collector_capabilities: Option<PathBuf>,
-    /// Where to write the collector-views file the collector and the data
-    /// plane (`--collector-views`) load.
+    /// Where to write the file that says which views the collector computes.
+    /// Give this file to the collector and to `asapdb serve`, whose flag
+    /// `--collector-views` reads it.
     #[arg(long, requires = "collector_capabilities", help_heading = "Collector")]
     pub collector_views: Option<PathBuf>,
-    /// OTLP resource attributes, by their OTLP names, that are labels of
-    /// every series of their resource (comma-separated), as Prometheus'
-    /// `otlp.promote_resource_attributes`: written to the collector-views
-    /// file, which the collector and the data plane's OTLP path both read.
-    /// Without it, a resource gives only `job` (from `service.namespace`
-    /// and `service.name`) and `instance` (from `service.instance.id`).
+    /// An OpenTelemetry sender describes itself with resource attributes, such
+    /// as `service.name` or `k8s.namespace.name`. The attributes that you list
+    /// here, separated by commas, become labels of every series, as with the
+    /// setting `promote_resource_attributes` of an `otlp` data source, which
+    /// `plan` does not read. `plan` writes the list to the `--collector-views`
+    /// file, so that the collector and the server use the same labels.
     #[arg(
         long,
         value_delimiter = ',',
@@ -58,25 +59,29 @@ pub struct PlanArgs {
     pub otlp_promote_resource_attributes: Vec<String>,
     #[command(flatten)]
     pub settings: SettingsArgs,
-    /// The deployment capabilities (`planning.deployment_capabilities`).
+    /// A file that says what the planner may use, such as raw samples or some
+    /// kinds of sketches (the setting `planning.deployment_capabilities`).
     #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub deployment_capabilities: Option<PathBuf>,
-    /// The cost inputs (`planning.cost_inputs`).
+    /// A file with the prices of CPU work, memory and disk, by which the
+    /// planner compares plans (the setting `planning.cost_inputs`).
     #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub cost_inputs: Option<PathBuf>,
-    /// Compare plans on cost alone (`planning.ignore_accuracy_guarantees`).
+    /// Take the cheapest plan, even if it is not proven to meet the accuracy
+    /// targets (the setting `planning.ignore_accuracy_guarantees`).
     #[arg(long, help_heading = "Settings")]
     pub ignore_accuracy_guarantees: bool,
-    /// The tables a SQL workload reads (`planning.sql_tables`).
+    /// A file with the tables that the SQL queries read. A workload with SQL
+    /// queries needs it (the setting `planning.sql_tables`).
     #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub sql_tables: Option<PathBuf>,
-    /// Where to write the plan, which `asapdb serve --plan` runs.
+    /// Where to write the plan. `asapdb serve --plan` reads this file.
     #[arg(short, long, help_heading = "Outputs")]
     pub out: Option<PathBuf>,
-    /// Where to write Stage 3's report of the selected plan: its cost and
-    /// predicted resource usage, per node and per query.
+    /// Where to write the predicted cost of the plan (JSON): its CPU, memory
+    /// and disk, for each step and each query.
     #[arg(long, help_heading = "Outputs")]
-    pub report: Option<PathBuf>,
+    pub cost_report: Option<PathBuf>,
 }
 
 /// `asapdb plan`: plans `--workload` (or reads `--from-plan`), then writes
@@ -113,10 +118,10 @@ pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
         let text = serde_json::to_string_pretty(&file)?;
         std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
         for (node, reason) in &not_assigned {
-            println!("not on the collector: node {node}: {reason:?}");
+            println!("computed by the server, not by the collector: view {node} ({reason:?})");
         }
         println!(
-            "wrote {} (collector views {:?}, backend reads raw {:?})",
+            "wrote {}\n  views the collector computes: {:?}\n  metrics whose samples the server needs: {:?}",
             out.display(),
             file.dag.roots,
             file.backend_reads_raw,
@@ -153,7 +158,7 @@ fn plan(args: &PlanArgs, workload: &Path) -> anyhow::Result<InstallablePlan> {
         save_plan(&plan, out)?;
         println!("\nwrote {}", out.display());
     }
-    if let Some(path) = &args.report {
+    if let Some(path) = &args.cost_report {
         save_report(&report, path)?;
     }
     Ok(plan)

@@ -515,7 +515,7 @@ async fn otlp_resource_attributes_give_job_and_instance() {
 /// series of a resource with it, as Prometheus' `promote_resource_attributes`
 /// does: the planned query sums by it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
+async fn a_raw_only_data_plane_promotes_the_settings_resource_attributes() {
     let query = "sum by (deployment_environment) (sum_over_time(data[1m]))";
     let mut request = otlp_request();
     request.resource_metrics[0].resource = Some(Resource {

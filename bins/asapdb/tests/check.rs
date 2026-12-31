@@ -1,17 +1,11 @@
 //! `asapdb check`: valid settings and files exit 0; anything that cannot be
 //! parsed or is not valid exits 1 with the reason, and nothing is written.
 
-use std::path::Path;
-
-use serde_json::Value;
-
 mod common;
-use common::{arg, exits_with, plan_file, repo};
+use common::{
+    arg, collector_views, edit_json, exits_with, plan_file, repo, COLLECTED_WORKLOAD as WORKLOAD,
+};
 
-/// A quantile, whose DDSketch view the collector can build.
-const WORKLOAD: &str = "asap-integration-tests/tests/workloads/sketch-plan-quantile-single.json";
-const COLLECTOR_CAPABILITIES: &str =
-    "asap-integration-tests/tests/data/collector-capabilities.json";
 const WITH_OTLP: [&str; 2] = ["--set", "data_sources=[{type: otlp}]"];
 
 /// Checks `args`, which must be refused with `expected`.
@@ -21,30 +15,6 @@ fn refused(args: &[&str], expected: &str) {
         stderr.contains(expected),
         "{args:?}: no {expected:?} in {stderr}"
     );
-}
-
-/// `views.json` beside `plan`, its collector views.
-fn collector_views(plan: &Path) -> std::path::PathBuf {
-    let views = plan.with_file_name("views.json");
-    let args = [
-        "plan",
-        "--from-plan",
-        arg(plan),
-        "--collector-capabilities",
-        arg(&repo(COLLECTOR_CAPABILITIES)),
-        "--collector-views",
-        arg(&views),
-    ]
-    .map(str::to_owned);
-    exits_with(0, &args.iter().map(String::as_str).collect::<Vec<_>>());
-    views
-}
-
-/// The JSON file at `path`, changed by `edit` and written back.
-fn edit_json(path: &Path, edit: impl FnOnce(&mut Value)) {
-    let mut value: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    edit(&mut value);
-    std::fs::write(path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 }
 
 /// A configuration alone, a workload alone, and a plan with its collector
@@ -96,6 +66,26 @@ fn wrong_settings_are_refused() {
         ),
         ("listen: {http: nowhere}", "listen.http: \"nowhere\""),
         ("planning: {cost_inputs: missing.json}", "missing.json"),
+        (
+            "limits: {max_memory_bytes_per_run: 0}",
+            "limits.max_memory_bytes_per_run: needs at least 1 byte",
+        ),
+        (
+            "ingest: {max_queued_windows: 0}",
+            "ingest.max_queued_windows: needs at least 1",
+        ),
+        (
+            "storage: {persist_views: false, view_cache_max_bytes: 1}",
+            "storage.view_cache_max_bytes: needs `storage.persist_views: true`",
+        ),
+        (
+            "storage: {persist_views: false, view_cache_retention_period_ms: 1}",
+            "storage.view_cache_retention_period_ms: needs `storage.persist_views: true`",
+        ),
+        (
+            "precompute: {mode: window, max_memory_bytes: 1}",
+            "precompute.max_memory_bytes: needs `precompute.mode: push`",
+        ),
         ("threads: [", "asapdb.yaml"),
     ] {
         std::fs::write(&config, text).unwrap();
@@ -127,7 +117,7 @@ fn an_existing_database_that_does_not_fit_is_refused() {
     let through_asapdb = database("type: victoriametrics, ingest_through: asapdb");
     for keys in [
         "type: victoriametrics, ingest_through: asapdb, write_queue_max_bytes: 1, \
-         write_concurrency: 1",
+         max_concurrent_writes: 1",
         "type: prometheus, ingest_through: existing_database",
     ] {
         let set = database(keys);
@@ -152,8 +142,8 @@ fn an_existing_database_that_does_not_fit_is_refused() {
             "supported only with type `victoriametrics`",
         ),
         (
-            "type: victoriametrics, ingest_through: existing_database, write_concurrency: 1",
-            "existing_database.write_concurrency: needs `ingest_through: asapdb`",
+            "type: victoriametrics, ingest_through: existing_database, max_concurrent_writes: 1",
+            "existing_database.max_concurrent_writes: needs `ingest_through: asapdb`",
         ),
         (
             "type: victoriametrics, ingest_through: existing_database, write_queue_max_bytes: 1",
@@ -174,6 +164,15 @@ fn an_existing_database_that_does_not_fit_is_refused() {
     ] {
         let set = database(keys);
         refused(&[&from_workload[..], &["--set", &set]].concat(), expected);
+    }
+    for url in ["http://127.0.0.1:1/?tenant=1", "http://127.0.0.1:1#a"] {
+        let set = format!(
+            "existing_database={{type: prometheus, ingest_through: existing_database, url: '{url}'}}"
+        );
+        refused(
+            &[&from_workload[..], &["--set", &set]].concat(),
+            "existing_database.url: ",
+        );
     }
     let clickhouse = database("type: clickhouse, ingest_through: existing_database");
     refused(

@@ -52,20 +52,21 @@ pub fn plan_summary(plan: &InstallablePlan, report: &SelectedPlanReport) -> anyh
             .with_context(|| format!("the report has no view {id}"))?;
         let refresh = match dag.ingestion_refresh(id) {
             _ if view.refresh() == MaterializedViewRefresh::OnFirstRead => {
-                "computed when first read".to_owned()
+                "when first read".to_owned()
             }
-            IngestionRefresh::Periodic(window) => format!("every {}", seconds(window.width_ms)),
+            IngestionRefresh::Periodic(window) => {
+                format!("every {}", seconds(window.width_ms))
+            }
             IngestionRefresh::Once(_) => "once".to_owned(),
-            IngestionRefresh::NoWindow => "with no window".to_owned(),
+            IngestionRefresh::NoWindow => "over all samples".to_owned(),
         };
         let kept = match view.retention() {
             ViewRetention::BackFromNewestEvaluationMs(ms) => format!("kept {}", seconds(ms)),
-            ViewRetention::UntilPlanRemoved => "kept with the plan".to_owned(),
+            ViewRetention::UntilPlanRemoved => "kept until the plan changes".to_owned(),
         };
         writeln!(
             out,
-            "  view {id}: {:?} from {}; {refresh}, {kept}, {:.1} MB in memory",
-            usage.operator,
+            "  view {id}: computed from {} {refresh}, {kept}, {:.1} MB in memory",
             reads(id),
             megabytes(usage.average_memory_bytes),
         )?;
@@ -80,9 +81,9 @@ pub fn plan_summary(plan: &InstallablePlan, report: &SelectedPlanReport) -> anyh
     }
     let usage = &report.predicted_usage;
     // Under cost models 2 and 3 a plan has no cost, only its usage.
-    let cost = report
-        .cost_per_second
-        .map_or(String::new(), |cost| format!("{cost:.2} per second; "));
+    let cost = report.cost_per_second.map_or(String::new(), |cost| {
+        format!("{cost:.2} per second (a number for comparing plans); ")
+    });
     writeln!(
         out,
         "\npredicted cost: {cost}{:.3} CPU cores, {:.1} MB of memory at the peak, \
@@ -121,8 +122,8 @@ mod tests {
         let (plan, report) = plan_workload(&workload, &DeploymentInputs::default()).unwrap();
         let summary = plan_summary(&plan, &report).unwrap();
         for expected in [
-            "views kept: 2\n  view 1: SummaryTumblingWindowChain from raw samples of data; every ",
-            "  view 2: SummaryMergeWindows from view 1; every ",
+            "views kept: 2\n  view 1: computed from raw samples of data every ",
+            "  view 2: computed from view 1 every ",
             "queries: 1\n  quantile_over_time(0.99, data[5m])\n    from view 1, view 2\n",
             "predicted cost: ",
             "\nassumed data fact: source data declares no column_magnitudes",

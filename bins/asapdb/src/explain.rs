@@ -10,27 +10,26 @@ use clap::ValueEnum;
 
 use crate::server_args::SettingsArgs;
 
-/// Print how the engines run a plan: each task (node parallelism), its
-/// data parallelism, merge points and build timing, as text, a text
-/// timeline (the tasks on their threads over schematic time), JSON
-/// (`asapdb-parallelism/v1`) or one HTML page that opens offline.
-/// The threads are those of the `threads` settings, or the server's defaults
-/// on `--cores` cores.
+/// Show which threads run each part of a plan, and when. AsapDB splits a plan
+/// into tasks. Several tasks can run at the same time, and one task can be
+/// split into copies that each work on a part of the data. The number of
+/// threads comes from the `threads` settings, or by default from the number of
+/// cores.
 #[derive(clap::Args, Debug)]
 pub struct ExplainArgs {
-    /// The plan file (`asapdb plan --out`).
+    /// The plan file that `asapdb plan --out` wrote.
     #[arg(long, help_heading = "Input")]
     pub plan: PathBuf,
-    /// The cores the server's default thread counts are taken from
-    /// (default: this host's).
+    /// How many CPU cores the server has. The default numbers of threads depend
+    /// on it. Default: the cores of this machine.
     #[arg(long, help_heading = "Settings")]
     pub cores: Option<u32>,
     #[command(flatten)]
     pub settings: SettingsArgs,
-    /// Output format.
+    /// What to print.
     #[arg(long, value_enum, default_value_t = ViewFormat::Text, help_heading = "Output")]
     pub format: ViewFormat,
-    /// Where to write the output (default: standard output).
+    /// The file to write to. Default: standard output.
     #[arg(short, long, help_heading = "Output")]
     pub out: Option<PathBuf>,
 }
@@ -38,14 +37,15 @@ pub struct ExplainArgs {
 /// The parallelism viewer's output formats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ViewFormat {
-    /// Plain text.
+    /// The tasks and their steps, as text.
     Text,
-    /// The timeline as text: the tasks on the threads that run them, over
-    /// a few windows of schematic time.
+    /// A timeline as text: what each thread does while a few windows pass. It
+    /// shows the order of the work, not measured times.
     TimelineText,
-    /// JSON (`asapdb-parallelism/v1`).
+    /// All of it as JSON (`asapdb-parallelism/v1`).
     Json,
-    /// One HTML page that opens offline.
+    /// The tasks and the timeline as one HTML page, which opens without a
+    /// network.
     Html,
 }
 

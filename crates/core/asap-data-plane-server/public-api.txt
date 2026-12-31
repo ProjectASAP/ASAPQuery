@@ -48,8 +48,8 @@ pub asap_data_plane_server::engine::EngineOptions::result_cache: bool
 pub asap_data_plane_server::engine::EngineOptions::result_cache_max_bytes: usize
 pub asap_data_plane_server::engine::EngineOptions::run_memory_limit_bytes: usize
 pub asap_data_plane_server::engine::EngineOptions::share_one_evaluation_results: bool
-pub asap_data_plane_server::engine::EngineOptions::view_cache_idle_ms: core::option::Option<u64>
 pub asap_data_plane_server::engine::EngineOptions::view_cache_max_bytes: core::option::Option<u64>
+pub asap_data_plane_server::engine::EngineOptions::view_cache_retention_period_ms: core::option::Option<u64>
 pub asap_data_plane_server::engine::EngineOptions::view_dir: core::option::Option<std::path::PathBuf>
 pub asap_data_plane_server::engine::EngineOptions::view_read: asap_storage_engine::segment::ViewRead
 pub asap_data_plane_server::engine::EngineOptions::view_segment_ms: i64
@@ -113,37 +113,37 @@ pub asap_data_plane_server::settings::LogLevel::Warn
 impl asap_data_plane_server::settings::LogLevel
 pub fn asap_data_plane_server::settings::LogLevel::as_str(self) -> &'static str
 pub enum asap_data_plane_server::settings::TimestampUnit
-pub asap_data_plane_server::settings::TimestampUnit::Millis
+pub asap_data_plane_server::settings::TimestampUnit::Milliseconds
 pub asap_data_plane_server::settings::TimestampUnit::Seconds
 pub struct asap_data_plane_server::settings::ExistingDatabase
 pub asap_data_plane_server::settings::ExistingDatabase::database: core::option::Option<alloc::string::String>
 pub asap_data_plane_server::settings::ExistingDatabase::database_type: asap_data_plane_server::settings::DatabaseType
 pub asap_data_plane_server::settings::ExistingDatabase::ingest_through: core::option::Option<asap_data_plane_server::settings::IngestThrough>
+pub asap_data_plane_server::settings::ExistingDatabase::max_concurrent_writes: core::option::Option<usize>
 pub asap_data_plane_server::settings::ExistingDatabase::timeout_seconds: u64
 pub asap_data_plane_server::settings::ExistingDatabase::url: alloc::string::String
-pub asap_data_plane_server::settings::ExistingDatabase::write_concurrency: core::option::Option<usize>
 pub asap_data_plane_server::settings::ExistingDatabase::write_queue_max_bytes: core::option::Option<u64>
 impl asap_data_plane_server::settings::ExistingDatabase
 pub fn asap_data_plane_server::settings::ExistingDatabase::new(asap_data_plane_server::settings::DatabaseType, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct asap_data_plane_server::settings::FileSource
-pub asap_data_plane_server::settings::FileSource::advance_watermark: bool
+pub asap_data_plane_server::settings::FileSource::close_windows_at_end: bool
+pub asap_data_plane_server::settings::FileSource::first_row_time_ms: core::option::Option<i64>
 pub asap_data_plane_server::settings::FileSource::format: asap_data_plane_server::settings::FileFormat
 pub asap_data_plane_server::settings::FileSource::label_columns: alloc::vec::Vec<alloc::string::String>
 pub asap_data_plane_server::settings::FileSource::metric: alloc::string::String
 pub asap_data_plane_server::settings::FileSource::path: std::path::PathBuf
-pub asap_data_plane_server::settings::FileSource::start_ts_ms: core::option::Option<i64>
+pub asap_data_plane_server::settings::FileSource::time_between_rows_ms: core::option::Option<i64>
 pub asap_data_plane_server::settings::FileSource::timestamp_column: core::option::Option<alloc::string::String>
 pub asap_data_plane_server::settings::FileSource::timestamp_unit: core::option::Option<asap_data_plane_server::settings::TimestampUnit>
-pub asap_data_plane_server::settings::FileSource::ts_step_ms: core::option::Option<i64>
 pub asap_data_plane_server::settings::FileSource::value_column: alloc::string::String
 impl asap_data_plane_server::settings::FileSource
-pub fn asap_data_plane_server::settings::FileSource::source(&self) -> anyhow::Result<asap_ingest_file::FileSource>
+pub fn asap_data_plane_server::settings::FileSource::adapter_source(&self) -> anyhow::Result<asap_ingest_file::FileSource>
 pub struct asap_data_plane_server::settings::IngestSettings
 pub asap_data_plane_server::settings::IngestSettings::allowed_lateness_ms: u64
+pub asap_data_plane_server::settings::IngestSettings::data_start_time_ms: core::option::Option<i64>
 pub asap_data_plane_server::settings::IngestSettings::max_future_ms: u64
-pub asap_data_plane_server::settings::IngestSettings::max_precompute_backlog_windows: usize
-pub asap_data_plane_server::settings::IngestSettings::max_queued_samples: u64
-pub asap_data_plane_server::settings::IngestSettings::stream_start_ms: core::option::Option<i64>
+pub asap_data_plane_server::settings::IngestSettings::max_queued_samples_per_thread: u64
+pub asap_data_plane_server::settings::IngestSettings::max_queued_windows: usize
 impl core::default::Default for asap_data_plane_server::settings::IngestSettings
 pub fn asap_data_plane_server::settings::IngestSettings::default() -> Self
 pub struct asap_data_plane_server::settings::LimitSettings
@@ -165,14 +165,14 @@ pub asap_data_plane_server::settings::PlanningSettings::deployment_capabilities:
 pub asap_data_plane_server::settings::PlanningSettings::ignore_accuracy_guarantees: bool
 pub asap_data_plane_server::settings::PlanningSettings::sql_tables: core::option::Option<std::path::PathBuf>
 pub struct asap_data_plane_server::settings::PrecomputeSettings
-pub asap_data_plane_server::settings::PrecomputeSettings::memory_budget_bytes: core::option::Option<u64>
+pub asap_data_plane_server::settings::PrecomputeSettings::max_memory_bytes: core::option::Option<u64>
 pub asap_data_plane_server::settings::PrecomputeSettings::mode: asap_data_plane_server::engine::PrecomputeMode
 impl core::default::Default for asap_data_plane_server::settings::PrecomputeSettings
 pub fn asap_data_plane_server::settings::PrecomputeSettings::default() -> Self
 pub struct asap_data_plane_server::settings::QuerySettings
-pub asap_data_plane_server::settings::QuerySettings::query_time_results_max_bytes: usize
 pub asap_data_plane_server::settings::QuerySettings::result_cache: bool
 pub asap_data_plane_server::settings::QuerySettings::result_cache_max_bytes: usize
+pub asap_data_plane_server::settings::QuerySettings::shared_results_max_bytes: usize
 impl core::default::Default for asap_data_plane_server::settings::QuerySettings
 pub fn asap_data_plane_server::settings::QuerySettings::default() -> Self
 pub struct asap_data_plane_server::settings::SettingOverride
@@ -204,10 +204,10 @@ impl core::default::Default for asap_data_plane_server::settings::Settings
 pub fn asap_data_plane_server::settings::Settings::default() -> Self
 pub struct asap_data_plane_server::settings::StorageSettings
 pub asap_data_plane_server::settings::StorageSettings::data_dir: core::option::Option<std::path::PathBuf>
+pub asap_data_plane_server::settings::StorageSettings::extra_retention_ms: u64
 pub asap_data_plane_server::settings::StorageSettings::persist_views: bool
-pub asap_data_plane_server::settings::StorageSettings::view_cache_idle_ms: core::option::Option<u64>
 pub asap_data_plane_server::settings::StorageSettings::view_cache_max_bytes: core::option::Option<u64>
-pub asap_data_plane_server::settings::StorageSettings::view_retention_margin_ms: u64
+pub asap_data_plane_server::settings::StorageSettings::view_cache_retention_period_ms: core::option::Option<u64>
 pub asap_data_plane_server::settings::StorageSettings::view_sync_interval_ms: u64
 impl asap_data_plane_server::settings::StorageSettings
 pub fn asap_data_plane_server::settings::StorageSettings::data_dir(&self) -> &std::path::Path
@@ -233,14 +233,13 @@ pub struct asap_data_plane_server::startup::ServerInputs
 pub asap_data_plane_server::startup::ServerInputs::plan_source: core::option::Option<asap_data_plane_server::startup::PlanSource>
 pub asap_data_plane_server::startup::ServerInputs::settings: asap_data_plane_server::settings::Settings
 impl asap_data_plane_server::startup::ServerInputs
-pub fn asap_data_plane_server::startup::ServerInputs::install(&self, &str) -> anyhow::Result<asap_data_plane_server::DataPlane>
+pub fn asap_data_plane_server::startup::ServerInputs::install(&self, &str, core::option::Option<&asap_data_plane_server::startup::DataDirectory>) -> anyhow::Result<asap_data_plane_server::DataPlane>
 pub fn asap_data_plane_server::startup::ServerInputs::open_data_directory(&self) -> anyhow::Result<core::option::Option<asap_data_plane_server::startup::DataDirectory>>
 pub struct asap_data_plane_server::startup::WorkloadToPlan
 pub asap_data_plane_server::startup::WorkloadToPlan::planning: asap_data_plane_server::planning::DeploymentInputs
 pub asap_data_plane_server::startup::WorkloadToPlan::workload: asap_types::workload::planning::PlanningWorkload
 impl asap_data_plane_server::startup::WorkloadToPlan
-pub fn asap_data_plane_server::startup::WorkloadToPlan::make_plan(&self, &asap_data_plane_server::startup::DataDirectory, asap_data_plane_server::startup::ServerBuild) -> anyhow::Result<alloc::string::String>
-pub fn asap_data_plane_server::startup::WorkloadToPlan::saved_plan(&self, &asap_data_plane_server::startup::DataDirectory, asap_data_plane_server::startup::ServerBuild) -> anyhow::Result<core::option::Option<alloc::string::String>>
+pub fn asap_data_plane_server::startup::WorkloadToPlan::saved_or_new_plan(&self, &asap_data_plane_server::startup::DataDirectory, asap_data_plane_server::startup::ServerBuild, impl core::ops::function::FnOnce()) -> anyhow::Result<alloc::string::String>
 pub fn asap_data_plane_server::startup::check(asap_data_plane_server::settings::Settings, core::option::Option<asap_data_plane_server::startup::PlanSourceFile<'_>>, core::option::Option<&std::path::Path>) -> anyhow::Result<asap_data_plane_server::startup::ServerInputs>
 pub enum asap_data_plane_server::ServerState
 pub asap_data_plane_server::ServerState::NotReady

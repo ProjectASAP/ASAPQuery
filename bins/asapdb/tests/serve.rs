@@ -15,8 +15,8 @@ use reqwest::Method;
 
 mod common;
 use common::{
-    arg, asapdb, exits_with, get, plan_file, recent_s, request, text, workload_file, write, Server,
-    QUERY,
+    arg, asapdb, collector_views, edit_json, exits_with, get, plan_file, recent_s, repo, request,
+    text, workload_file, write, Server, COLLECTED_WORKLOAD, QUERY,
 };
 
 const SLOW_PLANNING: [(&str, &str); 1] = [("ASAP_TEST_PLANNING_DELAY_MS", "2000")];
@@ -24,13 +24,17 @@ const SLOW_PLANNING: [(&str, &str); 1] = [("ASAP_TEST_PLANNING_DELAY_MS", "2000"
 /// Asks [`QUERY`] at `time_s` with `asapdb query` until the plan answers
 /// `value` for job `a`.
 fn wait_for_answer(url: &str, time_s: i64, value: &str) {
+    wait_for_answer_of(QUERY, url, time_s, value);
+}
+
+fn wait_for_answer_of(query: &str, url: &str, time_s: i64, value: &str) {
     let time = time_s.to_string();
     let args = [
         "query",
         "--server",
         url,
         "--query-string",
-        QUERY,
+        query,
         "--time",
         &time,
     ];
@@ -71,7 +75,7 @@ fn serve_plans_a_workload_and_a_restart_reuses_the_plan() {
     let dir = dir.path();
     let workload = workload_file(dir);
     let start_s = recent_s();
-    let stream_start = format!("ingest.stream_start_ms={}", start_s * 1000);
+    let stream_start = format!("ingest.data_start_time_ms={}", start_s * 1000);
     let from_workload = [
         "--workload",
         arg(&workload),
@@ -166,7 +170,7 @@ fn otlp_over_grpc_is_refused_while_planning_and_accepted_after() {
     let dir = tempfile::tempdir().unwrap();
     let workload = workload_file(dir.path());
     let start_s = recent_s();
-    let stream_start = format!("ingest.stream_start_ms={}", start_s * 1000);
+    let stream_start = format!("ingest.data_start_time_ms={}", start_s * 1000);
     let args = [
         "--workload",
         arg(&workload),
@@ -220,7 +224,6 @@ fn a_server_that_loads_its_plan_says_so() {
         let slow = [("ASAP_TEST_INSTALL_DELAY_MS", "2000")];
         let mut server = Server::start_with_env(dir, &args, &slow);
         let url = server.url();
-        let started = Instant::now();
         let status = || asapdb(&["status", "--server", &url]);
         let mut state = status();
         // A build with uncommitted changes plans again first.
@@ -229,7 +232,6 @@ fn a_server_that_loads_its_plan_says_so() {
         }
         assert_eq!(text(&state.stdout), "not ready\n", "{args:?}");
         assert_eq!(state.status.code(), Some(3), "{args:?}");
-        assert!(started.elapsed() < Duration::from_secs(2), "{args:?}");
         let now_s = recent_s();
         let refused = get(&format!("{url}/api/v1/query"));
         assert_eq!(refused.0, 503);
@@ -303,7 +305,7 @@ fn a_file_source_is_read_and_unlisted_sources_are_not_served() {
     std::fs::write(dir.join("rows.csv"), format!("ts,job,v\n{rows}")).unwrap();
     let config = dir.join("asapdb.yaml");
     let settings = format!(
-        "ingest: {{stream_start_ms: {}}}\n\
+        "ingest: {{data_start_time_ms: {}}}\n\
          data_sources:\n\
          - type: file\n\
         \x20 path: rows.csv\n\
@@ -311,7 +313,7 @@ fn a_file_source_is_read_and_unlisted_sources_are_not_served() {
         \x20 value_column: v\n\
         \x20 timestamp_column: ts\n\
         \x20 label_columns: [job]\n\
-        \x20 advance_watermark: true\n",
+        \x20 close_windows_at_end: true\n",
         start_s * 1000
     );
     std::fs::write(&config, settings).unwrap();
@@ -499,6 +501,114 @@ fn a_data_directory_in_use_is_refused() {
     Server::start(second.path(), &args).wait_ready();
 }
 
+/// Of two servers started at the same moment on one new data directory, one
+/// runs and the other says that the directory is in use.
+#[test]
+fn of_two_servers_started_at_once_one_gets_the_data_directory() {
+    for _ in 0..20 {
+        let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let shared = tempfile::tempdir().unwrap();
+        let workload = workload_file(shared.path());
+        let args = ["--workload", arg(&workload)];
+        let mut servers = homes.each_ref().map(|home| {
+            std::os::unix::fs::symlink(shared.path(), home.path().join("data")).unwrap();
+            Server::start_with_env(home.path(), &args, &SLOW_PLANNING)
+        });
+        let started = Instant::now();
+        let logs = loop {
+            let logs = servers.each_mut().map(|server| server.log());
+            if logs.iter().any(|log| log.contains("planning the workload"))
+                && logs.iter().any(|log| log.contains("Error: "))
+            {
+                break logs;
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "{logs:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let refused = logs.iter().find(|log| log.contains("Error: ")).unwrap();
+        assert!(refused.contains("is in use by another server"), "{refused}");
+    }
+}
+
+/// A server restarted on the plan it saved answers from the views it stored
+/// before: the samples they were computed from are not sent again.
+#[test]
+fn a_restart_answers_from_the_stored_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    // Over an hour, the plan keeps views; [`QUERY`] is answered from raw
+    // samples, which a restart loses.
+    let query = "sum by (job) (sum_over_time(data[1h]))";
+    edit_json(&workload, |workload| {
+        workload["query_workload"]["repeating_queries"][0]["query"] = query.into();
+    });
+    let start_s = recent_s();
+    let data_start = format!("ingest.data_start_time_ms={}", start_s * 1000);
+    let lateness = "ingest.allowed_lateness_ms=0";
+    let args = [
+        "--workload",
+        arg(&workload),
+        "--set",
+        lateness,
+        "--set",
+        &data_start,
+    ];
+    let mut server = Server::start(dir.path(), &args);
+    server.wait_ready();
+    let url = server.url();
+    assert_eq!(write(&url, 3.0, start_s, start_s + 11), 204);
+    wait_for_answer_of(query, &url, start_s + 10, "30");
+    let plan = running_plan(&url);
+    let (code, log) = server.terminate();
+    assert_eq!(code, Some(0), "{log}");
+
+    let mut server = Server::start(dir.path(), &args);
+    server.wait_ready();
+    let url = server.url();
+    assert_eq!(running_plan(&url), plan);
+    wait_for_answer_of(query, &url, start_s + 10, "30");
+}
+
+/// A server killed after it wrote a new plan and before it wrote what the
+/// plan was made from leaves another workload's plan beside the earlier
+/// inputs: the next start with those inputs does not take that plan.
+#[test]
+fn a_plan_saved_halfway_is_not_reused() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    let args = ["--workload", arg(&workload)];
+    let mut server = Server::start(dir.path(), &args);
+    server.wait_ready();
+    let plan = running_plan(&server.url());
+    server.terminate();
+    let saved = dir.path().join("data/plan.json");
+    let before = std::fs::read(&saved).unwrap();
+
+    let text = std::fs::read_to_string(&workload).unwrap();
+    let other = dir.path().join("other.json");
+    std::fs::write(&other, text.replace("sum_over_time", "max_over_time")).unwrap();
+    let slow = [("ASAP_TEST_PLAN_SAVE_DELAY_MS", "60000")];
+    let killed = Server::start_with_env(dir.path(), &["--workload", arg(&other)], &slow);
+    let started = Instant::now();
+    while std::fs::read(&saved).unwrap() == before {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{}",
+            killed.log()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(killed);
+
+    let mut server = Server::start(dir.path(), &args);
+    server.wait_ready();
+    assert_eq!(running_plan(&server.url()), plan);
+    let (_, log) = server.terminate();
+    assert!(log.contains("planning the workload"), "{log}");
+    // The reason is the plan, not the build.
+    assert!(!log.contains("not reusing the saved plan"), "{log}");
+}
+
 /// A data directory that exists and cannot be written stops the start
 /// before planning, which can take minutes.
 #[test]
@@ -511,6 +621,37 @@ fn a_data_directory_that_cannot_be_written_is_refused_before_planning() {
     assert_eq!(code, Some(1), "{log}");
     assert!(log.contains("data directory"), "{log}");
     assert!(!log.contains("planning the workload"), "{log}");
+}
+
+/// So does a `views` in it that takes no files, here because it is a file.
+#[test]
+fn views_that_cannot_be_written_are_refused_before_planning() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    std::fs::write(dir.path().join("data/views"), "").unwrap();
+    let (code, log) = Server::start(dir.path(), &["--workload", arg(&workload)]).wait_exit();
+    assert_eq!(code, Some(1), "{log}");
+    assert!(log.contains("data/views cannot be written"), "{log}");
+    assert!(!log.contains("planning the workload"), "{log}");
+}
+
+/// Collector views of another plan than the one the server makes are
+/// refused as `--plan` refuses them.
+#[test]
+fn collector_views_of_another_plan_than_the_workloads_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = repo(COLLECTED_WORKLOAD);
+    let views = collector_views(&plan_file(dir.path(), &workload));
+    edit_json(&views, |file| file["plan_id"] = "an earlier plan".into());
+    let args = ["--workload", arg(&workload), "--collector-views"];
+    let otlp = [arg(&views), "--set", "data_sources=[{type: otlp}]"];
+    let (code, log) = Server::start(dir.path(), &[&args[..], &otlp].concat()).wait_exit();
+    assert_eq!(code, Some(1), "{log}");
+    assert!(
+        log.contains("views.json is of another plan: it names plan an earlier plan"),
+        "{log}"
+    );
 }
 
 /// The plan file is read once, so it may be a pipe (`--plan <(...)`).

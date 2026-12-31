@@ -13,6 +13,12 @@ use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, Wri
 /// The query of [`workload_file`].
 pub const QUERY: &str = "sum by (job) (sum_over_time(data[10s]))";
 
+/// A workload of one quantile, whose DDSketch view the collector can build.
+pub const COLLECTED_WORKLOAD: &str =
+    "asap-integration-tests/tests/workloads/sketch-plan-quantile-single.json";
+const COLLECTOR_CAPABILITIES: &str =
+    "asap-integration-tests/tests/data/collector-capabilities.json";
+
 /// `relative`, a path in the repository.
 pub fn repo(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -55,6 +61,31 @@ pub fn plan_file(dir: &Path, workload: &Path) -> PathBuf {
     let plan = dir.join("plan.json");
     exits_with(0, &["plan", "--workload", arg(workload), "-o", arg(&plan)]);
     plan
+}
+
+/// `views.json` beside `plan`, its collector views.
+pub fn collector_views(plan: &Path) -> PathBuf {
+    let views = plan.with_file_name("views.json");
+    let args = [
+        "plan",
+        "--from-plan",
+        arg(plan),
+        "--collector-capabilities",
+        arg(&repo(COLLECTOR_CAPABILITIES)),
+        "--collector-views",
+        arg(&views),
+    ]
+    .map(str::to_owned);
+    exits_with(0, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    views
+}
+
+/// The JSON file at `path`, changed by `edit` and written back.
+pub fn edit_json(path: &Path, edit: impl FnOnce(&mut serde_json::Value)) {
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    edit(&mut value);
+    std::fs::write(path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 }
 
 /// A workload file of [`QUERY`] every 10 s over the gauge `data`, declared

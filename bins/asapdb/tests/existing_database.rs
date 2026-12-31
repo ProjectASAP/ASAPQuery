@@ -1,0 +1,287 @@
+//! `asapdb serve` in front of an existing database, run as a process: the
+//! writes it accepted reach the database before it exits, requests of any
+//! size are passed on, no spelling of an ingest path goes around AsapDB, and
+//! the log says when the database is down.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::Bytes;
+use axum::http::{Method, StatusCode, Uri};
+use axum::response::IntoResponse;
+
+mod common;
+use common::{arg, get, plan_file, recent_s, request, workload_file, write, Server};
+
+/// What the database got and how it answers.
+struct Behavior {
+    /// Each write is answered after this long.
+    write_delay: Duration,
+    write_status: StatusCode,
+    writes: usize,
+    /// Every other request: its method, path and body length.
+    others: Vec<(String, usize)>,
+}
+
+/// An existing database on a port of its own.
+struct Database {
+    address: String,
+    behavior: Arc<Mutex<Behavior>>,
+}
+
+impl Database {
+    fn start(write_delay: Duration) -> Self {
+        let behavior = Arc::new(Mutex::new(Behavior {
+            write_delay,
+            write_status: StatusCode::NO_CONTENT,
+            writes: 0,
+            others: Vec::new(),
+        }));
+        let shared = behavior.clone();
+        let answer = |method: Method, uri: Uri, body: Bytes| async move {
+            if uri.path() == "/api/v1/export" {
+                // One chunk of a response that never ends.
+                let first = futures::stream::iter([Ok::<_, std::io::Error>("first")]);
+                let body = futures::StreamExt::chain(first, futures::stream::pending());
+                return axum::body::Body::from_stream(body).into_response();
+            }
+            if uri.path() != "/api/v1/write" {
+                let request = (format!("{method} {}", uri.path()), body.len());
+                shared.lock().unwrap().others.push(request);
+                return StatusCode::OK.into_response();
+            }
+            let delay = shared.lock().unwrap().write_delay;
+            tokio::time::sleep(delay).await;
+            let mut shared = shared.lock().unwrap();
+            shared.writes += usize::from(shared.write_status.is_success());
+            shared.write_status.into_response()
+        };
+        let app = axum::Router::new()
+            .fallback(answer)
+            .layer(axum::extract::DefaultBodyLimit::disable());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                axum::serve(listener, app).await.unwrap();
+            });
+        });
+        Self { address, behavior }
+    }
+
+    fn writes(&self) -> usize {
+        self.behavior.lock().unwrap().writes
+    }
+
+    fn others(&self) -> Vec<(String, usize)> {
+        self.behavior.lock().unwrap().others.clone()
+    }
+}
+
+/// A server that writes the samples it accepts to the database at `address`,
+/// one request at a time, with the settings `more`.
+fn serve_through_asapdb(dir: &Path, address: &str, more: &[&str]) -> Server {
+    let plan = plan_file(dir, &workload_file(dir));
+    let database = format!(
+        "existing_database={{type: victoriametrics, url: 'http://{address}', \
+         ingest_through: asapdb, max_concurrent_writes: 1}}"
+    );
+    let mut args = vec!["--plan", arg(&plan), "--set", &database];
+    args.extend(more.iter().flat_map(|setting| ["--set", setting]));
+    let mut server = Server::start(dir, &args);
+    server.wait_ready();
+    server
+}
+
+/// SIGTERM while accepted writes wait for a slow database: every one of them
+/// reaches it before the server exits 0.
+#[test]
+fn a_shutdown_delivers_the_accepted_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start(Duration::from_millis(100));
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
+    let (url, start_s) = (server.url(), recent_s());
+    for second in 0..30 {
+        assert_eq!(
+            write(&url, 1.0, start_s + second, start_s + second + 1),
+            204
+        );
+    }
+    assert!(database.writes() < 30, "the database is slow");
+    server.sigterm();
+    let started = Instant::now();
+    while write(&url, 1.0, start_s + 30, start_s + 31) == 204 {
+        assert!(started.elapsed() < Duration::from_secs(1), "writes taken");
+    }
+    let (code, log) = server.wait_exit();
+    assert_eq!(code, Some(0), "{log}");
+    assert!(
+        database.writes() >= 30,
+        "{} of 30\n{log}",
+        database.writes()
+    );
+}
+
+/// Writes the database does not take before the shutdown's deadline are
+/// lost: the server ends at the deadline, says how many there are, and exits
+/// 1. So it does whether the database is down or holds a write.
+#[test]
+fn writes_left_at_the_shutdown_deadline_are_reported() {
+    let slow = Database::start(Duration::from_secs(60));
+    for address in ["127.0.0.1:1", slow.address.as_str()] {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = ["shutdown_timeout_seconds=2"];
+        let mut server = serve_through_asapdb(dir.path(), address, &settings);
+        let (url, start_s) = (server.url(), recent_s());
+        for second in 0..3 {
+            assert_eq!(
+                write(&url, 1.0, start_s + second, start_s + second + 1),
+                204
+            );
+        }
+        let started = Instant::now();
+        let (code, log) = server.terminate();
+        let took = started.elapsed();
+        assert_eq!(code, Some(1), "{log}");
+        assert!(log.contains("lost_requests=3"), "{log}");
+        assert!(log.contains("lost_bytes="), "{log}");
+        let expected = Duration::from_millis(1_900)..Duration::from_secs(5);
+        assert!(expected.contains(&took), "{took:?}\n{log}");
+    }
+}
+
+/// A request AsapDB does not read is passed on whatever its size, and a
+/// query of more than axum's default 2 MiB too, up to the limit documented.
+#[test]
+fn large_requests_are_passed_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start(Duration::ZERO);
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
+    let url = server.url();
+    let post = |path: &str, bytes: usize| {
+        let mut body = b"query=up&match[]=".to_vec();
+        body.resize(bytes, b'a');
+        request(Method::POST, &format!("{url}{path}"), body).0
+    };
+    let (large, larger) = (3 << 20, 40 << 20);
+    for (path, bytes) in [
+        ("/api/v1/series", larger),
+        ("/api/v1/query", large),
+        ("/api/v1/query_range", large),
+    ] {
+        assert_eq!(post(path, bytes), 200, "{path}");
+        let expected = (format!("POST {path}"), bytes);
+        assert_eq!(database.others().last(), Some(&expected));
+    }
+    assert_eq!(post("/api/v1/query", 11 << 20), 413);
+    assert_eq!(get(&format!("{url}/api/v1/labels")).0, 200);
+    let expected = ("GET /api/v1/labels".to_owned(), 0);
+    assert_eq!(database.others().last(), Some(&expected));
+}
+
+/// A response reaches the client as the database sends it, so a large one
+/// (`/api/v1/export`) is not held in memory.
+#[test]
+fn a_response_is_passed_on_as_it_arrives() {
+    use std::io::{Read, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start(Duration::ZERO);
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
+    let address = server.url().replace("http://", "");
+    let mut stream = std::net::TcpStream::connect(&address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let request = format!("GET /api/v1/export HTTP/1.1\r\nHost: {address}\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut received = Vec::new();
+    while !String::from_utf8_lossy(&received).contains("first") {
+        let mut chunk = [0; 1024];
+        let bytes = stream.read(&mut chunk).expect("the first chunk arrives");
+        assert_ne!(bytes, 0);
+        received.extend(&chunk[..bytes]);
+    }
+}
+
+/// No spelling of an ingest path that a database reads as one is passed on:
+/// its samples would go around AsapDB.
+#[test]
+fn no_spelling_of_an_ingest_path_is_passed_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start(Duration::ZERO);
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
+    let address = server.url().replace("http://", "");
+    for path in [
+        "/api/v1/import",
+        "/api/v1/import/",
+        "//api/v1/import",
+        "/api/v1/%69mport",
+        "/api//v1/x/%2e%2e/import",
+        "/api/v1/write/",
+        "//api/v1/write",
+        "/api/v1/%77rite",
+        "/v1/metrics/",
+    ] {
+        assert_eq!(post_raw(&address, path), 404, "{path}");
+    }
+    assert_eq!(post_raw(&address, "/api/v1/import/prometheus"), 200);
+    let mut others = database.others();
+    // The server's own test at startup that the database answers.
+    others.retain(|(request, _)| request != "GET /");
+    assert_eq!(others.len(), 1, "{others:?}");
+    assert_eq!(database.writes(), 0);
+}
+
+/// `POST path` with the path as written, which an HTTP client library would
+/// normalize; the status.
+fn post_raw(address: &str, path: &str) -> u16 {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+/// A database that stops taking writes, or stops answering, while the
+/// server runs is one warning, not one per request, and one line once it is
+/// back.
+#[test]
+fn a_database_that_goes_down_is_logged_once_and_when_it_is_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start(Duration::ZERO);
+    let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
+    let (url, start_s) = (server.url(), recent_s());
+    let fails = StatusCode::SERVICE_UNAVAILABLE;
+    database.behavior.lock().unwrap().write_status = fails;
+    for second in 0..5 {
+        assert_eq!(
+            write(&url, 1.0, start_s + second, start_s + second + 1),
+            204
+        );
+    }
+    let down = "the existing database does not take writes";
+    server.wait_for_log(down);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(server.log().matches(down).count(), 1, "{}", server.log());
+    database.behavior.lock().unwrap().write_status = StatusCode::NO_CONTENT;
+    server.wait_for_log("the existing database takes writes again");
+    let (code, log) = server.terminate();
+    assert_eq!(code, Some(0), "{log}");
+    assert_eq!(database.writes(), 5);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = serve_through_asapdb(dir.path(), "127.0.0.1:1", &[]);
+    server.wait_for_log("the existing database does not answer");
+    for _ in 0..3 {
+        assert_eq!(get(&format!("{}/api/v1/labels", server.url())).0, 502);
+    }
+    let down = "requests passed on to the existing database fail";
+    assert_eq!(server.log().matches(down).count(), 1, "{}", server.log());
+}

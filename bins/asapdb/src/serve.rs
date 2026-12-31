@@ -19,10 +19,11 @@ use tracing_subscriber::EnvFilter;
 use crate::server_args::ServerArgs;
 use crate::VERSION;
 
-/// Run a server: it ingests samples from the data sources, keeps the plan's
-/// views, and answers queries. Given a workload, it opens its port, plans
-/// the workload, and keeps the plan in the data directory, so that a
-/// restart with the same workload and planning settings does not plan again.
+/// Run a server. It takes in samples from the data sources, computes the views
+/// of its plan, and answers queries from them. Given a workload, the server
+/// opens its port, plans the workload, and saves the plan in its data
+/// directory. A restart uses the saved plan again if the workload, the planning
+/// settings, `query.result_cache` and the AsapDB version are the same.
 #[derive(clap::Args, Debug)]
 #[command(group(ArgGroup::new("served").args(["workload", "plan"]).required(true)))]
 pub struct ServeArgs {
@@ -43,7 +44,10 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(filter).init();
     let inputs = args.server.check(settings)?;
     let settings = &inputs.settings;
-    let file_source = settings.file().map(|file| file.source()).transpose()?;
+    let file_source = settings
+        .file()
+        .map(|file| file.adapter_source())
+        .transpose()?;
     // The file is read once serving starts; a file the read would stop on
     // at its start (missing, a column not in its header, a first row that
     // does not parse) stops the start instead.
@@ -65,20 +69,16 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     let plan = match &inputs.plan_source {
         Some(PlanSource::Workload(workload)) => {
             let directory = data_directory.as_ref().expect("opened to save the plan in");
-            match workload.saved_plan(directory, server_build())? {
-                Some(plan) => plan,
-                None => {
-                    tracing::info!("planning the workload");
-                    refusing.phase.send_replace(StartPhase::Planning);
-                    workload.make_plan(directory, server_build())?
-                }
-            }
+            workload.saved_or_new_plan(directory, server_build(), || {
+                tracing::info!("planning the workload");
+                refusing.enter(StartPhase::Planning);
+            })?
         }
         Some(PlanSource::Plan(plan)) => plan.clone(),
         None => unreachable!("clap requires --workload or --plan"),
     };
-    refusing.phase.send_replace(StartPhase::Loading);
-    let state = Arc::new(inputs.install(&plan)?);
+    refusing.enter(StartPhase::Loading);
+    let state = Arc::new(inputs.install(&plan, data_directory.as_ref())?);
     tracing::info!(
         plan_id = state.engine.plan_id(),
         queries = state.queries.len(),
@@ -153,7 +153,9 @@ async fn serve(
             None => Ok(()),
         }
     };
-    let advance_watermark = settings.file().is_some_and(|file| file.advance_watermark);
+    let close_windows_at_end = settings
+        .file()
+        .is_some_and(|file| file.close_windows_at_end);
     let (stop_file, file_stopped) = watch::channel(false);
     let file = async {
         let Some(source) = file_source else {
@@ -167,7 +169,7 @@ async fn serve(
             () = stopped(file_stopped) => {
                 tracing::info!(path = %path.display(), "shutdown: file ingest stopped");
             }
-            read = asap_ingest_file::ingest_file(state.engine.ingest().clone(), source, advance_watermark) => {
+            read = asap_ingest_file::ingest_file(state.engine.ingest().clone(), source, close_windows_at_end) => {
                 tracing::info!(path = %path.display(), rows = read?.rows, "file ingested");
             }
         }
@@ -189,12 +191,23 @@ async fn serve(
     state.engine.stop();
     tracing::info!(
         persist_backlog_windows = state.engine.persist_backlog_windows(),
-        "shutdown: writes refused (503); waiting for the refreshed windows to be written"
+        "shutdown: writes refused (503); waiting for the last windows and accepted writes"
     );
     let engine = state.clone();
-    let mut drained = tokio::task::spawn_blocking(move || engine.engine.wait_stopped(timeout));
+    let drained = async {
+        let windows = tokio::task::spawn_blocking(move || engine.engine.wait_stopped(timeout));
+        let writes = async {
+            match &state.raw_forward {
+                Some(forwarder) => forwarder.wait_delivered(deadline).await,
+                None => Ok(()),
+            }
+        };
+        let (all_written, delivered) = tokio::join!(windows, writes);
+        anyhow::Ok((all_written?, delivered))
+    };
+    tokio::pin!(drained);
     // The servers keep answering queries while the engine drains.
-    let all_written = tokio::select! {
+    let (all_written, delivered) = tokio::select! {
         drained = &mut drained => drained?,
         served = &mut serving => {
             served?;
@@ -210,6 +223,14 @@ async fn serve(
             "shutdown: the refreshed windows were not all written and synced; the ones left are lost"
         );
     }
+    if let Err(lost) = delivered {
+        tracing::error!(
+            lost_requests = lost.requests,
+            lost_bytes = lost.bytes,
+            timeout_seconds = settings.shutdown_timeout_seconds,
+            "shutdown: the existing database did not take every accepted write in time; the ones left are lost"
+        );
+    }
     let _ = stop_serving.send(true);
     match tokio::time::timeout_at(deadline, &mut serving).await {
         Ok(served) => {
@@ -221,7 +242,11 @@ async fn serve(
             "shutdown: requests still in flight at the deadline are dropped"
         ),
     }
-    anyhow::ensure!(all_written, "refreshed windows were lost at shutdown");
+    anyhow::ensure!(all_written, "windows were lost at shutdown");
+    anyhow::ensure!(
+        delivered.is_ok(),
+        "writes to the existing database were lost at shutdown"
+    );
     Ok(())
 }
 
@@ -263,6 +288,11 @@ impl RefusingServer {
         Ok(Self { phase, server })
     }
 
+    /// Reports `phase` from now on.
+    fn enter(&self, phase: StartPhase) {
+        self.phase.send_replace(phase);
+    }
+
     /// Lets the requests in flight finish; one that does not is dropped.
     async fn stop(mut self) {
         drop(self.phase);
@@ -279,7 +309,7 @@ impl RefusingServer {
 fn server_build() -> ServerBuild {
     ServerBuild {
         version: VERSION,
-        uncommitted_changes: VERSION.contains("uncommitted changes"),
+        uncommitted_changes: env!("ASAPDB_UNCOMMITTED_CHANGES") == "true",
     }
 }
 

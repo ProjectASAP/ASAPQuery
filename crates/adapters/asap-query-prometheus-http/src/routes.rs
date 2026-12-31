@@ -8,8 +8,8 @@ use asap_query_engine::{
     forward_reason_header_text, Fallback, NotAnswered, QueryEngine, QueryRunError,
     ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
-use axum::body::Bytes;
-use axum::extract::{OriginalUri, RawQuery, State};
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, OriginalUri, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -26,14 +26,20 @@ struct QueryState {
     fallback: Option<PrometheusHttpFallback>,
 }
 
+/// The longest body of a query, which is read whole to look the query up in
+/// the plan: Prometheus' own limit for the parameters of a request.
+const MAX_QUERY_BYTES: usize = 10 << 20;
+
 /// The Prometheus query routes over `query_engine`, forwarding what the plan
 /// does not answer to `fallback`, or refusing it without one. With one,
 /// every request no route of the merged router serves (labels, series,
-/// metadata) is passed on to it too.
+/// metadata) is passed on to it too, whatever its size. A query of more than
+/// [`MAX_QUERY_BYTES`] gets 413.
 pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<PrometheusHttpFallback>) -> Router {
     let mut router = Router::new()
         .route("/api/v1/query", get(query).post(query))
-        .route("/api/v1/query_range", get(query_range).post(query_range));
+        .route("/api/v1/query_range", get(query_range).post(query_range))
+        .layer(DefaultBodyLimit::max(MAX_QUERY_BYTES));
     if fallback.is_some() {
         router = router.fallback(proxy);
     }
@@ -43,14 +49,14 @@ pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<PrometheusHttpFal
     }))
 }
 
-/// Passes a request on to the existing database, with
-/// `x-asap-execution: forwarded`.
+/// Passes a request on to the existing database, its body as it arrives,
+/// with `x-asap-execution: forwarded`.
 async fn proxy(
     State(state): State<Arc<QueryState>>,
     method: Method,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     forward_path(&state, uri.path(), method, uri.query(), &headers, body).await
 }
@@ -213,20 +219,20 @@ async fn forward(
     body: Bytes,
 ) -> Response {
     let path = format!("/api/v1/{endpoint}");
-    forward_path(state, &path, method, query.as_deref(), headers, body).await
+    forward_path(state, &path, method, query.as_deref(), headers, body.into()).await
 }
 
 /// Forwards the request, as received, to `path` of the existing database
 /// ([`PrometheusHttpFallback::forward`]) and answers with its
-/// status, body and `Content-Type`; 502 with the reason when the server
-/// cannot be reached or its response cannot be read.
+/// status, `Content-Type` and body, sent on as it arrives; 502 with the
+/// reason when the server cannot be reached.
 async fn forward_path(
     state: &QueryState,
     path: &str,
     method: Method,
     query: Option<&str>,
     headers: &HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     let Some(fallback) = &state.fallback else {
         return not_answered("there is no existing database to forward the request to");
@@ -235,11 +241,14 @@ async fn forward_path(
         Ok(upstream) => upstream,
         Err(error) => return (StatusCode::BAD_GATEWAY, error.message).into_response(),
     };
-    let mut response = (upstream.status, upstream.body).into_response();
-    if let Some(content_type) = upstream.content_type {
-        response
-            .headers_mut()
-            .insert(header::CONTENT_TYPE, content_type);
+    let status = upstream.status();
+    let copied = [header::CONTENT_TYPE, header::CONTENT_LENGTH]
+        .map(|name| (upstream.headers().get(&name).cloned(), name));
+    let mut response = (status, Body::from_stream(upstream.bytes_stream())).into_response();
+    for (value, name) in copied {
+        if let Some(value) = value {
+            response.headers_mut().insert(name, value);
+        }
     }
     response
         .headers_mut()

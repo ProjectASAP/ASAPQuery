@@ -159,12 +159,12 @@ pub struct EngineOptions {
     /// `memory.max`, or no budget without a limit.
     pub view_cache_max_bytes: Option<u64>,
     /// A cached window not read for this long leaves the cache. `None`:
-    /// a minute (`DEFAULT_VIEW_CACHE_IDLE_MS`), or for a view twice the newest
+    /// a minute (`DEFAULT_VIEW_CACHE_RETENTION_PERIOD_MS`), or for a view twice the newest
     /// interval between evaluations of the slowest query reading it, when
     /// that is longer and at most 30 min, so a window stays until that
     /// query's next read; `Some(0)`: never (every window stays decoded, as before
     /// tiering).
-    pub view_cache_idle_ms: Option<u64>,
+    pub view_cache_retention_period_ms: Option<u64>,
     /// Each refresh group's view file rolls to a new segment every this
     /// many milliseconds of windows.
     pub view_segment_ms: i64,
@@ -223,10 +223,10 @@ fn views_plan_hash(
     plan_hash(named.as_bytes())
 }
 
-/// The default `view_cache_idle_ms` of a view no query has been seen to
+/// The default `view_cache_retention_period_ms` of a view no query has been seen to
 /// repeat for more slowly: a minute, four 15 s dashboard refreshes (the
 /// plan does not carry its queries' intervals).
-pub(crate) const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
+pub(crate) const DEFAULT_VIEW_CACHE_RETENTION_PERIOD_MS: u64 = 60_000;
 
 impl Default for EngineOptions {
     fn default() -> Self {
@@ -257,7 +257,7 @@ impl Default for EngineOptions {
             // VictoriaMetrics' default -inmemoryDataFlushInterval (v1.155.0).
             view_sync_interval_ms: 5_000,
             view_cache_max_bytes: None,
-            view_cache_idle_ms: None,
+            view_cache_retention_period_ms: None,
             view_segment_ms: asap_storage_engine::DEFAULT_SEGMENT_MS,
             view_read: ViewRead::Mmap,
             cold_decode_delay_ms: 0,
@@ -613,16 +613,16 @@ fn view_tier(options: &EngineOptions) -> ViewTier {
             .as_ref()
             .and_then(|cgroup| asap_storage_engine::default_view_cache_budget(cgroup, other_pools))
     });
-    let idle_ms = options
-        .view_cache_idle_ms
-        .unwrap_or(DEFAULT_VIEW_CACHE_IDLE_MS);
-    tracing::info!(?budget, idle_ms, "view window cache");
+    let retention_period_ms = options
+        .view_cache_retention_period_ms
+        .unwrap_or(DEFAULT_VIEW_CACHE_RETENTION_PERIOD_MS);
+    tracing::info!(?budget, retention_period_ms, "view window cache");
     let cache = WindowCache::new(
         budget,
-        (idle_ms > 0).then(|| std::time::Duration::from_millis(idle_ms)),
+        (retention_period_ms > 0).then(|| std::time::Duration::from_millis(retention_period_ms)),
     );
     ViewTier::new(
-        match options.view_cache_idle_ms {
+        match options.view_cache_retention_period_ms {
             None => cache.idle_from_readers(),
             Some(_) => cache,
         },

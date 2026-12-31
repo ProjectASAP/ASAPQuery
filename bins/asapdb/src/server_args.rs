@@ -11,12 +11,16 @@ use asap_data_plane_server::startup::{check, PlanSourceFile, ServerInputs};
 /// The deployment settings of a command.
 #[derive(clap::Args, Debug)]
 pub struct SettingsArgs {
-    /// The configuration file (YAML); a setting it leaves out takes its
-    /// default.
+    /// The configuration file (YAML). A setting that the file leaves out takes
+    /// its default.
     #[arg(long, help_heading = "Settings")]
     pub config: Option<PathBuf>,
-    /// Set one setting, named as in the configuration file, over the file:
-    /// `threads.ingest=8`. The value is read as YAML. Repeatable.
+    /// Set one setting. This overrides the configuration file. The name is the
+    /// one in the file, for example `threads.ingest=8`, and the value is read
+    /// as YAML. The name can also be a whole group, such as
+    /// `existing_database`: the value then replaces the group, and settings
+    /// that it leaves out take their defaults. You can give this flag several
+    /// times.
     #[arg(long, value_name = "KEY=VALUE", help_heading = "Settings")]
     pub set: Vec<SettingOverride>,
 }
@@ -35,26 +39,29 @@ impl SettingsArgs {
 /// What a server starts from.
 #[derive(clap::Args, Debug)]
 pub struct ServerArgs {
-    /// The workload file (JSON): the queries to answer and what is known
-    /// about the data.
+    /// The workload file (JSON): the queries that AsapDB must answer, and what
+    /// you know about the data.
     #[arg(long, conflicts_with = "plan", help_heading = "Input")]
     pub workload: Option<PathBuf>,
-    /// The plan file (`asapdb plan --out`), used as it is.
+    /// A plan file that `asapdb plan --out` wrote. `serve` uses it as it is and
+    /// does not plan.
     #[arg(long, help_heading = "Input")]
     pub plan: Option<PathBuf>,
-    /// The collector-views file `asapdb plan --collector-views` wrote for
-    /// the plan: its views are built by the collector, whose states arrive
-    /// over OTLP; every other view is built here, from raw samples. Needs an
-    /// `otlp` data source. The metrics the file marks as read raw here must
-    /// be written here too, on any data source.
+    /// The file that `asapdb plan --collector-views` wrote. It says which views
+    /// of the plan the collector computes and sends over OTLP, so the server
+    /// needs an `otlp` data source. The server computes all other views itself:
+    /// send it the samples of the metrics that are `true` under
+    /// `backend_reads_raw` in the file. The file fits one plan. With
+    /// `--workload`, the server stops if it makes a different plan.
     #[arg(long, help_heading = "Input")]
     pub collector_views: Option<PathBuf>,
     #[command(flatten)]
     pub settings: SettingsArgs,
-    /// The address of every HTTP route (`listen.http`).
+    /// The address and port of the server (the setting `listen.http`).
     #[arg(long, value_name = "ADDRESS", help_heading = "Settings")]
     pub listen: Option<String>,
-    /// The directory the server keeps its files in (`storage.data_dir`).
+    /// The directory in which the server keeps its files (the setting
+    /// `storage.data_dir`).
     #[arg(long, value_name = "DIRECTORY", help_heading = "Settings")]
     pub data_dir: Option<PathBuf>,
 }

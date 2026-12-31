@@ -16,18 +16,9 @@ use asap_query_engine::{
     FallbackClient, FallbackError, FallbackResponse, QueryEval, QueryLanguage, QueryRequest,
 };
 use async_trait::async_trait;
+use axum::body::{Body, HttpBody};
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
-use reqwest::{Body, Method, StatusCode};
-
-/// The server's response to a forwarded request, as received: what the
-/// data plane sends back to its client.
-#[derive(Debug)]
-pub(crate) struct ForwardedResponse {
-    pub(crate) status: StatusCode,
-    /// `None` when the server sent no `Content-Type`.
-    pub(crate) content_type: Option<HeaderValue>,
-    pub(crate) body: bytes::Bytes,
-}
+use reqwest::Method;
 
 /// Sends requests to one Prometheus-compatible server.
 #[derive(Clone)]
@@ -48,19 +39,18 @@ impl PrometheusHttpFallback {
     }
 
     /// Sends `method` `path` (with `query`, the URL query as received, and
-    /// `body`) to the server with the end-to-end request `headers`
+    /// `body`, sent as it arrives) to the server with the end-to-end request `headers`
     /// (including `Authorization` and tenancy headers such as
-    /// `X-Scope-OrgID`), and returns the server's status, body and
-    /// `Content-Type`. Errors: the server cannot be reached or its response
-    /// cannot be read.
+    /// `X-Scope-OrgID`), and returns the server's response, its body
+    /// still to be read. Errors: the server cannot be reached.
     pub(crate) async fn forward(
         &self,
         method: Method,
         path: &str,
         query: Option<&str>,
         headers: &HeaderMap,
-        body: impl Into<Body>,
-    ) -> Result<ForwardedResponse, FallbackError> {
+        body: Body,
+    ) -> Result<reqwest::Response, FallbackError> {
         let mut url = format!("{}{path}", self.base_url);
         if let Some(query) = query {
             url = format!("{url}?{query}");
@@ -68,20 +58,19 @@ impl PrometheusHttpFallback {
         let request = self
             .client
             .request(method, url)
-            .headers(forwarded_headers(headers))
-            .body(body);
-        let upstream = request.send().await.map_err(|error| {
+            .headers(forwarded_headers(headers));
+        // The client of a streamed body has to be told how it ends.
+        let request = match body.size_hint().exact() {
+            Some(0) => request.body(Vec::new()),
+            Some(bytes) => request
+                .header(header::CONTENT_LENGTH, bytes)
+                .body(reqwest::Body::wrap_stream(body.into_data_stream())),
+            None => request
+                .header(header::TRANSFER_ENCODING, "chunked")
+                .body(reqwest::Body::wrap_stream(body.into_data_stream())),
+        };
+        request.send().await.map_err(|error| {
             FallbackError::new(format!("forwarding to the existing database: {error}"))
-        })?;
-        let status = upstream.status();
-        let content_type = upstream.headers().get(header::CONTENT_TYPE).cloned();
-        let body = upstream.bytes().await.map_err(|error| {
-            FallbackError::new(format!("reading the existing database's response: {error}"))
-        })?;
-        Ok(ForwardedResponse {
-            status,
-            content_type,
-            body,
         })
     }
 }
@@ -145,19 +134,25 @@ impl FallbackClient for PrometheusHttpFallback {
             })
             .collect();
         let response = self
-            .forward(Method::GET, path, Some(&query), &headers, Vec::new())
+            .forward(Method::GET, path, Some(&query), &headers, Body::empty())
             .await?;
         Ok(FallbackResponse {
-            status_code: response.status.as_u16(),
+            status_code: response.status().as_u16(),
             // A server that names no type sent bytes of unknown type (RFC
             // 9110 section 8.3).
             content_type: response
-                .content_type
-                .as_ref()
+                .headers()
+                .get(header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or("application/octet-stream")
                 .to_string(),
-            body: response.body.into(),
+            body: response
+                .bytes()
+                .await
+                .map_err(|error| {
+                    FallbackError::new(format!("reading the existing database's response: {error}"))
+                })?
+                .into(),
         })
     }
 }

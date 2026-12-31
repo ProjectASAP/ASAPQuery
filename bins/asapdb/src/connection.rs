@@ -9,11 +9,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The running server a client subcommand talks to.
 #[derive(clap::Args, Debug, Clone, PartialEq, Eq)]
 pub struct ServerConnection {
-    /// The server's base URL (its `--listen` address).
+    /// The URL of the server.
     #[arg(long, default_value = "http://localhost:8088", help_heading = "Server")]
     pub server: String,
-    /// Seconds one request may take, from sending it to reading the whole
-    /// response (connecting may take 5 of them).
+    /// How long, in seconds, one request to the server may take. Of these,
+    /// connecting may take 5.
     #[arg(long, default_value_t = 30, help_heading = "Server")]
     pub timeout: u64,
 }

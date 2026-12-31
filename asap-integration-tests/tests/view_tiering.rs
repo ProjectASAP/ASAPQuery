@@ -69,7 +69,7 @@ fn options(dir: &Path, max_bytes: Option<u64>, idle_ms: Option<u64>) -> EngineOp
         clock: WallClock::stopped(),
         view_dir: Some(dir.to_path_buf()),
         view_cache_max_bytes: max_bytes,
-        view_cache_idle_ms: idle_ms,
+        view_cache_retention_period_ms: idle_ms,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),

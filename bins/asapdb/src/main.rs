@@ -37,7 +37,8 @@ static malloc_conf: &[u8] =
 /// The package version and the git commit built, from `build.rs`.
 const VERSION: &str = env!("ASAPDB_VERSION");
 
-/// AsapDB: plan a workload, run a server, and ask it.
+/// AsapDB answers the queries of a workload from views that it computes ahead
+/// of time.
 #[derive(Parser, Debug)]
 #[command(name = "asapdb", version = VERSION)]
 struct Cli {
@@ -51,15 +52,15 @@ struct Cli {
 enum Command {
     /// Run a server.
     Serve(serve::ServeArgs),
-    /// Validate a configuration.
+    /// Check that a server's files and settings are valid.
     Check(check::CheckArgs),
     /// Plan a workload.
     Plan(plan::PlanArgs),
-    /// Show how a plan runs.
+    /// Show which threads run each part of a plan, and when.
     Explain(explain::ExplainArgs),
-    /// Report a server's state.
+    /// Show the state of a server.
     Status(status::StatusArgs),
-    /// Send one query.
+    /// Send one query to a server.
     Query(query::QueryArgs),
 }
 

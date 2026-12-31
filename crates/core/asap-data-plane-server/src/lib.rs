@@ -19,8 +19,8 @@
 //! first, then the query engine ([`engine::EngineHandle::spawn`]).
 //!
 //! With an existing database ([`settings::ExistingDatabase`]), that server
-//! is this database, which also gets every other request this server does not
-//! serve (labels, series, metadata). With `ingest_through: asapdb`,
+//! is this database. Unless it is ClickHouse, it also gets every other
+//! request this server does not serve (labels, series, metadata). With `ingest_through: asapdb`,
 //! every accepted Remote Write request is written to it too
 //! ([`asap_ingest_engine::RawForwarder`]).
 
@@ -31,6 +31,7 @@ mod data_directory;
 pub mod engine;
 mod installer;
 pub mod planning;
+mod request_path;
 mod saved_plan;
 pub mod settings;
 pub mod startup;
@@ -44,8 +45,9 @@ use std::sync::Arc;
 use asap_ingest_engine::IngestError;
 use asap_query_clickhouse_http::ClickHouseHttpFallback;
 use asap_query_prometheus_http::PrometheusHttpFallback;
-use axum::extract::{RawQuery, State};
+use axum::extract::{RawQuery, Request, State};
 use axum::http::{header, StatusCode};
+use axum::middleware::{from_fn, map_response, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
@@ -217,7 +219,8 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             state.clickhouse_fallback.clone(),
         ));
     // The path of a source that is not listed answers 404 here: passed on to
-    // the existing database, its samples would bypass the plan.
+    // the existing database, its samples would bypass the plan. So does any
+    // other spelling of an ingest path.
     if routes.prometheus_remote_write {
         router = router.merge(asap_ingest_prometheus_remote_write::router(
             ingest.clone(),
@@ -244,7 +247,46 @@ pub fn router(state: Arc<DataPlane>) -> Router {
     } else {
         router = router.route("/v1/metrics", any(not_a_data_source));
     }
+    let outage = Arc::new(asap_self_instrumentation::OutageLog::default());
     router
+        .layer(map_response(move |response: Response| {
+            log_outage(&outage, &response);
+            std::future::ready(response)
+        }))
+        .layer(from_fn(refuse_misspelled_ingest_paths))
+}
+
+/// Answers 404 to a request whose path is an ingest path spelled another way
+/// ([`request_path::normalized`]): no route here has it, and the existing
+/// database could take it.
+async fn refuse_misspelled_ingest_paths(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let normalized = request_path::normalized(path);
+    let is_ingest_path = ["/api/v1/write", "/api/v1/import", "/v1/metrics"].contains(&&*normalized);
+    if is_ingest_path && normalized != path {
+        let message = format!("write the path as {normalized}\n");
+        return (StatusCode::NOT_FOUND, message).into_response();
+    }
+    next.run(request).await
+}
+
+/// Logs that the requests passed on fail, by the adapters' 502, and that
+/// they work again. A 502 of the existing database itself is one it
+/// answered (`x-asap-execution: forwarded`).
+fn log_outage(outage: &asap_self_instrumentation::OutageLog, response: &Response) {
+    let forwarded = response
+        .headers()
+        .get(EXECUTION_HEADER)
+        .is_some_and(|execution| execution == FORWARDED);
+    if forwarded {
+        outage.worked(|| tracing::info!("the existing database answers again"));
+    } else if response.status() == StatusCode::BAD_GATEWAY {
+        outage.failed(|| {
+            tracing::warn!(
+                "requests passed on to the existing database fail (502): it does not answer"
+            );
+        });
+    }
 }
 
 async fn not_a_data_source() -> (StatusCode, &'static str) {

@@ -180,8 +180,8 @@ async fn query_and_status_read_a_running_server() {
     for expected in [
         format!("plan                {}\n", state.engine.plan_id()),
         format!("  {QUERY}\n"),
-        format!("  accepted          {rows}\n"),
-        "  rejected_sign     1\n".into(),
+        format!("  {rows:>12}  accepted\n"),
+        "             1  refused: the value has a sign that the workload rules out\n".into(),
         format!("watermark           {} ms\n", END_S * 1000 + 500),
     ] {
         assert!(status.contains(&expected), "no {expected:?} in\n{status}");
@@ -217,6 +217,28 @@ async fn status_tells_no_server_from_another_server() {
     });
     let (code, status, _) = outcome(&["status", "--server", &url]).await;
     assert_eq!((code, status.as_str()), (Some(4), "unreachable\n"));
+    // Sends the headers of an answer, then closes or stays silent.
+    for hangs in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let headers = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{";
+            tokio::io::AsyncWriteExt::write_all(&mut connection, headers)
+                .await
+                .unwrap();
+            if hangs {
+                std::future::pending::<()>().await;
+            }
+        });
+        let args = ["status", "--server", &url, "--timeout", "1"];
+        let (code, status, stderr) = outcome(&args).await;
+        assert_eq!(
+            (code, status.as_str()),
+            (Some(4), "unreachable\n"),
+            "{stderr}"
+        );
+    }
     let (code, _, stderr) = outcome(&["status", "--server", "not a URL"]).await;
     assert_eq!(code, Some(1), "{stderr}");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

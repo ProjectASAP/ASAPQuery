@@ -84,7 +84,7 @@ enum Answer {
     Hang,
 }
 
-/// A existing database that records what it gets.
+/// An existing database that records what it gets.
 struct Mock {
     answer: Mutex<Answer>,
     release: Notify,
@@ -382,7 +382,7 @@ async fn refused_deliveries_are_retried_until_accepted() {
 /// While the existing database is down, accepted bodies wait in the queue and
 /// are delivered once it is up.
 #[tokio::test(flavor = "multi_thread")]
-async fn bodies_wait_for_a_existing_database_that_is_down() {
+async fn bodies_wait_for_an_existing_database_that_is_down() {
     // Bound but not listening: connections are refused, and no other process
     // can take the port before the existing database is up.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
@@ -412,7 +412,7 @@ async fn a_full_queue_refuses_writes_without_duplicates() {
     let (raw, url) = mock(Answer::Hang).await;
     let mut database = forward_to(&url);
     database.write_queue_max_bytes = Some(1);
-    database.write_concurrency = Some(1);
+    database.max_concurrent_writes = Some(1);
     let (app, state) = data_plane(Some(database));
     let (first, second) = (body(1..=10), body(11..=20));
     assert_eq!(write(&app, first.clone()).await, StatusCode::NO_CONTENT);
@@ -460,7 +460,7 @@ async fn a_full_queue_refuses_writes_without_duplicates() {
 async fn rejected_bodies_are_dropped_and_counted() {
     let (raw, url) = mock(Answer::Fail(StatusCode::BAD_REQUEST, 1)).await;
     let mut database = forward_to(&url);
-    database.write_concurrency = Some(1);
+    database.max_concurrent_writes = Some(1);
     let (app, state) = data_plane(Some(database));
     assert_eq!(write(&app, body(1..=10)).await, StatusCode::NO_CONTENT);
     let forwarder = state.raw_forward.as_ref().unwrap();
