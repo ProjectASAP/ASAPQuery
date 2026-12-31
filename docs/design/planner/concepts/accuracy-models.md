@@ -745,15 +745,20 @@ group's own estimate fail with at most 0.05, which KMV meets at k = 4,323.
 
 ## Evidence and trust boundaries
 
-`AccuracyEvidence` supplies the deployment's measured guarantees. The evidence must cover the population to which the
-claimed guarantee applies: sources, filters, grouping, evaluation windows and
-all merged tumbling windows. Evidence for a narrower population cannot silently certify
-a wider one. `MeasuredSketchAccuracy`, the measured table, is keyed per θ
-(sketch parameters, statistic, metric) and does not depend on the population:
-each recorded error is the worst over the merge counts the calibration
-measured. That it covers the populations the deployment plans for is the
-deployment's responsibility, not checked by the planner. Data-workload facts are declared: the planner has no clock, so the caller
-drops facts that no longer hold before planning.
+`AccuracyEvidence` supplies the deployment's measured guarantees. The evidence
+must cover the population to which the claimed guarantee applies: sources,
+filters, grouping, evaluation windows and all merged tumbling windows.
+Evidence for a narrower population cannot silently certify a wider one.
+`MeasuredSketchAccuracy`, the measured table, is keyed per θ (sketch
+parameters, statistic, metric) and does not depend on the population: each
+recorded error is the worst over the merge counts the calibration measured. An
+HLL's or UnivMon's error also depends on how many distinct items a state
+holds, so their entries say up to how many they were measured
+(`max_distinct_measured`) and are used only where the data workload declares
+at most that many (`max_distinct_per_evaluation`). That it otherwise covers
+the populations the deployment plans for is the deployment's responsibility,
+not checked by the planner. Data-workload facts are declared: the planner has
+no clock, so the caller drops facts that no longer hold before planning.
 
 Source contracts are assertions that the source or deployment must establish
 and enforce. They are not inferred from observed cardinality or sampled value
@@ -780,8 +785,11 @@ linear-counting branch is certified: `COUNT(DISTINCT user_id)` within relative
 0.05 at δ = 0.01 holds at precision 18 over at most 9,636 distinct users, and
 over 1,000,000 (above the contract's `m/2`) it does not. KMV's distinct count,
 whose bound does not depend on the number of distinct items, serves such a
-query without a bound. Missing evidence leaves generic HLL confidence unknown.
-Invalid or infeasible contracts cannot authorize the result.
+query without a bound. A measured table serves larger bounds: with
+`measured/hll_distinct.json`, the same query at δ = 0.05 per value over at
+most 100,000 distinct users keeps precision 13. Missing evidence leaves
+generic HLL confidence unknown. Invalid or infeasible contracts cannot
+authorize the result.
 
 ## Sharing across consumers
 

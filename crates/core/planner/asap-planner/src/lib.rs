@@ -66,6 +66,7 @@ pub use installable::{
 
 // What a deployment runtime needs to build a `UserInput` and read an
 // `InstallablePlan`, so it depends on this crate and `asap-executor` alone.
+pub use asap_accuracy::MeasuredSketchAccuracy;
 pub use asap_cost::{
     ClusterLimits, ClusterObjective, CostInputs, CostModel, DataPlaneExecution,
     ExceededLatencyTarget, LatencyTarget, MeasuredOperationCosts, NodeCostSource, OperatorCost,

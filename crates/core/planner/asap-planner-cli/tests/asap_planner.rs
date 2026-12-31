@@ -2736,3 +2736,73 @@ fn an_exceeded_latency_target_is_in_the_text_and_json_output() {
     let marked = &document["stage3_plan_selection"]["exceeded_latency_targets"];
     assert_eq!(marked[0]["target"]["query"], 0, "{marked}");
 }
+
+/// `--measured-accuracy` reads a measured accuracy table, which Pass 2
+/// uses before a sketch's theoretical guarantee: `distinct_over_time` within
+/// relative 0.05 at δ 0.05 per value, over at most 200,000 distinct items (too
+/// many for HLL's theoretical bound), has no HLL without it and keeps one with
+/// HLL's committed table (`asap-accuracy/measured/hll_distinct.json`). A table
+/// that fails validation is refused.
+#[test]
+fn measured_accuracy_flag_lets_pass2_keep_hll() {
+    let workload = json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": "distinct_over_time(x[1h])",
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {"accuracy": {"max_error": 0.05, "failure_probability": 0.05,
+                "accuracy_scope": "per_value"}},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {
+            "arrival": {"ingesting": {"rows_per_second": 1000.0, "max_out_of_order_ms": 2000}},
+            "sources": {"x": {"series_count": 1000, "metric_type": "gauge",
+                "sample_interval": 1000, "max_distinct_per_evaluation": 200_000}},
+        },
+    });
+    let file = TempFile::json(&workload);
+    let table = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../asap-accuracy/measured/hll_distinct.json")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    // The Pass 2 `SummaryAgg HLL` group's summary line of the text output.
+    let hll_group = |extra: &[&str]| {
+        let mut args = vec!["--workload", file.path(), "--run-until", "stage1_pass2"];
+        args.extend_from_slice(extra);
+        let output = planner(&args);
+        let text = String::from_utf8(output.stdout).unwrap();
+        let pass2 = &text[text
+            .find("Stage 1 Pass 2 output")
+            .expect("a Pass 2 section")..];
+        pass2
+            .lines()
+            .skip_while(|line| !(line.starts_with('G') && line.contains("SummaryAgg HLL")))
+            .find(|line| line.contains("candidates:"))
+            .unwrap_or_else(|| panic!("no HLL group:\n{pass2}"))
+            .to_owned()
+    };
+    let without = hll_group(&[]);
+    assert!(without.contains(", 0 kept"), "{without}");
+    let with = hll_group(&["--measured-accuracy", &table]);
+    assert!(!with.contains(", 0 kept"), "{with}");
+
+    let not_monotone = TempFile::new(
+        r#"{"entries": [{"sketch": {"Hll": {"precision": 14}}, "statistic": "Cardinality",
+            "accuracy_metric": "relative", "trials": 1000,
+            "max_distinct_measured": 100000, "error_at": [
+            {"failure_probability": 0.01, "error": 0.01},
+            {"failure_probability": 0.05, "error": 0.02}]}]}"#,
+    );
+    let stderr = refused(&[
+        "--workload",
+        file.path(),
+        "--run-until",
+        "stage0",
+        "--measured-accuracy",
+        not_monotone.path(),
+    ]);
+    assert!(
+        stderr.contains("--measured-accuracy") && stderr.contains("NotMonotone"),
+        "{stderr}"
+    );
+}

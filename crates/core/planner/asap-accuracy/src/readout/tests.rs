@@ -29,3 +29,19 @@ fn a_readouts_metric_is_its_algorithms() {
         None
     );
 }
+
+/// UnivMon's distinct count and entropy have no theoretical guarantee but
+/// read in their statistic's metric (relative, absolute bits), which a
+/// measured entry is matched in.
+#[test]
+fn univmon_readouts_without_a_guarantee_read_their_statistics_metric() {
+    let univmon = FieldDataType::Sketch(SketchAlgorithm::UnivMon);
+    assert_eq!(
+        readout_error_metric(&univmon, StatisticKind::Distinct),
+        Some(AccuracyMetric::Relative)
+    );
+    assert_eq!(
+        readout_error_metric(&univmon, StatisticKind::FrequencyEntropy),
+        Some(AccuracyMetric::ABSOLUTE)
+    );
+}

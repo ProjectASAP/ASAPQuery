@@ -134,6 +134,7 @@ fn measured_p99(
             statistic: SketchStatistic::Quantile { q: 0.99 },
             accuracy_metric,
             trials: 1_000,
+            max_distinct_measured: None,
             error_at: vec![ErrorAtFailureProbability {
                 failure_probability: 0.01,
                 error,

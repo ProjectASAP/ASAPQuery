@@ -26,9 +26,11 @@ pub(crate) struct SketchReadout<'a> {
 /// The metric of the error reading a statistic of `kind` from a state of
 /// `summary_type` has: its first listed θ's guarantee's, whatever that
 /// guarantee's failure probability (HLL's distinct count reads a relative
-/// error although its failure probability is unknown). `None` for an exact
-/// state and for a summary type with no listed θ or no guarantee for the
-/// statistic (UnivMon's distinct count).
+/// error although its failure probability is unknown). A readout with no
+/// theoretical guarantee (UnivMon's distinct count and entropy) reads in its
+/// statistic's own metric ([`measured_only_metric`]), so a measured entry can
+/// supply its guarantee. `None` for an exact state, a summary type with no
+/// listed θ, and any other statistic without a guarantee.
 pub(crate) fn readout_error_metric(
     summary_type: &FieldDataType,
     kind: StatisticKind,
@@ -37,18 +39,19 @@ pub(crate) fn readout_error_metric(
         return None;
     };
     let parameters = parameter_list(*algorithm).first()?;
-    Some(
-        guarantee_before_failure_probability_check(
-            summary_type,
-            parameters,
-            kind,
-            1.0,
-            None,
-            None,
-        )?
-        .spec
-        .accuracy_metric,
-    )
+    guarantee_before_failure_probability_check(summary_type, parameters, kind, 1.0, None, None)
+        .map(|guarantee| guarantee.spec.accuracy_metric)
+        .or_else(|| measured_only_metric(kind))
+}
+
+/// The metric a readout with no theoretical guarantee is measured in: a
+/// distinct count's relative error, an entropy's absolute error (bits).
+fn measured_only_metric(kind: StatisticKind) -> Option<AccuracyMetric> {
+    match kind {
+        StatisticKind::Distinct => Some(AccuracyMetric::Relative),
+        StatisticKind::FrequencyEntropy => Some(AccuracyMetric::ABSOLUTE),
+        _ => None,
+    }
 }
 
 /// The metric of `candidate`'s error when it is a readout of a sketch

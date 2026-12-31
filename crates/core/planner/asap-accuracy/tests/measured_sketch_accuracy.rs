@@ -34,6 +34,7 @@ fn kll_547_entry() -> MeasuredAccuracyEntry {
         statistic: p99(),
         accuracy_metric: AccuracyMetric::Rank,
         trials: 1_000,
+        max_distinct_measured: None,
         error_at: vec![
             point(0.003, 0.0031),
             point(0.01, 0.0024),
@@ -66,7 +67,7 @@ fn lookup_takes_largest_recorded_delta_at_most_request() {
     let at = |delta| {
         parts(
             &table
-                .measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta)
+                .measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta, None)
                 .unwrap(),
         )
     };
@@ -81,7 +82,7 @@ fn lookup_takes_largest_recorded_delta_at_most_request() {
 #[test]
 fn lookup_no_extrapolation_below_smallest() {
     let guarantee =
-        table().measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), 0.002);
+        table().measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), 0.002, None);
     assert_eq!(guarantee, None);
 }
 
@@ -111,7 +112,7 @@ fn closed_form_applies_below_the_measured_range() {
 fn lookup_exact_params_statistic_metric() {
     let table = table();
     assert_eq!(
-        table.measured_guarantee(&kll(), &SketchParams::Kll { k: 548 }, &p99(), 0.01),
+        table.measured_guarantee(&kll(), &SketchParams::Kll { k: 548 }, &p99(), 0.01, None),
         None
     );
     assert_eq!(
@@ -119,7 +120,8 @@ fn lookup_exact_params_statistic_metric() {
             &kll(),
             &SketchParams::Kll { k: 547 },
             &SketchStatistic::Quantile { q: 0.5 },
-            0.01
+            0.01,
+            None,
         ),
         None
     );
@@ -132,7 +134,7 @@ fn lookup_exact_params_statistic_metric() {
     // An entry in another metric than the readout's own (Rank for KLL) is
     // never returned.
     assert_eq!(
-        relative.measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), 0.01),
+        relative.measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), 0.01, None),
         None
     );
 }
@@ -143,7 +145,7 @@ fn empty_table_measures_nothing() {
     let empty = MeasuredSketchAccuracy::default();
     for delta in [0.001, 0.01, 1.0] {
         assert_eq!(
-            empty.measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta),
+            empty.measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta, None),
             None
         );
     }
@@ -160,7 +162,7 @@ fn lookup_error_does_not_grow_with_delta() {
         .map(|&delta| {
             parts(
                 &table
-                    .measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta)
+                    .measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta, None)
                     .unwrap(),
             )
             .0
@@ -185,6 +187,7 @@ fn measured_entry_never_replaces_a_deterministic_guarantee() {
             statistic: p99(),
             accuracy_metric: AccuracyMetric::Relative,
             trials: 1_000,
+            max_distinct_measured: None,
             error_at: vec![point(0.01, 0.004)],
         }],
     };
@@ -193,6 +196,7 @@ fn measured_entry_never_replaces_a_deterministic_guarantee() {
         &SketchParams::DDSketch { alpha: 0.01 },
         &p99(),
         0.01,
+        None,
     );
     assert_eq!(guarantee, None);
 }
@@ -307,7 +311,7 @@ fn a_request_at_zero_or_nan_failure_probability_gets_nothing() {
     let table = table();
     for delta in [0.0, -0.1, f64::NAN] {
         assert_eq!(
-            table.measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta),
+            table.measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), delta, None),
             None,
             "δ = {delta}"
         );
@@ -320,7 +324,7 @@ fn a_request_at_zero_or_nan_failure_probability_gets_nothing() {
 #[test]
 fn the_returned_guarantee_states_the_recorded_failure_probability() {
     let guarantee = table()
-        .measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), 0.02)
+        .measured_guarantee(&kll(), &SketchParams::Kll { k: 547 }, &p99(), 0.02, None)
         .unwrap();
     assert_eq!(guarantee.spec.failure_probability.evaluate(), Some(0.01));
     assert_eq!(guarantee.spec.accuracy_metric, AccuracyMetric::Rank);
@@ -345,21 +349,27 @@ fn a_measured_entry_supplies_a_guarantee_where_theory_states_no_failure_probabil
             statistic: SketchStatistic::Cardinality,
             accuracy_metric: AccuracyMetric::Relative,
             trials: 1_000,
+            max_distinct_measured: Some(100_000),
             error_at: vec![point(0.01, 0.02)],
         }],
     };
     assert_eq!(table.validate(), Ok(()));
     let guarantee = table
-        .measured_guarantee(&hll, &parameters, &SketchStatistic::Cardinality, 0.01)
+        .measured_guarantee(
+            &hll,
+            &parameters,
+            &SketchStatistic::Cardinality,
+            0.01,
+            Some(100_000),
+        )
         .unwrap();
     assert_eq!(parts(&guarantee), (0.02, 0.01, AccuracyMetric::Relative));
 }
 
-/// A readout with no metric of its own (UnivMon's distinct count has no
-/// listed guarantee) never gets a measured one: there is no readout metric
-/// for the entry's to match.
+/// UnivMon's distinct count has no theoretical guarantee, yet it reads a
+/// relative error, so a measured entry supplies its guarantee.
 #[test]
-fn an_entry_for_a_readout_with_no_metric_is_never_returned() {
+fn a_measured_entry_supplies_univmons_distinct_count() {
     let univmon = FieldDataType::Sketch(SketchAlgorithm::UnivMon);
     let parameters = SketchParams::UnivMon {
         heap_size: 32,
@@ -373,12 +383,53 @@ fn an_entry_for_a_readout_with_no_metric_is_never_returned() {
             statistic: SketchStatistic::Cardinality,
             accuracy_metric: AccuracyMetric::Relative,
             trials: 1_000,
+            max_distinct_measured: Some(100_000),
             error_at: vec![point(0.01, 0.05)],
         }],
     };
+    let guarantee = table
+        .measured_guarantee(
+            &univmon,
+            &parameters,
+            &SketchStatistic::Cardinality,
+            0.01,
+            Some(100_000),
+        )
+        .unwrap();
+    assert_eq!(parts(&guarantee), (0.05, 0.01, AccuracyMetric::Relative));
+}
+
+/// An HLL entry measured up to 100,000 distinct items is evidence for a
+/// state declared to count at most that many, not for 100,001 and not for an
+/// undeclared number; an HLL or UnivMon entry that does not say how many it
+/// measured is refused.
+#[test]
+fn an_entry_holds_up_to_the_distinct_items_it_measured() {
+    let hll = FieldDataType::Sketch(SketchAlgorithm::HLL);
+    let parameters = SketchParams::Hll { precision: 13 };
+    let table = |max_distinct_measured| MeasuredSketchAccuracy {
+        entries: vec![MeasuredAccuracyEntry {
+            sketch: parameters.clone(),
+            statistic: SketchStatistic::Cardinality,
+            accuracy_metric: AccuracyMetric::Relative,
+            trials: 1_000,
+            max_distinct_measured,
+            error_at: vec![point(0.05, 0.04)],
+        }],
+    };
+    for (declared, used) in [(Some(100_000), true), (Some(100_001), false), (None, false)] {
+        let guarantee = table(Some(100_000)).measured_guarantee(
+            &hll,
+            &parameters,
+            &SketchStatistic::Cardinality,
+            0.05,
+            declared,
+        );
+        assert_eq!(guarantee.is_some(), used, "{declared:?}");
+    }
     assert_eq!(
-        table.measured_guarantee(&univmon, &parameters, &SketchStatistic::Cardinality, 0.01),
-        None
+        table(None).validate(),
+        Err(MeasuredSketchAccuracyError::MissingMaxDistinctMeasured { entry: 0 })
     );
 }
 
@@ -394,6 +445,7 @@ fn an_entry_for_an_invalid_ddsketch_alpha_is_rejected() {
                 statistic: p99(),
                 accuracy_metric: AccuracyMetric::Relative,
                 trials: 1_000,
+                max_distinct_measured: None,
                 error_at: vec![point(0.01, 0.004)],
             }],
         };

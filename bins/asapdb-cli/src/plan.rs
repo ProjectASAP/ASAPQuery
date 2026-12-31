@@ -9,7 +9,8 @@ use asap_data_plane_server::planning::{
     load_plan, plan_workload, save_plan, save_report, DeploymentInputs,
 };
 use asap_planner::{
-    assign_to_source, InstallablePlan, PlanningWorkload, SourceAssignment, SourceCapabilities,
+    assign_to_source, InstallablePlan, MeasuredSketchAccuracy, PlanningWorkload, SourceAssignment,
+    SourceCapabilities,
 };
 
 use crate::read_json;
@@ -35,7 +36,7 @@ pub struct PlanArgs {
         requires = "collector_capabilities",
         conflicts_with_all = [
             "workload", "out", "report", "deployment_capabilities", "cost_inputs",
-            "measured_operation_costs", "ignore_accuracy_guarantees", "sql_tables",
+            "measured_operation_costs", "measured_accuracy", "ignore_accuracy_guarantees", "sql_tables",
         ], help_heading = "Inputs")]
     pub plan: Option<PathBuf>,
     /// What the collector runs (`asap-collector --print-capabilities`):
@@ -73,6 +74,12 @@ pub struct PlanArgs {
     /// costed from the Planner's formulas.
     #[arg(long, help_heading = "Planning")]
     pub measured_operation_costs: Option<PathBuf>,
+    /// Planner `MeasuredSketchAccuracy` (JSON): errors measured on the
+    /// executor's own sketches, which the Planner reads before a sketch's
+    /// theoretical guarantee; repeat it to join tables. HLL's and UnivMon's
+    /// tables are in `crates/core/planner/asap-accuracy/measured/`.
+    #[arg(long, help_heading = "Planning")]
+    pub measured_accuracy: Vec<PathBuf>,
     /// Accept every query output regardless of its accuracy guarantee:
     /// candidates are compared on cost alone; executability checks still
     /// apply.
@@ -161,6 +168,20 @@ fn plan(args: &PlanArgs, workload: &Path, out: &Path) -> anyhow::Result<Installa
     }
     if let Some(path) = &args.measured_operation_costs {
         inputs.cost_inputs.measured_operation_costs = read_json(path)?;
+    }
+    for path in &args.measured_accuracy {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let invalid = || format!("measured accuracy {}", path.display());
+        let table = MeasuredSketchAccuracy::from_json(&text)
+            .map_err(anyhow::Error::msg)
+            .with_context(invalid)?;
+        inputs.measured_accuracy.entries.extend(table.entries);
+        inputs
+            .measured_accuracy
+            .validate()
+            .map_err(|e| anyhow::anyhow!("{e:?}"))
+            .with_context(invalid)?;
     }
     inputs.ignore_accuracy_guarantees = args.ignore_accuracy_guarantees;
     if let Some(path) = &args.sql_tables {

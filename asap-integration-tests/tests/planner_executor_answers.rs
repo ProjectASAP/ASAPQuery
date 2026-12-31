@@ -4,8 +4,8 @@
 //! chosen series' labels, counter top-k planned with accuracy guarantees
 //! ignored, queries planned jointly over one shared stored state, instant
 //! selectors read from per-series latest-sample states, aggregations and
-//! arithmetic over counts, NaN samples, and a ratio of quantiles over a
-//! gauge declared non-negative.
+//! arithmetic over counts, NaN samples, distinct counts read from HLL, and a
+//! ratio of quantiles over a gauge declared non-negative.
 //!
 //! Each test plans with the backend's control plane, installs the plan with
 //! `--no-forward` (every answer computed from the plan), writes the samples
@@ -24,7 +24,7 @@ use asap_data_plane_server::{router, DataPlane};
 use asap_executor::planner::ir::{ASAPOp, Operator};
 use asap_executor::planner::summary_type::SketchParams;
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use asap_planner::{InstallablePlan, PlanningWorkload};
+use asap_planner::{InstallablePlan, MeasuredSketchAccuracy, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -1425,5 +1425,31 @@ async fn hll_answers_small_distinct_counts_exactly() {
     assert_eq!(hll_precisions(&plan), [15]);
     for (exact, answered) in distinct_answers(&plan, &[7, 100, 999, 1_000]).await {
         assert_eq!(answered, exact as f64);
+    }
+}
+
+/// Distinct values per series over 10 minutes, at most 40,000 declared. With
+/// HLL's measured accuracy the plan keeps precision 13, where it keeps no HLL
+/// without the table, and every answer is within 5% of the exact count.
+#[tokio::test(flavor = "multi_thread")]
+async fn measured_hll_answers_distinct_counts_within_the_target() {
+    let workload = distinct_values_workload(40_000, 0.05);
+    let mut inputs = common::inputs(false);
+    let unmeasured = plan_workload(&workload, &inputs).unwrap().0;
+    assert_eq!(hll_precisions(&unmeasured), [0u8; 0]);
+
+    inputs.measured_accuracy = MeasuredSketchAccuracy::from_json(include_str!(
+        "../../crates/core/planner/asap-accuracy/measured/hll_distinct.json"
+    ))
+    .unwrap();
+    let plan = plan_workload(&workload, &inputs).unwrap().0;
+    assert_eq!(hll_precisions(&plan), [13]);
+
+    let distinct = [100, 1_000, 10_000, 30_000];
+    let measured = distinct_answers(&plan, &distinct).await;
+    assert_eq!(measured.len(), distinct.len());
+    for (exact, answered) in measured {
+        let error = (answered - exact as f64).abs() / exact as f64;
+        assert!(error <= 0.05, "exact {exact}, answered {answered}");
     }
 }

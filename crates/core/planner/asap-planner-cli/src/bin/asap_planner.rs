@@ -50,6 +50,13 @@
 //     defaults it. To plan for a runtime that builds every summary family,
 //     pass a file listing them all, e.g.
 //     `tools/planner/dag-viewer/deployment-capabilities/every-summary-family.json`.
+//   - `--measured-accuracy <file>` (repeatable): the deployment's measured
+//     sketch accuracy (`MeasuredSketchAccuracy` JSON; the files' entries are
+//     joined and must not repeat a sketch, statistic and metric), which Pass
+//     2 reads before each summary's theoretical guarantee
+//     (`PlanningModels::evidence`). Without it no θ has a measured
+//     guarantee. `crates/core/planner/asap-accuracy/measured/` holds HLL's
+//     and UnivMon's tables.
 //   - `--ignore-accuracy-guarantees`: Stage 3 accepts every query output
 //     regardless of its accuracy guarantee
 //     (`PlanningModels::ignore_accuracy_guarantees`), comparing candidates
@@ -173,7 +180,9 @@ use asap_memo::{
     CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
     PhysicalASAPMemoCandidates, PhysicalCandidate, PrunedCandidate, SearchSpacePruning,
 };
-use asap_planner::{assumed_data_facts, InstallablePlan, PlanningModels, SelectionError};
+use asap_planner::{
+    assumed_data_facts, InstallablePlan, MeasuredSketchAccuracy, PlanningModels, SelectionError,
+};
 use asap_planner_cli::candidate_labels::operator_label;
 use asap_planner_cli::planning_stages::{
     lower_metricsql_roots, lower_promql_roots, lower_sql_queries, run_stages_until, sql_catalog,
@@ -203,7 +212,7 @@ use serde_json::{json, Value};
 const USAGE: &str = "usage: asap_planner (--workload <file>)... \
 --run-until stage0|stage1_pass1|stage1_pass2|stage2|stage3 [--format text|json] [--verbose] [--out <file>] \
 [--sql-catalog-table <json>]... [--cost-inputs <file>] [--deployment-capabilities <file>] \
-[--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>] [--price-plan <file>] \
+[--measured-accuracy <file>]... [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>] [--price-plan <file>] \
 [--search-space-pruning <rule>=on|off]...";
 
 fn main() {
@@ -247,6 +256,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     let mut out = None;
     let mut cost_inputs = CostInputs::default();
     let mut deployment_capabilities = DeploymentCapabilities::default();
+    let mut measured_accuracy = MeasuredSketchAccuracy::default();
     let mut ignore_accuracy_guarantees = false;
     let mut verbose = false;
     let mut plan_file = None;
@@ -275,6 +285,17 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             "--out" => out = Some(value()?),
             "--cost-inputs" => cost_inputs = read_json(&flag, &value()?)?,
             "--deployment-capabilities" => deployment_capabilities = read_json(&flag, &value()?)?,
+            "--measured-accuracy" => {
+                let path = value()?;
+                let text =
+                    std::fs::read_to_string(&path).map_err(|e| format!("{flag} {path}: {e}"))?;
+                let table = MeasuredSketchAccuracy::from_json(&text)
+                    .map_err(|e| format!("{flag} {path}: {e}"))?;
+                measured_accuracy.entries.extend(table.entries);
+                measured_accuracy
+                    .validate()
+                    .map_err(|e| format!("{flag} {path}: {e:?}"))?;
+            }
             "--ignore-accuracy-guarantees" => ignore_accuracy_guarantees = true,
             "--verbose" => verbose = true,
             "--printing-full-candidates" => {
@@ -390,6 +411,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         return Ok(());
     }
     let models = PlanningModels::builtin()
+        .with_evidence(&measured_accuracy)
         .with_cost_inputs(&cost_inputs)
         .with_deployment_capabilities(&deployment_capabilities)
         .with_ignore_accuracy_guarantees(ignore_accuracy_guarantees);
