@@ -46,6 +46,8 @@ The end state has three main changes:
 - **Engine:** the part of the server that stores samples, builds views and
   computes answers. The engine includes the executor, which runs plans, and the
   storage engine, which keeps samples and views.
+- **Existing database:** the database a user already runs, such as Prometheus,
+  when AsapDB is placed in front of it.
 - **Data directory:** the directory where the server keeps its files.
 - **Remote Write:** the HTTP protocol Prometheus uses to send samples.
 
@@ -245,16 +247,17 @@ fails, and with code 2 on a usage error.
 
 `--config` names one YAML file. The file holds only deployment settings, never
 the workload or the plan. A typical file sets the address, where data comes from,
-the database for other queries, and the data directory:
+the database AsapDB sits in front of, and the data directory:
 
 ```yaml
 listen:
   http: 0.0.0.0:8088
 data_sources:
   - type: prometheus_remote_write
-query_fallback:
+existing_database:
   type: prometheus
   url: http://prometheus:9090
+  ingest_through: existing_database
 storage:
   data_dir: /var/lib/asapdb
 log:
@@ -279,7 +282,7 @@ file:
 ```sh
 asapdb serve --workload workload.json --config asapdb.yaml \
   --set threads.ingest=8 \
-  --set 'query_fallback={type: prometheus, url: http://prometheus:9090}'
+  --set existing_database.url=http://prometheus:9090
 ```
 
 `--set` reads the value as YAML.
@@ -325,21 +328,52 @@ an `otlp` source is therefore an error, which `check` also reports.
 A `clickhouse_http` source, which would accept ClickHouse inserts, is future work
 ([#1049](https://github.com/ProjectASAP/AsapDB/issues/1049)).
 
-#### `query_fallback`: who answers other queries
+#### `existing_database`: the database AsapDB sits in front of
 
-`query_fallback` names one database that answers the queries the plan does not
-answer. Without `query_fallback`, the server refuses those queries. One database
-is enough because all queries in a workload share one language.
+`existing_database` selects the deployment mode:
 
-| Type | Queries |
-|---|---|
-| `prometheus` | PromQL |
-| `victoriametrics` | PromQL |
-| `clickhouse` | SQL |
+- **Standalone**, without it: AsapDB is the only database, and the server refuses
+  the queries the plan does not answer.
+- **Drop-in**, with it: AsapDB sends those queries to the existing database.
 
-Each type takes a `url` and a `timeout_seconds`. `clickhouse` also takes a
-`database`. At startup, `serve` logs a warning if the database does not answer,
-but still starts, because a database that is down may come back.
+```yaml
+existing_database:
+  type: victoriametrics
+  url: http://victoriametrics:8428
+  ingest_through: asapdb
+```
+
+`ingest_through` says which database your data sources send samples to:
+
+| `ingest_through` | Path of the samples | Example |
+|---|---|---|
+| `asapdb` | data sources → AsapDB → existing database | An agent writes to AsapDB, which writes every sample on to VictoriaMetrics |
+| `existing_database` | data sources → existing database → AsapDB | Prometheus scrapes its targets and sends AsapDB a copy with `remote_write` |
+
+`ingest_through` has no default, because AsapDB cannot detect the path. A wrong
+guess would leave samples out of the existing database, or write them twice. If
+the setting is missing, `check` and `serve` fail and explain both values.
+
+| Type | Queries | `ingest_through: asapdb` |
+|---|---|---|
+| `prometheus` | PromQL | not supported yet |
+| `victoriametrics` | PromQL | supported, with `prometheus_remote_write` as the only data source |
+| `clickhouse` | SQL | not supported yet |
+
+An unsupported combination is an error. So is a type whose query language is not
+the workload's: that database could not answer any of the workload's queries. One
+database is enough because all queries in a workload share one language.
+
+For `prometheus` and `victoriametrics`, AsapDB also sends the existing database
+the other read requests of the Prometheus API, such as `/api/v1/labels`, which
+Grafana needs. It never passes on requests that write or delete data. Samples reach the
+existing database only as `ingest_through` says.
+
+Each type also takes `timeout_seconds`, and `clickhouse` takes `database`. With
+`ingest_through: asapdb`, two more settings limit the samples waiting to be
+written: `write_queue_max_bytes` and `write_concurrency`. At startup, `serve` logs
+a warning if the database does not answer, but still starts, because a database
+that is down may come back.
 
 ### Planning at startup
 
@@ -384,6 +418,13 @@ A maintainer has chosen each option below.
 - **Chosen: only listed data sources are accepted.** The configuration file then
   shows exactly where data can come from. Accepting every HTTP source, as today,
   was rejected because `data_sources` would not show what the server accepts.
+- **Chosen: one setting describes the existing database.** `query_fallback` for
+  queries and `--raw-store-url` for samples were rejected because they could name
+  two databases, and then only one of them would get the queries.
+- **Chosen: `ingest_through` names the database that gets the samples first.** A
+  setting such as `forward_samples: true` was rejected because it describes what
+  AsapDB does, and not how the user's system is connected. A separate drop-in
+  command or flag was rejected because it could contradict the file.
 - **Chosen: forwarding is off by default.** The legacy ASAPQuery engine had the
   same default. Today's default forwards to `localhost:9090`, which the user may
   not run.
@@ -439,8 +480,10 @@ A maintainer has chosen each option below.
 
 - **What is the format of a batch query file?**
   [#1047](https://github.com/ProjectASAP/AsapDB/issues/1047) will decide.
-- **Where are raw samples stored, and how does AsapDB use an external store?**
-  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide.
+- **Where does AsapDB itself store raw samples?** `existing_database` settles how
+  AsapDB uses an external store.
+  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide the
+  rest.
 
 ## Future improvements
 
@@ -459,13 +502,10 @@ each flag. The CLI reference must be updated to describe the configuration keys
 when the configuration file is implemented.
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
-`true`. Seven flags have no key:
+`true`. Four flags have no key:
 
 - `--workload`, `--plan` and `--collector-views`: they stay flags of `asapdb serve`.
-- `--no-forward`: leaving out `query_fallback` has the same effect.
-- `--raw-store-url`, `--raw-forward-queue-bytes` and `--raw-forward-concurrency`:
-  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide the
-  design of the raw store.
+- `--no-forward`: leaving out `existing_database` has the same effect.
 
 **Top level**
 
@@ -521,7 +561,7 @@ the collector views file.
 | `--ingest-ts-step-ms` | `ts_step_ms` |
 | `--ingest-batch-size` | `batch_size` |
 
-**`query_fallback`**
+**`existing_database`**
 
 | Flag today | Key |
 |---|---|
@@ -529,6 +569,9 @@ the collector views file.
 | `--clickhouse-url` | `url` |
 | `--clickhouse-database` | `database` |
 | `--forward-timeout-seconds` | `timeout_seconds` |
+| `--raw-store-url` | `url`, with `ingest_through: asapdb` |
+| `--raw-forward-queue-bytes` | `write_queue_max_bytes` |
+| `--raw-forward-concurrency` | `write_concurrency` |
 
 **`ingest`**
 
