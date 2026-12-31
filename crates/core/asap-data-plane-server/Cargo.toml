@@ -110,3 +110,7 @@ path = "../../benchmarks/micro/tier_bench.rs"
 [[example]]
 name = "view_read_bench"
 path = "../../benchmarks/micro/view_read_bench.rs"
+
+[[example]]
+name = "packets_bench"
+path = "../../benchmarks/micro/packets_bench/main.rs"
