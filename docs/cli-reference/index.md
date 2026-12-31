@@ -137,6 +137,7 @@ asapdb-server --plan plan.json --no-forward
 | `--push-batch-samples <PUSH_BATCH_SAMPLES>` | `32768` | With `--precompute-mode push`: a shard folds its pending samples once this many are pending (0: fold every request's samples at once) |
 | `--push-batch-max-ms <PUSH_BATCH_MAX_MS>` | `1000` | With `--precompute-mode push`: a shard also folds its pending samples once the oldest of them is this old |
 | `--precompute-threads <PRECOMPUTE_THREADS>` |  | Threads computing closed refresh windows at once: windows of different refresh groups, and of one group, run in parallel and are stored in window order. 1 computes one window at a time. Default: a quarter of the cores, from 1 to 4 |
+| `--max-views-per-task <MAX_VIEWS_PER_TASK>` |  | The most views one ingest task computes: views of one refresh window beyond it run as further tasks, side by side. Default: no limit |
 | `--query-threads <QUERY_THREADS>` |  | Query worker threads, the most queries run at once (default: one per core). Queries may hold up to this many times the run memory limit |
 | `--no-shared-results` | off | Compute a query-time OneEvaluation node in every query's run instead of once per evaluation time (for comparison) |
 
@@ -213,6 +214,7 @@ asapdb-cli parallelism --workload docs/examples/planner-layering-example1.json -
 | `--query-workers <QUERY_WORKERS>` |  | Query workers (the server's `--query-threads`; default one per core) |
 | `--build-as-samples-arrive <true\|false>` | `true` | Whether a task may be built as samples arrive (the server's `--precompute-mode push`, its default); `false` builds every task when its window closes |
 | `--no-shared-results` | off | Compute a query-time OneEvaluation node in every query's run (the server's `--no-shared-results`) |
+| `--max-views-per-task <MAX_VIEWS_PER_TASK>` |  | The most views one ingest task computes (the server's `--max-views-per-task`; default no limit) |
 
 ### Output
 
@@ -410,6 +412,7 @@ The options are `asapdb-server`'s ([above](#asapdb-server)).
 | `--push-batch-samples <PUSH_BATCH_SAMPLES>` | `32768` | With `--precompute-mode push`: a shard folds its pending samples once this many are pending (0: fold every request's samples at once) |
 | `--push-batch-max-ms <PUSH_BATCH_MAX_MS>` | `1000` | With `--precompute-mode push`: a shard also folds its pending samples once the oldest of them is this old |
 | `--precompute-threads <PRECOMPUTE_THREADS>` |  | Threads computing closed refresh windows at once: windows of different refresh groups, and of one group, run in parallel and are stored in window order. 1 computes one window at a time. Default: a quarter of the cores, from 1 to 4 |
+| `--max-views-per-task <MAX_VIEWS_PER_TASK>` |  | The most views one ingest task computes: views of one refresh window beyond it run as further tasks, side by side. Default: no limit |
 | `--query-threads <QUERY_THREADS>` |  | Query worker threads, the most queries run at once (default: one per core). Queries may hold up to this many times the run memory limit |
 | `--no-shared-results` | off | Compute a query-time OneEvaluation node in every query's run instead of once per evaluation time (for comparison) |
 

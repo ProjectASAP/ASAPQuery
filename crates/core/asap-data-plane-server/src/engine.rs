@@ -92,6 +92,8 @@ pub struct EngineOptions {
     /// committer computes each window itself, one at a time, in the order
     /// they closed.
     pub precompute_threads: usize,
+    /// The most views one ingest task computes (`--max-views-per-task`).
+    pub max_views_per_task: Option<std::num::NonZeroU32>,
     /// For tests: refresh windows whose computation waits this long first,
     /// as a slow run would.
     #[doc(hidden)]
@@ -250,6 +252,7 @@ impl Default for EngineOptions {
             ingest_threads: pools.ingest as usize,
             shard_delay_ms: 0,
             precompute_threads: pools.close_time as usize,
+            max_views_per_task: None,
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
             persist_threads: std::thread::available_parallelism()
@@ -587,6 +590,7 @@ impl EngineOptions {
             source_views: self.collector.views.clone(),
             query_workers: threads(self.query_threads),
             share_one_evaluation_results: self.share_one_evaluation_results,
+            max_views_per_task: self.max_views_per_task,
         }
     }
 

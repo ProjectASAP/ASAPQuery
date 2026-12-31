@@ -55,6 +55,10 @@ pub struct ParallelismArgs {
     /// server's `--no-shared-results`).
     #[arg(long, help_heading = "Threads")]
     pub no_shared_results: bool,
+    /// The most views one ingest task computes (the server's
+    /// `--max-views-per-task`; default no limit).
+    #[arg(long, help_heading = "Threads")]
+    pub max_views_per_task: Option<std::num::NonZeroU32>,
     /// Output format.
     #[arg(long, value_enum, default_value_t = ViewFormat::Text, help_heading = "Output")]
     pub format: ViewFormat,
@@ -100,6 +104,7 @@ pub fn run(args: &ParallelismArgs) -> anyhow::Result<()> {
         source_views: Default::default(),
         query_workers: args.query_workers.unwrap_or(defaults.query).max(1),
         share_one_evaluation_results: !args.no_shared_results,
+        max_views_per_task: args.max_views_per_task,
     };
     let view = parallelism_view(&plan, &plan_parallelism(&plan, &inputs)?);
     let text = match args.format {

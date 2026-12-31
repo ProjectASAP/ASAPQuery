@@ -34,6 +34,7 @@ pub asap_data_plane_server::engine::EngineOptions::label_pushdown: bool
 pub asap_data_plane_server::engine::EngineOptions::max_persist_backlog_bytes: u64
 pub asap_data_plane_server::engine::EngineOptions::max_precompute_backlog: usize
 pub asap_data_plane_server::engine::EngineOptions::max_queued_samples: u64
+pub asap_data_plane_server::engine::EngineOptions::max_views_per_task: core::option::Option<core::num::nonzero::NonZeroU32>
 pub asap_data_plane_server::engine::EngineOptions::no_forward: bool
 pub asap_data_plane_server::engine::EngineOptions::persist_threads: usize
 pub asap_data_plane_server::engine::EngineOptions::precompute_memory_budget_bytes: core::option::Option<u64>
@@ -121,6 +122,7 @@ pub asap_data_plane_server::server_args::ServerArgs::max_future_ms: u64
 pub asap_data_plane_server::server_args::ServerArgs::max_persist_backlog_bytes: u64
 pub asap_data_plane_server::server_args::ServerArgs::max_precompute_backlog: usize
 pub asap_data_plane_server::server_args::ServerArgs::max_queued_samples: u64
+pub asap_data_plane_server::server_args::ServerArgs::max_views_per_task: core::option::Option<core::num::nonzero::NonZeroU32>
 pub asap_data_plane_server::server_args::ServerArgs::no_forward: bool
 pub asap_data_plane_server::server_args::ServerArgs::no_label_pushdown: bool
 pub asap_data_plane_server::server_args::ServerArgs::no_result_cache: bool
