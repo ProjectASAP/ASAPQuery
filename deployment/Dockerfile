@@ -2,12 +2,12 @@
 # The asapdb executable in an image. Build from the repository root:
 #
 #   docker build -f deployment/Dockerfile -t asapdb \
-#     --build-arg ASAPDB_COMMIT=$(git rev-parse HEAD) .
+#     --build-arg ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" .
 #   docker run --rm asapdb serve --help
 #
 # ASAPDB_COMMIT becomes part of the version. A server plans again when its
-# version changed; without the commit, an image built from a changed planner
-# reuses the plan an earlier image saved.
+# version changed, and at every start when the image does not know its commit or
+# was built with uncommitted changes (`-dirty`).
 #
 # deployment/docker-compose.yml serves a workload.
 FROM rust:1.99.0-slim-bookworm AS build

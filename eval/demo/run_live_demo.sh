@@ -344,7 +344,7 @@ start() {
   fi
   RUST_LOG=warn spawn asapdb "$BIN_DIR/asapdb" serve --plan "$PREP/backend/plan.json" \
     --listen 127.0.0.1:$P_ASAP --data-dir "$ASAP_DATA_DIR" \
-    --set ingest.allowed_lateness_ms=2000 --set ingest.data_start_time_ms="$start_ms" $DATA_PLANE_ARGS
+    --set ingest.allowed_lateness_ms=2000 --set ingest.first_sample_timestamp_ms="$start_ms" $DATA_PLANE_ARGS
   [ "$EXACT" = 1 ] && wait_http http://127.0.0.1:$P_PROM/-/ready
   wait_http http://127.0.0.1:$P_VM/health
   wait_http http://127.0.0.1:$P_ASAP/-/ready

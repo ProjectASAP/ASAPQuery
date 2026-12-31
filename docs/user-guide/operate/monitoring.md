@@ -36,7 +36,7 @@ scrape_configs:
 | Metric | What it shows |
 |---|---|
 | `asap_samples_total{outcome=...}` | Samples by outcome: `accepted`, `dropped_late`, `merged_late`, `dropped_duplicate`, `dropped_future`, `unrouted`, `rejected_sign`, `sign_unverified`. `asapdb status` shows the same counts in words |
-| `asap_phase_cpu_seconds_total{phase=...}` | Thread CPU time per phase: `remote_write_decode`, `otlp_decode`, `append`, `precompute` per refresh group, `query` per query text |
+| `asap_phase_cpu_seconds_total{phase=...}` | Thread CPU time per phase: `remote_write_decode`, `otlp_decode`, `append`, `precompute` per group of views computed together, `query` per query text |
 | `asap_phase_wall_seconds_total`, `asap_phase_runs_total` | Wall time and runs per phase |
 | `asap_windows_closed_by_wall_clock_total` | Windows closed because no sample arrived |
 | `asap_view_cache_*`, `asap_view_{pending,pinned,file}_bytes` | Memory and disk held by views |

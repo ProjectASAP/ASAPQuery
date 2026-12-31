@@ -9,7 +9,9 @@ use asap_data_plane_server::planning::{
     load_plan, plan_summary, plan_workload, save_plan, save_report,
 };
 use asap_data_plane_server::startup::{check, PlanSource, PlanSourceFile};
-use asap_planner::{assign_to_source, InstallablePlan, SourceAssignment, SourceCapabilities};
+use asap_planner::{
+    assign_to_source, InstallablePlan, NotAssigned, SourceAssignment, SourceCapabilities,
+};
 
 use crate::server_args::SettingsArgs;
 
@@ -122,7 +124,10 @@ pub fn run(args: &PlanArgs) -> anyhow::Result<()> {
         let text = serde_json::to_string_pretty(&file)?;
         std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))?;
         for (node, reason) in &not_assigned {
-            println!("computed by the server, not by the collector: view {node} ({reason:?})");
+            println!(
+                "computed by the server, not by the collector: view {node}: {}",
+                why_not_on_collector(reason)
+            );
         }
         println!(
             "wrote {}\n  views the collector computes: {:?}\n  metrics whose samples the server needs: {:?}",
@@ -166,4 +171,18 @@ fn plan(args: &PlanArgs, workload: &Path) -> anyhow::Result<InstallablePlan> {
         save_report(&report, path)?;
     }
     Ok(plan)
+}
+
+/// Why the collector does not compute a view, for the user.
+fn why_not_on_collector(reason: &NotAssigned) -> String {
+    match reason {
+        NotAssigned::NotInCapabilities(what) => format!("the collector cannot compute it ({what})"),
+        NotAssigned::InputNotAssigned => "the server computes data that it needs".to_string(),
+        NotAssigned::NotAtIngestion => "it is computed when a query runs".to_string(),
+        NotAssigned::NotLocalToPartition => {
+            "it needs the samples of all collectors together".to_string()
+        }
+        NotAssigned::RootNotAView => "its result is not a stored view".to_string(),
+        NotAssigned::OrderSensitive => "it depends on the order of the samples".to_string(),
+    }
 }

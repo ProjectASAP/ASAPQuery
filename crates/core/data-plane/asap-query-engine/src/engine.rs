@@ -114,7 +114,8 @@ impl ExecutorQueryEngine {
                 .map(|(query, reason)| format!("{query:?}: {reason}"))
                 .collect();
             anyhow::bail!(
-                "without an existing database, a plan with queries the data plane cannot run is refused: {}",
+                "AsapDB cannot run these queries of the plan: {}. Remove them from the workload, or set \
+                 `existing_database` to a database that answers them",
                 reasons.join("; ")
             );
         }

@@ -51,7 +51,7 @@ Only you know these values.
 | `data_sources` | `prometheus_remote_write` | How data arrives. Only the listed sources are accepted ([Load data](../load-data.md)) |
 | `existing_database` | none | AsapDB runs in front of this [existing database](../concepts/glossary.md) ([Two ways to run](../two-ways-to-run.md)). Without it, queries the plan does not answer are refused |
 | `storage.data_dir` | `asapdb-data` | Where the server keeps its plan and its views. One server at a time uses a directory |
-| `planning.sql_tables` | none | The tables a SQL workload reads |
+| `planning.sql_tables` | none | A JSON file with the tables that a SQL workload reads |
 
 ## Advanced
 
@@ -69,21 +69,23 @@ seconds. The settings use these two words.
 |---|---|---|---|
 | `ingest.allowed_lateness_ms` | `15000` | Samples can arrive late. AsapDB waits this long for them before it computes a window. | Raise it when samples often arrive after their window was computed; every window is then computed that much later. |
 | `ingest.max_future_ms` | `300000` | AsapDB drops a sample whose time is further ahead of the server's clock than this. | Raise it when the clock of a sender runs ahead and AsapDB drops its samples; a sample with a wrong time can then make the samples of other senders late. |
-| `ingest.data_start_time_ms` | none | The time from which your senders send every sample. | See [The first window](#the-first-window). |
+| `ingest.first_sample_timestamp_ms` | none | The time of the first sample of your data, if AsapDB receives the data from its start. | See [The first window](#the-first-window). |
 | `ingest.max_queued_samples_per_thread` | `2000000` | Each ingest thread has a queue of samples that it has not processed yet. This is the largest number of samples in one queue. A write that does not fit gets 503. | Raise it when short bursts of writes get 503; the waiting samples take more memory. |
 | `ingest.max_queued_windows` | `256` | When a window ends, AsapDB computes its views. This many ended windows may wait for that. At the limit, AsapDB takes no more samples from its queues until it catches up, and a write gets 503 when a queue is full. | Raise it when many windows end at the same time and writes get 503; the waiting windows take more memory. |
 
 #### The first window
 
 A server usually starts in the middle of a window. It cannot know whether it
-missed samples of that window, so it does not compute it. `ingest.data_start_time_ms`
-tells the server that it receives every sample from a given time on (Unix time
-in milliseconds). The server then also computes the window that contains this
-time.
+missed samples of that window, so it does not compute it. If AsapDB receives your
+data from its very first sample on, set `ingest.first_sample_timestamp_ms` to the
+time of that sample (Unix time in milliseconds). The server then also computes
+the window that contains it. Do not set it when your senders already sent samples
+before the server started: the first answers are then wrong, and nothing tells
+you.
 
 For example, a test writes data that begins at 12:00:00, and asks for the sum of
 the first 10 seconds. Without the setting, the plan does not answer that query.
-With `ingest.data_start_time_ms` set to 12:00:00, it does. If you set 12:00:00
+With `ingest.first_sample_timestamp_ms` set to 12:00:00, it does. If you set 12:00:00
 but the samples start to arrive only at 12:00:04, the first answer is too small,
 and nothing tells you.
 
@@ -102,7 +104,7 @@ the setting before you restart the server.
 | `threads.precompute` | a quarter of the cores, at most 4 | The threads that compute the views of ended windows. | Raise it when `windows waiting` in `asapdb status` keeps growing; less CPU is then left for writes and queries. |
 | `threads.query` | the cores | The threads that run queries. This many queries run at the same time; the others wait. | Lower it when queries take the CPU that writes need; more queries then wait. |
 | `threads.persist` | a quarter of the cores, at most 4 | The threads that write views to disk. | Raise it when the metric `asap_persist_backlog_windows` keeps growing while the disk is not busy; more CPU then goes to writing files. Only with `storage.persist_views: true`. |
-| `limits.max_memory_bytes_per_run` | 4 GiB | The most memory that the computation of one query (for a range query, of each of its points in time), or of one window, may use. One that needs more fails. The limit is for each of them, while `precompute.max_memory_bytes` is for many windows together. | Raise it when a query or a window fails because of this limit. Up to `threads.query` queries, and several windows, are computed at the same time, so they can take several times this value. |
+| `limits.max_memory_bytes_per_run` | 4 GiB | The most memory that the computation of one query (for a range query, of each of its points in time), or of one window, may use. One that needs more fails. The limit is for each of them, while `precompute.max_memory_bytes` is for many windows together. | Raise it when a query or a window fails with `execution memory limit exceeded`. Up to `threads.query` queries, and several windows, are computed at the same time, so they can take several times this value. |
 | `precompute.max_memory_bytes` | no limit | AsapDB builds the views of a window in memory until the window ends. This is the most memory that they may take, all together. At the limit, AsapDB gives up the window that takes the most, unless an earlier window is about to be finished and frees memory. | Set it when these views could use up the machine's memory; the plan then cannot answer the queries that read a window that was given up. |
 | `precompute.mode` | `push` | `push`: AsapDB adds each sample to the views when it arrives. `window`: AsapDB computes the views when the window ends. | Keep the default. [#1303](https://github.com/ProjectASAP/AsapDB/issues/1303) will remove this setting. |
 | `query.result_cache` | `true` | AsapDB keeps the answers of queries. When a query is repeated, it computes only the times that it has not answered before. | Turn it off when the same query is rarely repeated for the same times; AsapDB then computes every query in full. A change makes a server that is given a workload plan again, which can discard the stored views. |
@@ -179,11 +181,10 @@ its data directory, so a second server given the same directory fails.
 `asapdb --version` prints the version, which includes the git commit the
 executable was built from:
 
-- A build with uncommitted changes always plans again, because its planner may
-  differ from that of any earlier build. The log says so.
-- A build without git data (a source archive, or an image built without
-  `ASAPDB_COMMIT`) knows only the package version, and reuses the plan of any
-  build of that version. To plan again, delete `plan-inputs.json`.
+- A build with uncommitted changes, or one that does not know its commit (from a
+  source archive, or an image built without `ASAPDB_COMMIT`), plans again at
+  every start, because its planner may differ from that of any earlier build. The
+  log says so.
 
 To review or fix a plan first, make it with `asapdb plan --workload
 workload.json --out plan.json` and start the server with `--plan plan.json`.
@@ -196,11 +197,11 @@ workload.json --out plan.json` and start the server with `--plan plan.json`.
 |---|---|---|
 | `WORKLOAD` | `docs/examples/planner-layering-example1.json` | The workload file the server plans at its first start |
 | `EXISTING_DATABASE` | none: queries the plan does not answer are refused | The `existing_database` setting on one line |
-| `ASAPDB_COMMIT` | none | The git commit of the build, shown by `asapdb --version` |
+| `ASAPDB_COMMIT` | none | The git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
 | `DATA_PLANE_PORT` | `8088` | The host port of the server |
 
 ```sh
-ASAPDB_COMMIT=$(git rev-parse HEAD) WORKLOAD=/path/to/workload.json \
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" WORKLOAD=/path/to/workload.json \
 EXISTING_DATABASE='{type: prometheus, url: "http://prometheus:9090", ingest_through: existing_database}' \
   docker compose -f deployment/docker-compose.yml up --build
 ```

@@ -319,7 +319,8 @@ depends on the machine or the workload, AsapDB should choose it automatically.
 #### `data_sources`: where data comes from
 
 `data_sources` lists one or more sources. The server accepts data only from the
-listed sources. The default is `prometheus_remote_write` alone.
+listed sources, and answers 404 on the path of another one. The default is
+`prometheus_remote_write` alone. Each type may be listed once.
 
 | Type | Data arrives through |
 |---|---|
@@ -414,12 +415,14 @@ such as counters. The server refuses negative samples of those metrics, because
 the plan's accuracy guarantees rely on the declaration
 ([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
 
-The server saves the plan it makes in `data_dir`. A restart reuses the saved
+The server saves the plan it makes in `data_dir`, by default `asapdb-data` in the
+current directory. A restart reuses the saved
 plan if the workload, the `planning` settings, `query.result_cache` and the AsapDB
 version, including its git commit, are unchanged. `query.result_cache` counts
 because the planner keeps less history when final answers are cached. Otherwise,
-the server plans again. A build with uncommitted changes always plans again: its
-version does not say which code it contains. Reuse matters because the server
+the server plans again. A build with uncommitted changes, or one that does
+not know its commit, always plans again: its version does not say which code it
+contains. Reuse matters because the server
 discards its stored views when the plan changes.
 
 The server opens its port before it plans. Until the plan is ready, `status`
@@ -605,7 +608,7 @@ the collector views file.
 | Flag today | Key |
 |---|---|
 | `--ingest-file` | `path` |
-| `--ingest-file-advance-watermark` | `close_windows_at_end` |
+| `--ingest-file-advance-watermark` | `close_windows_at_end_of_file` |
 | `--ingest-format` | `format` |
 | `--ingest-metric-name` | `metric` |
 | `--ingest-value-col` | `value_column` |
@@ -633,7 +636,7 @@ the collector views file.
 |---|---|
 | `--allowed-lateness-ms` | `allowed_lateness_ms` |
 | `--max-future-ms` | `max_future_ms` |
-| `--stream-start-ms` | `data_start_time_ms` |
+| `--stream-start-ms` | `first_sample_timestamp_ms` |
 | `--max-queued-samples` | `max_queued_samples_per_thread` |
 | `--max-precompute-backlog` | `max_queued_windows` |
 

@@ -65,7 +65,7 @@ fn running_plan(url: &str) -> String {
 /// Given a workload, the port opens first: while the server plans, `status`
 /// says so with exit code 5, and writes and queries get 503. Then the same
 /// write is accepted and the plan answers. A restart reuses the saved plan,
-/// unless this build has uncommitted changes; another planning setting makes
+/// unless this build does not know its exact commit; another planning setting makes
 /// a new one. The saved plan is a plan file,
 /// and a server given it refuses the negative samples the workload rules
 /// out, as the server that planned did.
@@ -75,7 +75,7 @@ fn serve_plans_a_workload_and_a_restart_reuses_the_plan() {
     let dir = dir.path();
     let workload = workload_file(dir);
     let start_s = recent_s();
-    let stream_start = format!("ingest.data_start_time_ms={}", start_s * 1000);
+    let stream_start = format!("ingest.first_sample_timestamp_ms={}", start_s * 1000);
     let from_workload = [
         "--workload",
         arg(&workload),
@@ -108,9 +108,9 @@ fn serve_plans_a_workload_and_a_restart_reuses_the_plan() {
     assert_eq!(running_plan(&server.url()), plan);
     let (_, log) = server.terminate();
     let (version, _) = exits_with(0, &["--version"]);
-    let uncommitted = version.contains("uncommitted changes");
-    assert_eq!(log.contains("planning the workload"), uncommitted, "{log}");
-    assert_eq!(log.contains("not reusing the saved plan"), uncommitted);
+    let plans_again = !version.contains('(') || version.contains("uncommitted changes");
+    assert_eq!(log.contains("planning the workload"), plans_again, "{log}");
+    assert_eq!(log.contains("not reusing the saved plan"), plans_again);
 
     let setting = ["--set", "planning.ignore_accuracy_guarantees=true"];
     let mut server = Server::start(dir, &[&from_workload[..], &setting].concat());
@@ -170,7 +170,7 @@ fn otlp_over_grpc_is_refused_while_planning_and_accepted_after() {
     let dir = tempfile::tempdir().unwrap();
     let workload = workload_file(dir.path());
     let start_s = recent_s();
-    let stream_start = format!("ingest.data_start_time_ms={}", start_s * 1000);
+    let stream_start = format!("ingest.first_sample_timestamp_ms={}", start_s * 1000);
     let args = [
         "--workload",
         arg(&workload),
@@ -226,7 +226,7 @@ fn a_server_that_loads_its_plan_says_so() {
         let url = server.url();
         let status = || asapdb(&["status", "--server", &url]);
         let mut state = status();
-        // A build with uncommitted changes plans again first.
+        // A build that does not know its exact commit plans again first.
         while state.status.code() == Some(5) {
             state = status();
         }
@@ -305,7 +305,7 @@ fn a_file_source_is_read_and_unlisted_sources_are_not_served() {
     std::fs::write(dir.join("rows.csv"), format!("ts,job,v\n{rows}")).unwrap();
     let config = dir.join("asapdb.yaml");
     let settings = format!(
-        "ingest: {{data_start_time_ms: {}}}\n\
+        "ingest: {{first_sample_timestamp_ms: {}}}\n\
          data_sources:\n\
          - type: file\n\
         \x20 path: rows.csv\n\
@@ -313,7 +313,7 @@ fn a_file_source_is_read_and_unlisted_sources_are_not_served() {
         \x20 value_column: v\n\
         \x20 timestamp_column: ts\n\
         \x20 label_columns: [job]\n\
-        \x20 close_windows_at_end: true\n",
+        \x20 close_windows_at_end_of_file: true\n",
         start_s * 1000
     );
     std::fs::write(&config, settings).unwrap();
@@ -543,7 +543,7 @@ fn a_restart_answers_from_the_stored_views() {
         workload["query_workload"]["repeating_queries"][0]["query"] = query.into();
     });
     let start_s = recent_s();
-    let data_start = format!("ingest.data_start_time_ms={}", start_s * 1000);
+    let data_start = format!("ingest.first_sample_timestamp_ms={}", start_s * 1000);
     let lateness = "ingest.allowed_lateness_ms=0";
     let args = [
         "--workload",

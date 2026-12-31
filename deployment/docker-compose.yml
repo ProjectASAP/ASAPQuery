@@ -3,7 +3,7 @@
 # workload at its first start and reuses the plan while the workload does not
 # change. Run from this directory:
 #
-#   ASAPDB_COMMIT=$(git rev-parse HEAD) docker compose up --build
+#   ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" docker compose up --build
 #   WORKLOAD=/path/to/workload.json docker compose up
 #   docker compose exec asapdb asapdb status
 #   docker compose down -v

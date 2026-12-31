@@ -24,7 +24,7 @@ It lands in `target/release/`. Or run it with Docker, which serves Example 1
 on port 8088, and skip to [Send sample data](#send-sample-data):
 
 ```sh
-ASAPDB_COMMIT=$(git rev-parse HEAD) docker compose -f deployment/docker-compose.yml up --build
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" docker compose -f deployment/docker-compose.yml up --build
 ```
 
 The container runs standalone, like the server below: it refuses queries that

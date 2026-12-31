@@ -263,7 +263,7 @@ pub struct FileSource {
     /// It needs the file to be the only data source, because samples of other
     /// sources would then count as late.
     #[serde(default)]
-    pub close_windows_at_end: bool,
+    pub close_windows_at_end_of_file: bool,
 }
 
 /// The `file` data source's `format`.
@@ -415,6 +415,10 @@ fn default_existing_database_timeout_seconds() -> u64 {
     120
 }
 
+/// The longest timeout a setting takes, one year: a much longer one does not
+/// fit in the clock's time.
+const MAX_TIMEOUT_SECONDS: u64 = 365 * 24 * 60 * 60;
+
 impl ExistingDatabase {
     /// A database that already gets the samples, with every other setting at
     /// its default.
@@ -428,6 +432,11 @@ impl ExistingDatabase {
             write_queue_max_bytes: None,
             max_concurrent_writes: None,
         }
+    }
+
+    /// Its URL without a user name and password, for the log.
+    pub fn url_without_credentials(&self) -> String {
+        asap_ingest_engine::url_without_credentials(&self.url)
     }
 
     pub(crate) fn timeout(&self) -> Duration {
@@ -478,18 +487,16 @@ impl ExistingDatabase {
         });
         anyhow::ensure!(
             is_http,
-            "existing_database.url: {:?} is not an HTTP URL",
-            self.url
+            "existing_database.url: not an HTTP URL, such as http://prometheus:9090"
         );
         anyhow::ensure!(
             !self.url.contains(['?', '#']),
-            "existing_database.url: {:?} has a query string or a fragment; AsapDB adds the path of \
-             each request to this URL, so it must end before them",
-            self.url
+            "existing_database.url: has a `?` or a `#`; AsapDB adds the path of each request to \
+             this URL, so it must end before them"
         );
         anyhow::ensure!(
-            self.timeout_seconds > 0,
-            "existing_database.timeout_seconds: needs at least 1 second"
+            (1..=MAX_TIMEOUT_SECONDS).contains(&self.timeout_seconds),
+            "existing_database.timeout_seconds: needs 1 second to {MAX_TIMEOUT_SECONDS} (one year)"
         );
         anyhow::ensure!(
             self.max_concurrent_writes != Some(0),
@@ -566,15 +573,16 @@ pub struct IngestSettings {
     pub max_future_ms: u64,
     /// A server usually starts in the middle of a window. It may have missed
     /// samples of that window, so it does not compute it, and the plan does not
-    /// answer queries for it. If your senders send every sample from a known
-    /// time on, set this to that time (Unix time in milliseconds), and AsapDB
-    /// computes the window that contains it too. If samples after that time are
-    /// missing, the first answers are wrong, and nothing tells you. Keep the
+    /// answer queries for it. If AsapDB receives your data from its very first
+    /// sample on, set this to the time of that sample (Unix time in
+    /// milliseconds), and AsapDB computes the window that contains it too. Do
+    /// not set it when your senders already sent samples before the server
+    /// started: the first answers are then wrong, and nothing tells you. Keep the
     /// same value at every start: when you add, change or remove this setting
     /// later, AsapDB stops using the views that it has stored. With
     /// `persist_views: false`, remove it before a restart
     /// ([example](../user-guide/operate/configuration.md#the-first-window)).
-    pub data_start_time_ms: Option<i64>,
+    pub first_sample_timestamp_ms: Option<i64>,
     /// Each ingest thread has a queue of samples that it has not processed yet.
     /// This setting limits the number of samples in one queue. AsapDB answers a
     /// write that does not fit with 503, and the sender can send it again.
@@ -596,7 +604,7 @@ impl Default for IngestSettings {
         Self {
             allowed_lateness_ms: ingestion.allowed_lateness_ms,
             max_future_ms: ingestion.max_future_ms,
-            data_start_time_ms: None,
+            first_sample_timestamp_ms: None,
             max_queued_samples_per_thread: engine.max_queued_samples,
             max_queued_windows: engine.max_precompute_backlog,
         }
@@ -780,7 +788,8 @@ pub struct LimitSettings {
     /// computed at the same time, so they can take several times this value.
     /// `precompute.max_memory_bytes` is different: it limits the memory of all
     /// windows whose views AsapDB builds while samples arrive, together. Raise
-    /// it when a query or a window fails because of this limit.
+    /// it when a query or a window fails with `execution memory limit
+    /// exceeded`.
     pub max_memory_bytes_per_run: usize,
 }
 
@@ -919,10 +928,11 @@ impl Settings {
             // default.
             let mut capabilities = serde_json::to_value(&inputs.deployment_capabilities)?;
             let given: serde_json::Value = read_json(path)?;
-            if let (Some(capabilities), Some(given)) =
-                (capabilities.as_object_mut(), given.as_object())
-            {
-                capabilities.extend(given.clone());
+            let serde_json::Value::Object(given) = given else {
+                anyhow::bail!("{}: expected a JSON object", path.display());
+            };
+            if let Some(capabilities) = capabilities.as_object_mut() {
+                capabilities.extend(given);
             }
             inputs.deployment_capabilities = serde_json::from_value(capabilities)
                 .with_context(|| format!("parsing {}", path.display()))?;
@@ -963,7 +973,7 @@ impl Settings {
             ingestion: IngestionOptions {
                 allowed_lateness_ms: self.ingest.allowed_lateness_ms,
                 max_future_ms: self.ingest.max_future_ms,
-                stream_start_ms: self.ingest.data_start_time_ms,
+                stream_start_ms: self.ingest.first_sample_timestamp_ms,
                 view_retention_margin_ms: self.storage.extra_retention_ms,
                 ..IngestionOptions::default()
             },
@@ -1011,8 +1021,8 @@ impl Settings {
                 file.adapter_source()
                     .with_context(|| format!("data_sources, {}", file.path.display()))?;
                 anyhow::ensure!(
-                    !file.close_windows_at_end || self.data_sources.len() == 1,
-                    "data_sources, {}: `close_windows_at_end` needs the file to be the only data \
+                    !file.close_windows_at_end_of_file || self.data_sources.len() == 1,
+                    "data_sources, {}: `close_windows_at_end_of_file` needs the file to be the only data \
                      source: it makes the other sources' samples late",
                     file.path.display()
                 );
@@ -1076,6 +1086,10 @@ impl Settings {
         ] {
             anyhow::ensure!(!is_set || has_effect, "{key}: needs {needed}");
         }
+        anyhow::ensure!(
+            self.shutdown_timeout_seconds <= MAX_TIMEOUT_SECONDS,
+            "shutdown_timeout_seconds: at most {MAX_TIMEOUT_SECONDS} (one year)"
+        );
         listen_address("listen.http", &self.listen.http)?;
         if let Some(address) = self.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {
             listen_address("data_sources, otlp: grpc_listen", address)?;
@@ -1170,19 +1184,17 @@ mod tests {
             "data_sources: [{type: otlp, port: 1}]",
             "data_sources: [{type: kafka}]",
             "existing_database: {type: prometheus, url: 'http://a', databases: d}",
-            // Settings of earlier versions.
+            // Fixed in the code, so not settings.
             "storage: {label_pushdown: true}",
             "storage: {view_read: mmap}",
             "storage: {view_segment_ms: 1}",
             "storage: {max_persist_backlog_bytes: 1}",
             "query: {shared_results: true}",
             "query: {query_time_results_retention_ms: 1}",
-            "query: {result_cache_bytes: 1}",
             "precompute: {push_batch_samples: 1}",
             "precompute: {push_batch_max_ms: 1}",
             "planning: {measured_operation_costs: a}",
             "data_sources: [{type: file, path: a, metric: m, value_column: v, batch_size: 1}]",
-            "query_fallback: {type: prometheus, url: 'http://a'}",
         ] {
             let error = format!("{:#}", read(dir.path(), text).unwrap_err());
             assert!(error.contains("unknown"), "{text}: {error}");
@@ -1259,8 +1271,8 @@ mod tests {
             ),
             (
                 "data_sources=[{type: otlp}, {type: file, path: a, metric: m, value_column: v, \
-                 timestamp_column: t, close_windows_at_end: true}]",
-                "`close_windows_at_end` needs the file to be the only data source",
+                 timestamp_column: t, close_windows_at_end_of_file: true}]",
+                "`close_windows_at_end_of_file` needs the file to be the only data source",
             ),
             (
                 "data_sources=[{type: file, path: a, metric: m, value_column: v, \
@@ -1292,12 +1304,44 @@ mod tests {
                 "existing_database={type: prometheus, url: prometheus}",
                 "existing_database.url",
             ),
+            (
+                "existing_database={type: prometheus, url: 'http://u:secret@a?b'}",
+                "existing_database.url",
+            ),
+            (
+                "existing_database={type: prometheus, url: 'http://a', \
+                 ingest_through: existing_database, timeout_seconds: 18446744073709551615}",
+                "existing_database.timeout_seconds",
+            ),
+            (
+                "shutdown_timeout_seconds=18446744073709551615",
+                "shutdown_timeout_seconds",
+            ),
         ] {
             let settings = Settings::default()
                 .with_overrides(&overrides(&[set]))
                 .unwrap();
             let error = format!("{:#}", settings.validate().unwrap_err());
             assert!(error.contains(expected), "{set}: {error}");
+            assert!(!error.contains("secret"), "{error}");
         }
+    }
+
+    /// A deployment capabilities file that is not a JSON object is an error,
+    /// not a file without limits.
+    #[test]
+    fn a_capabilities_file_that_is_no_object_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capabilities.json");
+        let mut settings = Settings::default();
+        settings.planning.deployment_capabilities = Some(path.clone());
+        for text in ["[]", "null"] {
+            std::fs::write(&path, text).unwrap();
+            let error = settings.deployment_inputs().unwrap_err().to_string();
+            assert!(error.contains("expected a JSON object"), "{error}");
+        }
+        std::fs::write(&path, "{\"raw_data_retained\": false}").unwrap();
+        let inputs = settings.deployment_inputs().unwrap();
+        assert!(!inputs.deployment_capabilities.raw_data_retained);
     }
 }

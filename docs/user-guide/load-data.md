@@ -83,14 +83,14 @@ data_sources:
     value_column: value
     label_columns: [host, region]
     timestamp_column: ts
-    close_windows_at_end: true
+    close_windows_at_end_of_file: true
 ```
 
 Each row is one sample of `metric`. Timestamps come from `timestamp_column`
 (CSV: integer milliseconds; JSON: an integer in `timestamp_unit`, or a
 `YYYY-MM-DD HH:MM:SS` UTC time), or, for a CSV without one, from
 `first_row_time_ms` plus `time_between_rows_ms` per row. A row that does not
-parse stops the server. With `close_windows_at_end`, AsapDB does not wait for
+parse stops the server. With `close_windows_at_end_of_file`, AsapDB does not wait for
 late samples at the end of the file: once it has read the last row, it computes every window up to the
 file's newest sample. This needs the file to be the only data source.
 
@@ -108,8 +108,8 @@ file's newest sample. This needs the file to be the only data source.
   its views' retention it is merged into the stored window, beyond it it
   is dropped.
 - The first window of each view may have started before the server did, so it is
-  not computed, unless `ingest.data_start_time_ms` says from when on the senders
-  send every sample ([The first window](operate/configuration.md#the-first-window)).
+  not computed, unless `ingest.first_sample_timestamp_ms` says when the first sample of
+  the data was taken ([The first window](operate/configuration.md#the-first-window)).
 - Stale markers are kept.
 
 ### Sign checks

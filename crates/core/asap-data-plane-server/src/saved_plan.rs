@@ -26,12 +26,12 @@ pub struct WorkloadToPlan {
 /// are not reused.
 #[derive(Debug, Clone, Copy)]
 pub struct ServerBuild {
-    /// The version, with the git commit when the build knew it. Without it,
-    /// two builds of one package version are taken as the same.
+    /// The version, with the git commit when the build knew it.
     pub version: &'static str,
-    /// Whether the sources differed from that commit. Two such builds can
-    /// differ under one version, so they reuse no plan.
-    pub uncommitted_changes: bool,
+    /// Whether the version names the exact sources: the build knew its commit
+    /// and had no uncommitted changes. Two other builds can differ under one
+    /// version, so they reuse no plan.
+    pub built_from_commit: bool,
 }
 
 /// What a plan is made from (`plan-inputs.json`); equal inputs reuse the
@@ -92,11 +92,11 @@ impl WorkloadToPlan {
         if serde_json::from_str(&inputs).ok() != Some(self.inputs(build, &plan)?) {
             return Ok(None);
         }
-        if build.uncommitted_changes {
+        if !build.built_from_commit {
             tracing::info!(
                 version = build.version,
-                "not reusing the saved plan: this build has uncommitted changes, so the build that \
-                 saved it may have planned another way"
+                "not reusing the saved plan: this build has uncommitted changes or does not know \
+                 its git commit, so the build that saved the plan may have planned another way"
             );
             return Ok(None);
         }
@@ -131,8 +131,9 @@ mod tests {
     use super::*;
 
     /// A saved plan is read back for equal inputs only: not for another
-    /// workload or planning setting, by a build of another commit or with
-    /// uncommitted changes, nor once its file is damaged.
+    /// workload or planning setting, by a build of another commit, with
+    /// uncommitted changes or of an unknown commit, nor once its file is
+    /// damaged.
     #[test]
     fn a_saved_plan_is_reused_for_equal_inputs_only() {
         let example = concat!(
@@ -147,7 +148,7 @@ mod tests {
         let directory = DataDirectory::open(&dir.path().join("data")).unwrap();
         let build = ServerBuild {
             version: "0.1.0 (aaaaaaaaaaaa)",
-            uncommitted_changes: false,
+            built_from_commit: true,
         };
         assert_eq!(to_plan.saved_plan(&directory, build).unwrap(), None);
         let plan = to_plan.make_plan(&directory, build).unwrap();
@@ -169,16 +170,17 @@ mod tests {
             ..build
         };
         assert_eq!(to_plan.saved_plan(&directory, other_commit).unwrap(), None);
-        let edited = ServerBuild {
-            version: "0.1.0 (aaaaaaaaaaaa, uncommitted changes)",
-            uncommitted_changes: true,
-        };
-        to_plan.make_plan(&directory, edited).unwrap();
-        assert_eq!(to_plan.saved_plan(&directory, edited).unwrap(), None);
-        assert_eq!(to_plan.saved_plan(&directory, build).unwrap(), None);
+        for version in ["0.1.0 (aaaaaaaaaaaa, uncommitted changes)", "0.1.0"] {
+            let unnamed = ServerBuild {
+                version,
+                built_from_commit: false,
+            };
+            to_plan.make_plan(&directory, unnamed).unwrap();
+            assert_eq!(to_plan.saved_plan(&directory, unnamed).unwrap(), None);
+            assert_eq!(to_plan.saved_plan(&directory, build).unwrap(), None);
+        }
 
-        // Another workload's plan beside these inputs, as two servers sharing
-        // the directory once left.
+        // Another workload's plan beside these inputs.
         to_plan.make_plan(&directory, build).unwrap();
         let other = other_workload.workload.clone();
         let (other, _) = plan_workload(&other, &to_plan.planning).unwrap();

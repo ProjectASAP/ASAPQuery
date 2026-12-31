@@ -64,7 +64,7 @@ pub struct ParallelismInputs {
     /// Query worker threads (`threads.query`).
     pub query_workers: u32,
     /// Whether a query-time `OneEvaluation` node several queries read is
-    /// computed once per evaluation time (off: `query.shared_results: false`).
+    /// computed once per evaluation time.
     pub share_one_evaluation_results: bool,
 }
 

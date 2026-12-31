@@ -15,7 +15,8 @@ use crate::server_args::SettingsArgs;
 /// the same time and what has to wait. AsapDB splits a plan into tasks. Several
 /// tasks can run at the same time, and one task can be split into copies that
 /// each work on a part of the data. The number of threads comes from the
-/// `threads` settings, or by default from the number of cores.
+/// `threads` settings, or by default from the number of cores. To see which
+/// views answer each query, use `asapdb plan`.
 #[derive(clap::Args, Debug)]
 pub struct ExplainArgs {
     /// The plan file that `asapdb plan --out` wrote.

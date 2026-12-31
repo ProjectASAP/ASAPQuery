@@ -32,8 +32,8 @@ the whole request is forwarded. Every response says who answered it:
 
 AsapDB serves ClickHouse's HTTP routes, `/clickhouse/query` (GET or POST,
 `query` in the URL, a form or the body; TabSeparated answers) and
-`/clickhouse/ping`, for a SQL workload planned with
-`asapdb plan --sql-tables`. A request is answered from the plan when it is
+`/clickhouse/ping`, for a SQL workload, whose tables
+the setting `planning.sql_tables` names. A request is answered from the plan when it is
 a planned query except for its window's absolute time. See the
 [ClickHouse connector](connectors/clickhouse.md).
 

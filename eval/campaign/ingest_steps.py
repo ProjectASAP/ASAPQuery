@@ -86,7 +86,7 @@ def step(workload, series, arm):
         port = 19601
         cmd = [BIN / "asapdb", "serve", "--plan", prep / "backend/plan.json",
                "--listen", f"127.0.0.1:{port}", "--data-dir", d / "views",
-               "--set", "ingest.allowed_lateness_ms=2000", "--set", f"ingest.data_start_time_ms={start_ms}",
+               "--set", "ingest.allowed_lateness_ms=2000", "--set", f"ingest.first_sample_timestamp_ms={start_ms}",
                *(["--set", "storage.persist_views=false"] if os.environ.get("NO_VIEW_PERSISTENCE") == "1" else [])]
         env = dict(os.environ, RUST_LOG="warn")
         ready, metrics_url, sink = f"http://127.0.0.1:{port}/-/ready", f"http://127.0.0.1:{port}/metrics", \

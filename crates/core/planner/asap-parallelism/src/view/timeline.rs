@@ -1110,15 +1110,15 @@ pub(super) fn timeline(
             continue;
         };
         let short = match views.len() {
-            1 => format!("via store: view {}", views[0]),
-            n => format!("via store ×{n} views"),
+            1 => format!("reads view {}", views[0]),
+            n => format!("reads {n} views"),
         };
         b.arrows.push(TimelineArrow {
             kind: ArrowKind::ViaStore,
             from: commit.tick.id.clone(),
             to,
             label: format!(
-                "{} window {} via store (from {producer})",
+                "{} window {}, stored by {producer}",
                 views_text(&views),
                 commit.tick.window
             ),
@@ -1730,7 +1730,7 @@ impl TimelineView {
         for arrow in &self.arrows {
             let kind = match arrow.kind {
                 ArrowKind::Waits => "==waits==>",
-                ArrowKind::ViaStore => ": via store :>",
+                ArrowKind::ViaStore => ": reads stored :>",
                 ArrowKind::NextWindow => "--next window-->",
             };
             writeln!(w, "  {} {kind} {}: {}", arrow.from, arrow.to, arrow.label).unwrap();

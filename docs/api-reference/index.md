@@ -84,8 +84,8 @@ size limit is `ResourceExhausted`.
   late. Within its views' retention it is merged into the stored window;
   beyond it, it is dropped.
 - The first window of each view may have started before the server did, so it is
-  not computed, unless `ingest.data_start_time_ms` says from when on the senders
-  send every sample.
+  not computed, unless `ingest.first_sample_timestamp_ms` says when the first sample of
+  the data was taken.
 - A stale marker (Remote Write) is kept, and an OTLP point flagged "no
   recorded value" becomes one.
 
@@ -170,7 +170,7 @@ requests at that time (settings `query.result_cache` and `query.result_cache_max
 
 #### ClickHouse: `/clickhouse/query`, `/clickhouse/ping`
 
-For a SQL workload planned with `asapdb plan --sql-tables`. `query` is read
+For a SQL workload, whose tables the setting `planning.sql_tables` names. `query` is read
 from the URL, a form or the body. A request is the plan's when it is a
 planned SQL query except for its window's absolute time: the planned
 `... WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW()` answers

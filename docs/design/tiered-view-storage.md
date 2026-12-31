@@ -642,7 +642,7 @@ gauges count bytes recorded at append, which the budget also uses.
   renamed `*.stale` and never read; nothing deletes them, so a directory
   reused for many streams grows until they are removed by hand. Without
   view persistence a restart cannot be detected: a restart of a stream
-  that has already begun drops `ingest.data_start_time_ms`.
+  that has already begun drops `ingest.first_sample_timestamp_ms`.
 - Windows within each view's retention of its newest window become
   `Stored` entries with their locations. Nothing is decoded at startup;
   the first evaluations decode what they read and fill the cache.

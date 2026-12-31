@@ -53,6 +53,6 @@ notes:
   query threads 2–15 (×14) Q0 0..570: ⇒ steps assembled into the range result of q1
 
 arrows:
-  T0@w2 : via store :> Q0@eval: view 1 window w2 via store (from T0)
-  T0@w2 : via store :> Q1@eval: view 7 window w2 via store (from T0)
-  T1@w2 : via store :> Q1@eval: view 14 window w2 via store (from T1)
+  T0@w2 : reads stored :> Q0@eval: view 1 window w2, stored by T0
+  T0@w2 : reads stored :> Q1@eval: view 7 window w2, stored by T0
+  T1@w2 : reads stored :> Q1@eval: view 14 window w2, stored by T1

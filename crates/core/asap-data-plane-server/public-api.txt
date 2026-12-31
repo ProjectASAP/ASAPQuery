@@ -125,8 +125,9 @@ pub asap_data_plane_server::settings::ExistingDatabase::url: alloc::string::Stri
 pub asap_data_plane_server::settings::ExistingDatabase::write_queue_max_bytes: core::option::Option<u64>
 impl asap_data_plane_server::settings::ExistingDatabase
 pub fn asap_data_plane_server::settings::ExistingDatabase::new(asap_data_plane_server::settings::DatabaseType, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn asap_data_plane_server::settings::ExistingDatabase::url_without_credentials(&self) -> alloc::string::String
 pub struct asap_data_plane_server::settings::FileSource
-pub asap_data_plane_server::settings::FileSource::close_windows_at_end: bool
+pub asap_data_plane_server::settings::FileSource::close_windows_at_end_of_file: bool
 pub asap_data_plane_server::settings::FileSource::first_row_time_ms: core::option::Option<i64>
 pub asap_data_plane_server::settings::FileSource::format: asap_data_plane_server::settings::FileFormat
 pub asap_data_plane_server::settings::FileSource::label_columns: alloc::vec::Vec<alloc::string::String>
@@ -140,7 +141,7 @@ impl asap_data_plane_server::settings::FileSource
 pub fn asap_data_plane_server::settings::FileSource::adapter_source(&self) -> anyhow::Result<asap_ingest_file::FileSource>
 pub struct asap_data_plane_server::settings::IngestSettings
 pub asap_data_plane_server::settings::IngestSettings::allowed_lateness_ms: u64
-pub asap_data_plane_server::settings::IngestSettings::data_start_time_ms: core::option::Option<i64>
+pub asap_data_plane_server::settings::IngestSettings::first_sample_timestamp_ms: core::option::Option<i64>
 pub asap_data_plane_server::settings::IngestSettings::max_future_ms: u64
 pub asap_data_plane_server::settings::IngestSettings::max_queued_samples_per_thread: u64
 pub asap_data_plane_server::settings::IngestSettings::max_queued_windows: usize
@@ -227,7 +228,7 @@ pub asap_data_plane_server::startup::PlanSourceFile::Plan(&'a std::path::Path)
 pub asap_data_plane_server::startup::PlanSourceFile::Workload(&'a std::path::Path)
 pub struct asap_data_plane_server::startup::DataDirectory
 pub struct asap_data_plane_server::startup::ServerBuild
-pub asap_data_plane_server::startup::ServerBuild::uncommitted_changes: bool
+pub asap_data_plane_server::startup::ServerBuild::built_from_commit: bool
 pub asap_data_plane_server::startup::ServerBuild::version: &'static str
 pub struct asap_data_plane_server::startup::ServerInputs
 pub asap_data_plane_server::startup::ServerInputs::plan_source: core::option::Option<asap_data_plane_server::startup::PlanSource>

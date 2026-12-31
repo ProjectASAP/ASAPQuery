@@ -2,11 +2,13 @@
 //! from, for example `0.1.0 (1c67854cd5c6)`, which decides whether a server
 //! reuses the plan an earlier build saved. `(1c67854cd5c6, uncommitted
 //! changes)` says that a tracked file the build reads differed from the
-//! commit; `ASAPDB_UNCOMMITTED_CHANGES` says it as `true` or `false`.
+//! commit. `ASAPDB_BUILT_FROM_COMMIT` is `true` when the version names the
+//! exact sources: the commit is known and nothing differed from it.
 //!
 //! The commit is `ASAPDB_COMMIT` when that is set (an image build has no
 //! `.git`), else the checkout's; with neither, the version is the package
-//! version alone.
+//! version alone. `ASAPDB_COMMIT` ends in `-dirty` when the sources have
+//! uncommitted changes, as `git describe --dirty` writes it.
 
 use std::path::Path;
 use std::process::Command;
@@ -23,13 +25,17 @@ const BUILD_INPUTS: [&str; 5] = [
 
 fn main() {
     let (commit, uncommitted_changes) = match std::env::var("ASAPDB_COMMIT") {
-        Ok(commit) if !commit.is_empty() => (Some(commit), false),
+        Ok(commit) if !commit.is_empty() => match commit.strip_suffix("-dirty") {
+            Some(commit) => (Some(commit.to_owned()), true),
+            None => (Some(commit), false),
+        },
         _ => match checkout() {
             Some((commit, uncommitted_changes)) => (Some(commit), uncommitted_changes),
             None => (None, false),
         },
     };
     let package_version = env!("CARGO_PKG_VERSION");
+    let built_from_commit = commit.is_some() && !uncommitted_changes;
     let commit = commit.as_deref().map(short);
     let version = match (commit, uncommitted_changes) {
         (Some(commit), true) => format!("{package_version} ({commit}, uncommitted changes)"),
@@ -37,7 +43,7 @@ fn main() {
         (None, _) => package_version.to_owned(),
     };
     println!("cargo:rustc-env=ASAPDB_VERSION={version}");
-    println!("cargo:rustc-env=ASAPDB_UNCOMMITTED_CHANGES={uncommitted_changes}");
+    println!("cargo:rustc-env=ASAPDB_BUILT_FROM_COMMIT={built_from_commit}");
     println!("cargo:rerun-if-env-changed=ASAPDB_COMMIT");
     println!("cargo:rerun-if-changed=build.rs");
 }

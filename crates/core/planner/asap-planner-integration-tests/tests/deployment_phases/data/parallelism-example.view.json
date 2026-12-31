@@ -1907,8 +1907,8 @@
         "kind": "via_store",
         "from": "T0@w2",
         "to": "Q0@eval",
-        "label": "view 1 window w2 via store (from T0)",
-        "short": "via store: view 1",
+        "label": "view 1 window w2, stored by T0",
+        "short": "reads view 1",
         "views": [
           1
         ]
@@ -1917,8 +1917,8 @@
         "kind": "via_store",
         "from": "T0@w2",
         "to": "Q1@eval",
-        "label": "view 7 window w2 via store (from T0)",
-        "short": "via store: view 7",
+        "label": "view 7 window w2, stored by T0",
+        "short": "reads view 7",
         "views": [
           7
         ]
@@ -1927,8 +1927,8 @@
         "kind": "via_store",
         "from": "T1@w2",
         "to": "Q1@eval",
-        "label": "view 14 window w2 via store (from T1)",
-        "short": "via store: view 14",
+        "label": "view 14 window w2, stored by T1",
+        "short": "reads view 14",
         "views": [
           14
         ]

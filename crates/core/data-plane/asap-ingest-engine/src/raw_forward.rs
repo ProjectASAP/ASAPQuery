@@ -26,6 +26,19 @@ use tokio::sync::Notify;
 
 use asap_self_instrumentation::{LogLimiter, OutageLog};
 
+/// `url` without its user name and password, for logs and status pages.
+pub fn url_without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(host_end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}")
+}
+
 /// How raw samples are forwarded.
 #[derive(Debug, Clone)]
 pub struct RawForwardOptions {
@@ -252,7 +265,7 @@ impl RawForwarder {
     pub fn status(&self) -> serde_json::Value {
         let c = &self.shared.counters;
         serde_json::json!({
-            "url": self.shared.options.url,
+            "url": url_without_credentials(&self.shared.options.url),
             "queued_bytes": c.queued_bytes.load(Ordering::Relaxed),
             "queued_requests": c.queued_requests.load(Ordering::Relaxed),
             "delivered_requests": c.delivered.load(Ordering::Relaxed),
@@ -408,5 +421,31 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
             .queued_requests
             .fetch_sub(1, Ordering::SeqCst);
         shared.release(body.len() as u64);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A user name and a password never show; an `@` after the host is part
+    /// of the path.
+    #[test]
+    fn a_url_is_shown_without_its_credentials() {
+        for (url, shown) in [
+            (
+                "http://user:secret@db:9090/select/0",
+                "http://db:9090/select/0",
+            ),
+            ("https://user@db", "https://db"),
+            ("http://db:9090", "http://db:9090"),
+            ("http://db/a@b", "http://db/a@b"),
+            ("http://user:p@ss@db", "http://db"),
+        ] {
+            assert_eq!(url_without_credentials(url), shown);
+        }
+        let options = RawForwardOptions::new("http://user:secret@127.0.0.1:1");
+        let status = RawForwarder::start(options).unwrap().status();
+        assert_eq!(status["url"], "http://127.0.0.1:1");
     }
 }

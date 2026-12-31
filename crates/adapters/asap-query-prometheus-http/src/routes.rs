@@ -260,6 +260,9 @@ async fn forward_path(
         header::CONTENT_LENGTH,
         // Of a redirect that was not followed.
         header::LOCATION,
+        // How to log in, and when to try again.
+        header::WWW_AUTHENTICATE,
+        header::RETRY_AFTER,
     ]
     .map(|name| (upstream.headers().get(&name).cloned(), name));
     let mut response = (status, Body::from_stream(fallback.body(upstream))).into_response();

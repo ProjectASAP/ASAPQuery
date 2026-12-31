@@ -33,7 +33,7 @@ developer guide; you do not need them to run AsapDB.
 | Query language | user-facing | A source syntax such as SQL, PromQL, or MetricsQL. |
 | Query-time result | user-facing | A result computed while a query runs, not at ingestion. Queries that read the same one at the same time share it. |
 | Query workload | user-facing | A set of queries considered together. It can describe a batch of queries or queries that recur while data arrives. |
-| Raw data sample | user-facing | One timestamped value of a time series as it arrives, such as one Prometheus Remote Write sample. Raw data samples are the rows a time-series scan reads. *Internal:* code names them with `raw_data_sample`, e.g. `RawDataSample`. |
+| Raw sample | user-facing | One timestamped value of a time series as it arrives, such as one Prometheus Remote Write sample. Raw samples are the rows a time-series scan reads. *Internal:* code names them with `raw_data_sample`, e.g. `RawDataSample`. |
 | Refresh group | internal | The views refreshed at ingestion that one ingestion run per window refreshes together (`ingestion_refresh_groups`). |
 | Series | user-facing | All samples of one metric with the same labels, such as `http_requests_total{job="web", instance="a"}`. |
 | Sketch | user-facing | An approximate summary of fixed size with a known error, such as KLL, DDSketch, Count-Min or HyperLogLog. |
@@ -44,9 +44,9 @@ developer guide; you do not need them to run AsapDB.
 | Summary family | internal | A summary state's kind without its parameters: a sketch algorithm (KLL) or an exact accumulator kind (`Sum`). Code: `SummaryFamily` (`asap_types::summary_type`), which deployment exclusions match on. Not `StateFamily` (`asap_cost`), which keeps the sketch's parameters (KLL with k = 200) to pick a node's measured cost entry. |
 | Summary sample | internal | The subset of input rows a sampling summary family, such as a reservoir, keeps as its state. Code names it `SummarySample` / `summary_sample`, e.g. `FieldDataType::SummarySample(SamplingKind, SamplingParams)`. A summary sample is not a raw data sample, and the rows it is drawn from need not be raw data samples. |
 | View | user-facing | A result that AsapDB computes ahead of time from the samples of each window and keeps, such as the sum per job of every 10 seconds. Queries are answered from views. |
+| View cache | user-facing | The copies of view windows that AsapDB keeps in memory, so that queries do not read them from disk (`storage.view_cache_max_bytes`). |
 | Watermark | user-facing | The time up to which AsapDB expects no more samples. It computes the windows that end by then. `asapdb status` shows it. |
-| Window | user-facing | A period of time, such as 10 seconds, whose samples are computed together: the samples after its start, up to and including its end. AsapDB computes a window once it has waited for late samples. |
+| Window | user-facing | A period of time, such as 10 seconds, whose samples are computed together: the samples after its start, up to and including its end. AsapDB *closes* a window when it stops waiting for late samples, and then computes it. |
 | Windows waiting | user-facing | The ended windows whose views AsapDB has not computed yet. `asapdb status` shows their number. |
-| Window cache | user-facing | The copies of view windows that AsapDB keeps in memory, so that queries do not read them from disk (`storage.view_cache_max_bytes`). |
 | Workload | user-facing | The queries you tell AsapDB about up front, each fully written out, with how often each is asked, how accurate each answer must be, and what is known about the data. Planned once into a plan file ([Workload](workload.md)). |
 | Workload file | user-facing | The JSON file holding a workload ([format](../../api-reference/formats/workload-file.md)). *Internal:* type `PlanningWorkload`. |

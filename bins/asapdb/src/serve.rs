@@ -153,9 +153,9 @@ async fn serve(
             None => Ok(()),
         }
     };
-    let close_windows_at_end = settings
+    let close_windows_at_end_of_file = settings
         .file()
-        .is_some_and(|file| file.close_windows_at_end);
+        .is_some_and(|file| file.close_windows_at_end_of_file);
     let (stop_file, file_stopped) = watch::channel(false);
     let file = async {
         let Some(source) = file_source else {
@@ -169,7 +169,7 @@ async fn serve(
             () = stopped(file_stopped) => {
                 tracing::info!(path = %path.display(), "shutdown: file ingest stopped");
             }
-            read = asap_ingest_file::ingest_file(state.engine.ingest().clone(), source, close_windows_at_end) => {
+            read = asap_ingest_file::ingest_file(state.engine.ingest().clone(), source, close_windows_at_end_of_file) => {
                 tracing::info!(path = %path.display(), rows = read?.rows, "file ingested");
             }
         }
@@ -293,7 +293,8 @@ impl RefusingServer {
         self.phase.send_replace(phase);
     }
 
-    /// Lets the requests in flight finish; one that does not is dropped.
+    /// Waits up to 1 s for the requests in flight; a slower one still gets
+    /// its 503.
     async fn stop(mut self) {
         drop(self.phase);
         if tokio::time::timeout(Duration::from_secs(1), &mut self.server)
@@ -309,7 +310,7 @@ impl RefusingServer {
 fn server_build() -> ServerBuild {
     ServerBuild {
         version: VERSION,
-        uncommitted_changes: env!("ASAPDB_UNCOMMITTED_CHANGES") == "true",
+        built_from_commit: env!("ASAPDB_BUILT_FROM_COMMIT") == "true",
     }
 }
 
@@ -334,7 +335,7 @@ async fn warn_unless_it_answers(database: ExistingDatabase) {
         .timeout(Duration::from_secs(5));
     if let Err(error) = request.send().await {
         tracing::warn!(
-            url = database.url,
+            url = database.url_without_credentials(),
             %error,
             "the existing database does not answer; the requests sent to it fail until it does"
         );

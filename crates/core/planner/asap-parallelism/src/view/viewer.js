@@ -273,11 +273,16 @@ const BUILT_TEXT = {
 };
 
 const LANE_TEXT = {
-  none: 'no parallelism: one task, one copy',
-  data: 'data parallelism inside its one task',
-  node: 'node parallelism between tasks',
-  mix: 'mix: node parallelism between tasks, data parallelism inside',
+  none: 'one task, one copy',
+  data: 'one task, split into copies',
+  node: 'tasks that can run at the same time, each in one copy',
+  mix: 'tasks that can run at the same time; some are split into copies',
 };
+
+/** How copies' results combine, without the operator's or the rule's name. */
+function combinedText(mergeability) {
+  return (mergeability || '').replace(/ \(\w+\)$/, '');
+}
 
 // ── The page ────────────────────────────────────────────────────────────
 
@@ -349,7 +354,7 @@ function nodeMarks(placement, node) {
     placement.data.kind === 'by_series' ? `×${placement.data.copies}` : null,
     placement.data.kind === 'on_collector' ? 'on the collector' : null,
     placement.reads_all ? `reads all ×${placement.reads_all}` : null,
-    placement.duplicated ? `dup ×${placement.duplicated.times}` : null,
+    placement.duplicated ? `repeated ×${placement.duplicated.times}` : null,
     placement.merge_point ? `merge: ${placement.merge_point}` : null,
     roots ? `${roots} root` : null,
     roots && placement.data.kind === 'by_time' ? `range queries: ≤${placement.data.steps_in_flight} steps at the same time` : null,
@@ -370,10 +375,10 @@ function render(view, legend) {
 
   const details = document.getElementById('details');
   const LEDE = {
-    timeline: 'How the engines run this plan over time. A lane is one thread; a bar is one run of (a copy of) a task, its fill its data parallelism, its border when it is built. '
-      + 'Different tasks on different lanes at once are node parallelism; copies of one run side by side (×N) are data parallelism. Solid red arrows: the receiver waits (sync); a query bar\'s "reads N views" tag: it reads stored views (no blocking; click it for the dashed arrows). '
+    timeline: 'Shows what each thread does while a few windows pass. A row is one thread; a bar is one task, or one copy of a task (×N). '
+      + 'A red arrow means that a thread waits for another. A tag such as "reads 3 views" means that a query reads stored views, without waiting; click it to see which. '
       + 'The order is meaningful, the lengths are not measured. Click a bar for its task.',
-    tasks: 'How the engines run this plan; data flows down. A box is one task (node parallelism); a node\'s fill is its data parallelism; mix = node parallelism between tasks, data parallelism inside them. Edges between tasks run box to box; click a node or a task for its details and its node-level edges.',
+    tasks: 'Shows the tasks of the plan and their steps, from top to bottom. Tasks can run at the same time; a colored step is split into copies. Click a task or a step for details.',
   };
   const show = (title, rows) => {
     details.replaceChildren(el('h2', {}, title),
@@ -382,7 +387,7 @@ function render(view, legend) {
   };
   const taskRows = task => [
     ['task', task.label],
-    ['data parallelism', dataText(task.data_parallelism)],
+    ['copies', dataText(task.data_parallelism)],
     ['built', task.built ? BUILT_TEXT[task.built] : ''],
     ['refresh', task.refresh || ''],
     ['outputs', task.outputs.join(', ')],
@@ -408,7 +413,7 @@ function render(view, legend) {
   const laneMeta = {
     ingest: lane => [el('b', {}, 'ingest'), el('code', {}, `${lane.shards} ingest threads, ${lane.close_time_workers} precompute threads`)],
     query: lane => [el('b', {}, 'query'), el('code', {}, `workers ${lane.workers}`),
-      el('div', {}, `data parallelism by time: up to ${lane.range_steps_in_flight} range steps at the same time (range queries only)`)],
+      el('div', {}, `range queries: up to ${lane.range_steps_in_flight} points in time computed at the same time`)],
   };
   for (const name of ['ingest', 'query']) {
     const lane = view[name];
@@ -436,12 +441,12 @@ function render(view, legend) {
             show(`node ${placement.node}`, [
               ['operator', `${node.operator || '?'}${node.metric ? ' ' + node.metric : ''}`],
               ['root of', (node.root_of || []).join(', ')],
-              ['data parallelism', dataText(placement.data)],
-              ['merge point', placement.merge_point || ''],
+              ['copies', dataText(placement.data)],
+              ['results of the copies', placement.merge_point || ''],
               ['reads all', placement.reads_all ? `×${placement.reads_all}: each copy scans every sample of the window, keeps 1/${placement.reads_all}` : ''],
-              ['duplicated', placement.duplicated ? `×${placement.duplicated.times}: ${placement.duplicated.why}` : ''],
-              ['mergeability by series', node.mergeability_by_series],
-              ['mergeability by time', node.mergeability_by_time],
+              ['repeated', placement.duplicated ? `×${placement.duplicated.times}: ${placement.duplicated.why}` : ''],
+              ['results of copies split by series', combinedText(node.mergeability_by_series)],
+              ['results of copies split by time', combinedText(node.mergeability_by_time)],
               ...taskRows(task),
             ]);
           });
@@ -511,16 +516,16 @@ function render(view, legend) {
         ['copies', copiesText(bar)],
         ['slice', bar.slice || ''],
         ['split', bracket ? bracket.split : ''],
-        ['merge point', bracket && bracket.merge ? `⇒ ${bracket.merge}` : ''],
+        ['results of the copies', bracket && bracket.merge ? `⇒ ${bracket.merge}` : ''],
         ['window', bar.window || ''],
         ['reads all', bar.reads_all ? `×${bar.reads_all}: each copy scans every sample of the window, keeps 1/${bar.reads_all}` : ''],
-        ['reads via store', viaStoreText(into)],
+        ['reads stored views', viaStoreText(into)],
         ['thread', timeline.lanes[bar.lane].label],
         ['notes', [...new Set(notes)].join(' · ')],
         ...(task ? taskRows(task) : []),
       ];
       show(`${bar.task}: ${bar.kind.replace(/_/g, ' ')}`, rows);
-      if (task) details.append(el('h2', {style: 'margin-top: 12px'}, `sub-DAG of ${task.id} (leaves first)`), subDag(task));
+      if (task) details.append(el('h2', {style: 'margin-top: 12px'}, `steps of ${task.id}, first to last`), subDag(task));
     },
     onSelectArrow: arrow => {
       show(`${arrow.kind.replace(/_/g, ' ')} arrow`, [
@@ -528,8 +533,8 @@ function render(view, legend) {
         ['views', arrow.views.length ? arrow.views.join(', ') : ''],
         ['from', arrow.from],
         ['to', arrow.to],
-        ['kind', arrow.kind === 'waits' ? 'sync: the receiver blocks until the sender is done'
-          : arrow.kind === 'via_store' ? 'through the store: no blocking'
+        ['kind', arrow.kind === 'waits' ? 'waits until the other thread is done'
+          : arrow.kind === 'via_store' ? 'reads a stored view, without waiting'
             : 'one window at a time: the next window after this one, on the same thread'],
       ]);
     },

@@ -395,7 +395,7 @@ fn the_timeout_is_for_the_database_alone() {
 
 /// A database that stops taking writes, or stops answering, while the
 /// server runs is one warning, not one per request, and one line once it is
-/// back.
+/// back. The password in its URL shows neither in the log nor in the status.
 #[test]
 fn a_database_that_goes_down_is_logged_once_and_when_it_is_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -421,11 +421,16 @@ fn a_database_that_goes_down_is_logged_once_and_when_it_is_back() {
     assert_eq!(database.writes(), 5);
 
     let dir = tempfile::tempdir().unwrap();
-    let mut server = serve_through_asapdb(dir.path(), "127.0.0.1:1", &[]);
+    let mut server = serve_through_asapdb(dir.path(), "user:secret@127.0.0.1:1", &[]);
     server.wait_for_log("the existing database does not answer");
     for _ in 0..3 {
         assert_eq!(get(&format!("{}/api/v1/labels", server.url())).0, 502);
     }
     let down = "requests passed on to the existing database fail";
     assert_eq!(server.log().matches(down).count(), 1, "{}", server.log());
+    let (_, status) = get(&format!("{}/api/v1/status/asap", server.url()));
+    assert!(status.contains("http://127.0.0.1:1"), "{status}");
+    for shown in [server.log(), status] {
+        assert!(!shown.contains("secret"), "{shown}");
+    }
 }
