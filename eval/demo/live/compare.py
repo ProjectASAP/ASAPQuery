@@ -55,7 +55,8 @@ def main():
     ap.add_argument("--vm", required=True)
     ap.add_argument("--exact", required=True)
     ap.add_argument("--queries", required=True, help="the live prep's queries.json")
-    ap.add_argument("--behind-s", type=float, default=60)
+    # ASAP keeps the results an instant query reads for 60 s after their time (storage.extra_retention_ms).
+    ap.add_argument("--behind-s", type=float, default=6)
     args = ap.parse_args()
     queries = json.load(open(args.queries))["queries"]
     print(f"{'query':58} {'arm':16} {'latency':>8} {'points':>7} {'max rel diff':>12} {'within 5%':>9} {'recall':>6}")

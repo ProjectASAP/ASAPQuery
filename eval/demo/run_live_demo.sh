@@ -31,7 +31,8 @@
 #   WORKLOAD     demo workload under workloads/ [dashboard-live]; asap-demo for the presentation
 #                dashboard (uid asap-demo; metrics lat and reqs)
 #   RANGE        STEP_S:SPAN_S:REFRESH_S the plan's range_evaluation and the panels' step/span [15:3600:15];
-#                empty (RANGE=): every query as the workload states it (demo48: instant queries)
+#                empty (RANGE=): every query as the workload states it (demo48: instant queries).
+#                A plan made with another RANGE is kept: change RANGE together with REPLAN=1
 #   ASAP_CPUS VM_CPUS PROM_CPUS AUX_CPUS   cpusets [24-35, 36-47, 48-51, 48-55]: 12 cores per engine
 #                (the feeders and the proxies run on AUX_CPUS)
 #   LIMITS=1     both engines under identical enforced limits (cgroup cpu.max + cpuset, memory.max
@@ -311,8 +312,8 @@ start() {
     $( [ "$EXACT" = 1 ] || echo --no-exact ) >/dev/null
   # The presentation dashboard (ASAP vs VictoriaMetrics only).
   local run_start_ms
-  # A whole minute 60-120 s ahead, so every engine is up before it: a feeder started after its
-  # start time stays that far behind the wall clock for the whole run.
+  # A whole minute 60-120 s ahead, for the engines to be up before it: a feeder started after its
+  # start time stays that far behind the wall clock for the whole run (checked before the feeders).
   run_start_ms=$(( ($(date +%s) / 60 + 2) * 60 * 1000 ))
   python3 "$DEMO_MON/make_demo_dashboard.py" --prep "$PREP" --shift-s "$QUERY_DELAY_S" \
     --planner-dir "$LIVE/planner" --run-start-ms "$run_start_ms" --cores "$LIMIT_CORES" \
@@ -357,6 +358,10 @@ start() {
     --upstream http://127.0.0.1:$P_VM --log "$LOGS/requests-vm.jsonl"
   [ "$EXACT" = 1 ] && spawn proxy-prometheus python3 "$LIVE/proxy.py" --name "Prometheus (exact)" \
     --listen 127.0.0.1:$X_PROM --upstream http://127.0.0.1:$P_PROM --log "$LOGS/requests-prometheus.jsonl"
+  if (( $(date +%s%3N) >= start_ms )); then
+    log "the engines were not up before the feed's start time, so the feed would stay behind the clock: run '$0 stop', then start again"
+    exit 1
+  fi
   # One feeder per sink (per shard), the same seed and start: identical samples, real time.
   for sink in $sinks; do start_feeders "$sink" "$start_ms"; done
   # Accuracy in the background against the reference VictoriaMetrics, and
@@ -403,7 +408,7 @@ case "${1:-status}" in
   status) status ;;
   verify) python3 "$LIVE/verify.py" --logs "$LOGS" "${@:2}" ;;
   compare) python3 "$LIVE/compare.py" --asap http://127.0.0.1:$P_ASAP --vm http://127.0.0.1:$P_VM \
-             --exact http://127.0.0.1:$P_PROM --queries "$PREP/queries.json" "${@:2}" ;;
+             --exact http://127.0.0.1:$P_PROM --queries "$PREP/queries.json" --behind-s "$QUERY_DELAY_S" "${@:2}" ;;
   browse) # A headless browser holding the dashboard open (auto-refresh), with screenshots.
           [ -d "$LIVE/.pylib/playwright" ] || sudo -n docker run --rm -v "$LIVE:/live" \
             mcr.microsoft.com/playwright/python:v1.49.0-jammy@sha256:70c06141ac9041eedef4a68387ea978ceb090c37bd5b66583353b7fe17b9f3d7 \

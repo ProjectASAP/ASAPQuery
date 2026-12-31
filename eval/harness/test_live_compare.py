@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from unittest import mock
@@ -68,6 +69,8 @@ class LiveCompare(unittest.TestCase):
         [(path, params)] = asked
         self.assertEqual(path, "/api/v1/query")
         self.assertEqual(float(params["time"]) % 30, 0)
+        # Recent enough for ASAP, which keeps an instant query's results for 60 s.
+        self.assertLess(time.time() - float(params["time"]), 45)
         self.assertRegex(out, r"asap .* 10\.0000%\s+0\.0%\s+100\.0%")
         self.assertRegex(out, r"victoriametrics .* 0\.0000%\s+100\.0%\s+100\.0%")
 
