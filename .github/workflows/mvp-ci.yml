@@ -67,6 +67,15 @@ jobs:
           (cd scripts/ci && python3 -m unittest test_check_docker_context)
           python3 scripts/ci/check_docker_context.py
 
+      # The Compose deployments are valid; nothing is started.
+      - name: Check Docker Compose files
+        working-directory: AsapDB
+        run: |
+          docker compose -f deployment/standalone.yml config --quiet
+          for database in prometheus victoriametrics; do
+            DATABASE=$database docker compose -f deployment/drop-in.yml config --quiet
+          done
+
       # Links in every tracked Markdown file (published pages stay inside the
       # published docs), quoted examples, the asap_planner flags, docs paths
       # named in source files, the plan wire version in the docs and old

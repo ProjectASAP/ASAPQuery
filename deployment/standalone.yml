@@ -1,0 +1,117 @@
+# AsapDB on its own, with Grafana, monitoring and sample data. Run from the repository root:
+#
+#   docker compose -f deployment/standalone.yml up -d --build
+#   docker compose -f deployment/standalone.yml down -v     # also deletes the data
+#
+# Then open http://localhost:3000. drop-in.yml adds a database behind AsapDB.
+#
+# To deploy AsapDB for your own data, set these in the environment:
+#
+#   WORKLOAD           absolute path of your workload file: the queries AsapDB prepares for;
+#                      every user must be able to read the file
+#   SAMPLE_DATA=0      no sample data; send your own to http://<host>:8088/api/v1/write
+#   EXISTING_DATABASE  put AsapDB in front of a database that you already run, e.g.
+#                      '{type: prometheus, url: "http://host.docker.internal:9090", ingest_through: existing_database}'
+#   LISTEN_ADDRESS     0.0.0.0 opens the ports to other machines; nothing asks for a password
+#   ASAPDB_COMMIT      "$(git describe --always --dirty --exclude '*' --abbrev=40)" when building:
+#                      without it, AsapDB plans the workload again at every start
+#
+# Another Compose file can add to this one by mounting files, without editing it:
+#
+#   network `asapdb`                                       reach asapdb:8088, grafana:3000
+#   grafana     /etc/grafana/provisioning/datasources/*.yml  more data sources
+#   grafana     /etc/dashboards/*.json                       more dashboards
+#   monitoring  /etc/prometheus/scrape.d/*.yml               more scrape_configs
+name: asapdb
+services:
+  asapdb:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+      args:
+        ASAPDB_COMMIT: ${ASAPDB_COMMIT:-}
+    image: asapdb
+    container_name: asapdb
+    restart: unless-stopped
+    command: [serve, --workload=/workload.json, --config=/asapdb.yaml, --data-dir=/data]
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:8088:8088"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}:/workload.json:ro
+      - asapdb:/data
+    configs: [{source: asapdb, target: /asapdb.yaml}]
+    healthcheck:
+      # Fails until the workload is planned.
+      test: [CMD, asapdb, status]
+      interval: 5s
+      start_period: 5m
+      start_interval: 1s
+
+  sample-data:
+    build:
+      context: https://github.com/ProjectASAP/ASAPBench.git#bd6c19e3aec7cb0017b1d3ee41bc5bc2e96aff6c
+      dockerfile: aqpbm-datagen/Dockerfile
+    image: asapbench-datagen
+    scale: ${SAMPLE_DATA:-1}
+    restart: unless-stopped
+    command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write"]
+    volumes:
+      - ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}:/workload.json:ro
+    depends_on:
+      asapdb: {condition: service_healthy}
+
+  # Records AsapDB's own metrics (CPU, memory, query latency) for the resources
+  # dashboard. Not a database for your data, and no port is published.
+  monitoring:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    restart: unless-stopped
+    configs: [{source: monitoring, target: /etc/prometheus/prometheus.yml}]
+    volumes: [monitoring:/prometheus]
+
+  grafana:
+    image: grafana/grafana:12.4.14@sha256:ae509d9ae8c1021ca32ec370a9ca975d40165eda9fccd1e1102d317ff8787cd7
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dashboards/results.json
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:3000:3000"]
+    configs:
+      - {source: grafana-datasources, target: /etc/grafana/provisioning/datasources/asapdb.yml}
+      - {source: grafana-dashboards, target: /etc/grafana/provisioning/dashboards/asapdb.yml}
+    volumes:
+      - ./grafana/results.json:/etc/dashboards/results.json:ro
+      - ./grafana/resources.json:/etc/dashboards/resources.json:ro
+      - grafana:/var/lib/grafana
+
+configs:
+  asapdb:
+    content: |
+      existing_database: ${EXISTING_DATABASE:-}
+
+  monitoring:
+    content: |
+      global: {scrape_interval: 5s}
+      scrape_configs:
+        - job_name: asapdb
+          static_configs: [{targets: ["asapdb:8088"]}]
+      scrape_config_files: [/etc/prometheus/scrape.d/*.yml]
+  grafana-datasources:
+    content: |
+      apiVersion: 1
+      datasources:
+        - {name: AsapDB, uid: asapdb, type: prometheus, url: "http://asapdb:8088", isDefault: true}
+        - {name: Monitoring, uid: monitoring, type: prometheus, url: "http://monitoring:9090"}
+  grafana-dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - {name: asapdb, type: file, options: {path: /etc/dashboards}}
+
+networks:
+  default:
+    name: asapdb
+
+volumes:
+  asapdb:
+  monitoring:
+  grafana:

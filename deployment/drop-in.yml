@@ -1,0 +1,15 @@
+# AsapDB in front of a database, which answers every query the workload does
+# not list. Everything of standalone.yml, and one database:
+#
+#   docker compose -f deployment/drop-in.yml up -d --build                            # Prometheus
+#   DATABASE=victoriametrics docker compose -f deployment/drop-in.yml up -d --build   # VictoriaMetrics
+#   docker compose -f deployment/drop-in.yml down -v
+#
+# Set the same DATABASE for `down` as for `up`. The settings are those of
+# standalone.yml, except EXISTING_DATABASE: for a database that you already
+# run, use standalone.yml.
+name: asapdb
+include:
+  - path:
+      - standalone.yml
+      - databases/${DATABASE:-prometheus}.yml

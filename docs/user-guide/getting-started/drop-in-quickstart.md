@@ -68,7 +68,8 @@ instead of VictoriaMetrics.
 
 ```sh
 EXISTING_DATABASE='{type: prometheus, url: "http://prometheus:9090", ingest_through: existing_database}' \
-  docker compose -f deployment/docker-compose.yml up --build
+  WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" SAMPLE_DATA=0 \
+  docker compose -f deployment/standalone.yml up --build
 ```
 
 The container must be able to reach the URL. For a database on the Docker host,

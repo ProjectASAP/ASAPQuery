@@ -1,0 +1,46 @@
+# For drop-in.yml: samples go to Prometheus, which sends AsapDB a copy.
+services:
+  database:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:9090:9090"]
+    configs: [{source: prometheus, target: /etc/prometheus/prometheus.yml}]
+    volumes: [prometheus:/prometheus]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, "http://localhost:9090/-/ready"]
+      interval: 5s
+      start_period: 1m
+      start_interval: 1s
+
+  sample-data:
+    command: [--workload=/workload.json, "--url=http://database:9090/api/v1/write"]
+    depends_on:
+      database: {condition: service_healthy}
+
+  monitoring:
+    configs: [{source: monitoring-database, target: /etc/prometheus/scrape.d/database.yml}]
+
+configs:
+  asapdb:
+    content: |
+      existing_database:
+        type: prometheus
+        url: http://database:9090
+        ingest_through: existing_database
+  prometheus:
+    content: |
+      # Add your scrape_configs here.
+      remote_write:
+        - url: http://asapdb:8088/api/v1/write
+  monitoring-database:
+    content: |
+      scrape_configs:
+        - job_name: database
+          static_configs: [{targets: ["database:9090"]}]
+
+volumes:
+  prometheus:

@@ -191,17 +191,31 @@ workload.json --out plan.json` and start the server with `--plan plan.json`.
 
 ## Docker
 
-`deployment/docker-compose.yml` reads these environment variables:
+Two Docker Compose files run AsapDB with Grafana, one for each of the
+[two ways to run](../two-ways-to-run.md):
+
+| File | What it starts |
+|---|---|
+| `deployment/standalone.yml` | AsapDB, Grafana and sample data |
+| `deployment/drop-in.yml` | The same, and Prometheus or VictoriaMetrics behind AsapDB |
+
+As they are, they show an example. For your own deployment, set these environment
+variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WORKLOAD` | `docs/examples/planner-layering-example1.json` | The workload file the server plans at its first start |
-| `EXISTING_DATABASE` | none: queries the plan does not answer are refused | The `existing_database` setting on one line |
-| `ASAPDB_COMMIT` | none | The git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
-| `DATA_PLANE_PORT` | `8088` | The host port of the server |
+| `WORKLOAD` | `docs/examples/user-guide/quickstart-workload.json` | The absolute path of the workload file. The ready-made Grafana dashboard shows the queries of the default one only |
+| `SAMPLE_DATA` | `1` | `0` sends no sample data, so that you can send your own |
+| `DATABASE` | `prometheus` | `drop-in.yml` only: `prometheus` or `victoriametrics`. Set it for `docker compose down` too |
+| `EXISTING_DATABASE` | none | `standalone.yml` only: the `existing_database` setting on one line, for a database that you already run |
+| `LISTEN_ADDRESS` | `127.0.0.1` | The host address of every port. `0.0.0.0` lets other machines connect. Nothing asks for a password, so do this only on a network you trust |
+| `ASAPDB_COMMIT` | none | When building the image: the git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
+
+For example, your own workload and your own data, in front of the Prometheus on the Docker host:
 
 ```sh
-ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" WORKLOAD=/path/to/workload.json \
-EXISTING_DATABASE='{type: prometheus, url: "http://prometheus:9090", ingest_through: existing_database}' \
-  docker compose -f deployment/docker-compose.yml up --build
+WORKLOAD=/path/to/workload.json SAMPLE_DATA=0 \
+EXISTING_DATABASE='{type: prometheus, url: "http://host.docker.internal:9090", ingest_through: existing_database}' \
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
+  docker compose -f deployment/standalone.yml up -d --build
 ```
