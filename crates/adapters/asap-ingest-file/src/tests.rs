@@ -153,6 +153,28 @@ fn csv_errors_name_the_column_or_row() {
     assert!(error.0.contains("row 2: value \"x\""), "{error}");
 }
 
+/// Every sample's `__name__` is the metric name, so an empty one would name
+/// no metric (Remote Write refuses an empty `__name__` the same way): the
+/// read stops before the first row, and so does the first-row check.
+#[test]
+fn an_empty_metric_name_is_an_error() {
+    let path = file("v\n1\n");
+    let mut source = source(
+        &path,
+        FileFormat::Csv {
+            timestamps: CsvTimestamps::Synthesized {
+                start_ms: 0,
+                step_ms: 1,
+            },
+        },
+        &[],
+    );
+    source.metric_name = String::new();
+    let error = read_rows(&source).unwrap_err();
+    assert!(error.0.contains("empty metric name"), "{error}");
+    assert_eq!(check_first_row(&source), Err(error));
+}
+
 /// A ClickBench `hits`-shaped JSON-lines file: `YYYY-MM-DD HH:MM:SS` or
 /// integer timestamps, numbers as label values, blank lines skipped.
 #[test]

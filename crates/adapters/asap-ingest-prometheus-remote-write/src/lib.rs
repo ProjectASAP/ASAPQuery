@@ -391,7 +391,12 @@ impl<B: SampleBuilder> Interner<B> {
 }
 
 /// Parses and validates the labels encoded in `key`, and interns them
-/// with `intern`.
+/// with `intern`. As in Prometheus, validation sees the labels as sent
+/// (its Remote Write handler checks the label set before its TSDB
+/// appender drops empty values): a name may not repeat, even with one
+/// value empty, and `__name__` must be present with a value. Then a label
+/// with an empty value is dropped, as Prometheus treats it as no label,
+/// so `{job=""}` and `{}` are one series.
 fn parse_labels<S>(
     key: &[u8],
     intern: impl FnOnce(&[(&str, &str)]) -> S,
@@ -422,9 +427,13 @@ fn parse_labels<S>(
     if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
         return Err(RemoteWriteError::DuplicateLabel(pair[0].to_string()));
     }
-    if !names.contains(&"__name__") {
+    if !pairs
+        .iter()
+        .any(|(name, text)| *name == "__name__" && !text.is_empty())
+    {
         return Err(RemoteWriteError::MissingMetricName);
     }
+    pairs.retain(|(_, text)| !text.is_empty());
     Ok(intern(&pairs))
 }
 
@@ -512,26 +521,32 @@ mod tests {
     }
 
     /// Decodes a snappy-compressed Remote Write v1 body into a
-    /// `WriteRequest`, as [`Decoder::decode`] validates it: every series
-    /// must name its metric and carry each label once.
+    /// `WriteRequest`, as [`Decoder::decode`] validates it: on the labels
+    /// as sent, every series must carry each label name once and a
+    /// non-empty `__name__`. Labels with empty values are then dropped.
     fn decode(body: &[u8], limits: &Limits) -> Result<WriteRequest, RemoteWriteError> {
         let mut buffer = Vec::new();
         let decoded = decompress_into(body, limits, &mut buffer)?;
-        let request =
+        let mut request =
             WriteRequest::decode(decoded).map_err(|e| RemoteWriteError::Protobuf(e.to_string()))?;
         let samples: usize = request.timeseries.iter().map(|s| s.samples.len()).sum();
         if samples > limits.max_samples {
             return Err(RemoteWriteError::TooManySamples(limits.max_samples));
         }
-        for series in &request.timeseries {
+        for series in &mut request.timeseries {
             let mut names: Vec<&str> = series.labels.iter().map(|l| l.name.as_str()).collect();
             names.sort_unstable();
             if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
                 return Err(RemoteWriteError::DuplicateLabel(pair[0].to_string()));
             }
-            if !names.contains(&"__name__") {
+            if !series
+                .labels
+                .iter()
+                .any(|l| l.name == "__name__" && !l.value.is_empty())
+            {
                 return Err(RemoteWriteError::MissingMetricName);
             }
+            series.labels.retain(|l| !l.value.is_empty());
         }
         Ok(request)
     }
@@ -562,6 +577,66 @@ mod tests {
             )],
         };
         assert_eq!(decode(&encode(&request), &Limits::default()), Ok(request));
+    }
+
+    /// An empty label value is no label, as in Prometheus: `{job=""}` and
+    /// `{}` are one series.
+    #[test]
+    fn an_empty_label_value_is_no_label() {
+        let limits = Limits::default();
+        let request = WriteRequest {
+            timeseries: vec![
+                series(&[("__name__", "up"), ("instance", "a")], &[(1_000, 1.0)]),
+                series(
+                    &[("__name__", "up"), ("instance", "a"), ("job", "")],
+                    &[(1_000, 1.0)],
+                ),
+            ],
+        };
+        let samples = crate::decode_samples(&encode(&request), &limits).unwrap();
+        assert!(std::ptr::eq(samples[0].labels, samples[1].labels));
+        let mut decoder = Decoder::new(Labeled::default());
+        let labeled = decoder.labeled(&encode(&request), &limits).unwrap();
+        let up_a: Labels = [("__name__", "up"), ("instance", "a")]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into();
+        assert_eq!(labeled[0].0, up_a);
+        assert_eq!(labeled[1].0, up_a);
+    }
+
+    /// Validation sees the labels as sent, before empty values are
+    /// dropped, as in Prometheus: its Remote Write handler checks the label
+    /// set (a valid metric name, no repeated name) and only its TSDB
+    /// appender drops empty values. So `job=""` next to `job="api"` is a
+    /// repeated name, and so is an empty `__name__` next to a full one.
+    #[test]
+    fn validation_runs_before_empty_values_are_dropped() {
+        let limits = Limits::default();
+        for (labels, error) in [
+            (
+                &[("__name__", "up"), ("job", ""), ("job", "api")][..],
+                RemoteWriteError::DuplicateLabel("job".into()),
+            ),
+            (
+                &[("__name__", ""), ("__name__", "up")][..],
+                RemoteWriteError::DuplicateLabel("__name__".into()),
+            ),
+        ] {
+            let body = encode(&WriteRequest {
+                timeseries: vec![series(labels, &[(1_000, 1.0)])],
+            });
+            assert_eq!(decode(&body, &limits).err().as_ref(), Some(&error));
+            assert_eq!(
+                crate::decode_samples(&body, &limits).err().as_ref(),
+                Some(&error)
+            );
+            assert_eq!(
+                Decoder::new(Labeled::default())
+                    .labeled(&body, &limits)
+                    .err(),
+                Some(error)
+            );
+        }
     }
 
     /// Bodies that are not snappy or not Remote Write protobuf are rejected.
@@ -600,6 +675,20 @@ mod tests {
             decode(&encode(&duplicate), &limits),
             Err(RemoteWriteError::DuplicateLabel("job".into()))
         );
+        // An empty metric name is no metric name.
+        let empty_name = WriteRequest {
+            timeseries: vec![series(&[("__name__", ""), ("job", "api")], &[(1, 1.0)])],
+        };
+        assert_eq!(
+            decode(&encode(&empty_name), &limits),
+            Err(RemoteWriteError::MissingMetricName)
+        );
+        assert_eq!(
+            Decoder::new(Labeled::default())
+                .labeled(&encode(&empty_name), &limits)
+                .err(),
+            Some(RemoteWriteError::MissingMetricName)
+        );
     }
 
     /// Walking the protobuf in place gives the samples and series of the
@@ -617,13 +706,18 @@ mod tests {
                 series(&[("job", "b"), ("__name__", "m_rw_test")], &[(3, -1.0)]),
                 series(&[("__name__", "m_rw_test"), ("job", "a")], &[(4, f64::NAN)]),
                 series(&[("__name__", "m_rw_test"), ("job", "c")], &[]),
+                series(
+                    &[("__name__", "m_rw_test"), ("job", "c"), ("zone", "")],
+                    &[(5, 4.0)],
+                ),
             ],
         };
         let body = encode(&request);
+        let full = decode(&body, &limits).unwrap();
         let mut decoder = Decoder::new(Labeled::default());
         for _ in 0..2 {
             let got = decoder.labeled(&body, &limits).unwrap();
-            let expected: Vec<(BTreeMap<String, String>, i64, u64)> = request
+            let expected: Vec<(BTreeMap<String, String>, i64, u64)> = full
                 .timeseries
                 .iter()
                 .flat_map(|s| {
@@ -639,9 +733,11 @@ mod tests {
                 .collect();
             assert_eq!(got, expected);
         }
-        // Each series interned once: the second request, and the repeated
-        // series in the first, are cache hits.
-        assert_eq!(decoder.interner.builder.series.len(), 3);
+        // Each encoded label set interned once: the second request, and the
+        // repeated series in the first, are cache hits. (`job="c"` with and
+        // without `zone=""` are two encodings of one label set: the cache
+        // keys each, and the builder gets the same labels for both.)
+        assert_eq!(decoder.interner.builder.series.len(), 4);
         let unnamed = WriteRequest {
             timeseries: vec![series(&[("job", "api")], &[(1, 1.0)])],
         };

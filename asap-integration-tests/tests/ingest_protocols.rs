@@ -281,6 +281,102 @@ async fn rejects_malformed_bodies() {
     assert_eq!(state.engine.stats().samples_accepted, 0);
 }
 
+/// A Remote Write series is validated as sent, before empty label values
+/// are dropped, as Prometheus' receiver does: an empty `__name__`, and an
+/// empty value next to a full one for the same name, are refused with 400
+/// and ingest nothing.
+#[tokio::test]
+async fn refuses_invalid_series_before_dropping_empty_values() {
+    let (state, app) = data_plane();
+    for labels in [
+        &[("__name__", ""), ("job", "api")][..],
+        &[("__name__", ""), ("__name__", "data")][..],
+        &[("__name__", "data"), ("job", ""), ("job", "api")][..],
+    ] {
+        let request = WriteRequest {
+            timeseries: vec![TimeSeries {
+                labels: labels
+                    .iter()
+                    .map(|&(name, value)| Label {
+                        name: name.into(),
+                        value: value.into(),
+                    })
+                    .collect(),
+                samples: vec![Sample {
+                    timestamp: 1000,
+                    value: 1.0,
+                }],
+            }],
+        };
+        let body = asap_ingest_prometheus_remote_write::encode(&request);
+        let (status, reply) = post(&app, "/api/v1/write", None, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{labels:?}: {reply}");
+    }
+    assert_eq!(state.engine.stats().samples_accepted, 0);
+}
+
+/// An empty label value is no label, as in Prometheus: Remote Write
+/// series `up{instance="a"}` and `up{instance="a", job=""}` with the same
+/// samples are one series, so `count(up)` answers 1, not 2.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_label_value_is_no_label() {
+    let query = "count(up)";
+    let workload = serde_json::from_value(json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": query,
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 1.0}},
+          "sources": {"up": {"series_count": 1, "sample_interval": 1000,
+            "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
+    }))
+    .unwrap();
+    let plan = asap_data_plane_server::planning::plan_workload(&workload, &common::inputs(false))
+        .unwrap()
+        .0;
+    let state = Arc::new(
+        DataPlane::install(
+            serde_json::to_string(&plan).unwrap(),
+            common::test_options(),
+            None,
+        )
+        .unwrap(),
+    );
+    let app = router(state.clone());
+    let up = |labels: &[(&str, &str)]| TimeSeries {
+        labels: labels
+            .iter()
+            .map(|&(name, value)| Label {
+                name: name.into(),
+                value: value.into(),
+            })
+            .collect(),
+        samples: (1..=END_S)
+            .map(|second| Sample {
+                timestamp: second * 1000,
+                value: 1.0,
+            })
+            .collect(),
+    };
+    common::remote_write(
+        &app,
+        vec![
+            up(&[("__name__", "up"), ("instance", "a")]),
+            up(&[("__name__", "up"), ("instance", "a"), ("job", "")]),
+        ],
+    )
+    .await;
+    common::barrier(&app, END_S * 1000).await;
+    let (status, execution, body) = common::get(&app, &common::instant_uri(query, END_S)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(execution.as_deref(), Some("plan"));
+    let result = body["data"]["result"].as_array().unwrap();
+    assert_eq!(result.len(), 1, "{body}");
+    assert_eq!(result[0]["value"][1], "1", "{body}");
+}
+
 /// An OTLP request posted with `content_type`: the status, the reply's
 /// content type and body.
 async fn post_otlp(

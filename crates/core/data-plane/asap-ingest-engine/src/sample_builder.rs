@@ -12,8 +12,10 @@ pub trait SampleBuilder {
     type Series: Copy;
     type Sample;
     /// The handle of a series seen for the first time: its labels, parsed
-    /// and validated (UTF-8, `__name__`, no duplicate label), as (name,
-    /// value) pairs in request order.
+    /// and validated (UTF-8, a non-empty `__name__`, no repeated name), as
+    /// (name, value) pairs in request order. No value is empty: an adapter
+    /// drops a label with an empty value (in Prometheus, no label), after
+    /// validating the labels as sent.
     fn intern(&mut self, labels: &[(&str, &str)]) -> Self::Series;
     /// One sample of `series`.
     fn sample(series: Self::Series, timestamp_ms: i64, value: f64) -> Self::Sample;

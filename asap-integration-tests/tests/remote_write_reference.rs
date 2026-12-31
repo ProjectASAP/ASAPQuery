@@ -12,7 +12,9 @@ use asap_ingest_prometheus_remote_write::decode_samples;
 use asap_ingest_prometheus_remote_write::{Limits, RemoteWriteError};
 
 /// The decoder before its speed-ups, verbatim but for returning the
-/// interned `&'static Series`.
+/// interned `&'static Series` and for dropping a label with an empty value
+/// after validating the labels as sent (as Prometheus does, and the
+/// decoder now does).
 mod reference {
     use asap_ingest_prometheus_remote_write::{Limits, RemoteWriteError};
     use asap_storage_engine::RawSample;
@@ -185,9 +187,13 @@ mod reference {
         if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
             return Err(RemoteWriteError::DuplicateLabel(pair[0].to_string()));
         }
-        if !names.contains(&"__name__") {
+        if !pairs
+            .iter()
+            .any(|(name, text)| *name == "__name__" && !text.is_empty())
+        {
             return Err(RemoteWriteError::MissingMetricName);
         }
+        pairs.retain(|(_, text)| !text.is_empty());
         Ok(asap_storage_engine::intern_pairs(&pairs))
     }
 

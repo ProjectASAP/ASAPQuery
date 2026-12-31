@@ -41,7 +41,7 @@ pub use ingest::ingest_file;
 pub struct FileSource {
     pub path: PathBuf,
     pub format: FileFormat,
-    /// Every sample's `__name__`.
+    /// Every sample's `__name__`; not empty.
     pub metric_name: String,
     /// The column holding each row's value.
     pub value_col: String,
@@ -148,6 +148,9 @@ fn read_file<B: SampleBuilder>(
     mut send: impl FnMut(Vec<B::Sample>) -> Result<(), String>,
 ) -> Result<FileRead, FileIngestError> {
     let failed = |reason: String| FileIngestError(format!("{}: {reason}", source.path.display()));
+    if source.metric_name.is_empty() {
+        return Err(failed("empty metric name".to_string()));
+    }
     let mut label_cols = source.label_cols.clone();
     label_cols.sort();
     let mut batches = Batches {
