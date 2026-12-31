@@ -4,7 +4,7 @@ use super::*;
 /// is empty exactly for the algorithms without an error model. Count-Min
 /// lists each width with depths 5, 7, 10 and 12, Count Sketch with 47,
 /// 81, 117 and 155, and a
-/// heap variant each of those with every heap size; UnivMon's list has 40
+/// heap variant each of those with every heap size; UnivMon's list has 180
 /// entries.
 #[test]
 fn parameter_list_holds_its_algorithm_without_repeats() {
@@ -63,7 +63,37 @@ fn parameter_list_holds_its_algorithm_without_repeats() {
         parameter_list(SketchAlgorithm::CountMinSketchWithHeap).len(),
         280
     );
-    assert_eq!(parameter_list(SketchAlgorithm::UnivMon).len(), 40);
+    assert_eq!(parameter_list(SketchAlgorithm::UnivMon).len(), 180);
+}
+
+/// UnivMon lists every L2 shape (alone and with each distinct-count heap)
+/// at 5, 9, 13, 17 and 21 rows, so its L2 reaches δ 8.6e-3 down to 1.4e-6:
+/// rows are no longer capped by one 128-bit key hash.
+#[test]
+fn univmon_lists_each_l2_shape_at_every_row_count() {
+    let rows_of = |want_layers: u8, want_cols: u32| -> Vec<u32> {
+        parameter_list(SketchAlgorithm::UnivMon)
+            .iter()
+            .filter_map(|parameters| match *parameters {
+                SketchParams::UnivMon {
+                    sketch_rows,
+                    sketch_cols,
+                    layers,
+                    heap_size,
+                } if layers == want_layers
+                    && sketch_cols == want_cols
+                    && (layers == 1 || heap_size == 13_500) =>
+                {
+                    Some(sketch_rows)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    for cols in [624, 2_367, 5_630_630] {
+        assert_eq!(rows_of(1, cols), [5, 9, 13, 17, 21], "{cols}");
+        assert_eq!(rows_of(19, cols), [5, 9, 13, 17, 21], "{cols}");
+    }
 }
 
 /// HLL lists every precision 12..=18, so Pass 2 keeps the least one

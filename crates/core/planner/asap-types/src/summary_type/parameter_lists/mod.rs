@@ -17,7 +17,8 @@ use super::{SketchAlgorithm, SketchParams};
 /// each of [`COUNT_SKETCH_DEPTHS`]. A
 /// UnivMon's list is its L2-norm shapes, its distinct-count shapes, each L2
 /// shape combined with each distinct-count shape, then its shape for every
-/// other statistic. A heap variant combines each width × depth with each
+/// other statistic; its L2 shapes cover the δ levels with their rows
+/// ([`UNIVMON_ROWS`]). A heap variant combines each width × depth with each
 /// heap size of [`HEAP_SIZES`]: a top-k needs heap_size ≥ k, and the next
 /// listed step up is at most 2.5× too large. Empty for an algorithm without
 /// an error model (the Hydra algorithms included), so no build of it is a
@@ -193,13 +194,19 @@ const fn with_heap_sizes(shapes: &[SketchParams; 28]) -> [SketchParams; 280] {
 /// UnivMon's L2-norm column counts and distinct-count heap sizes.
 const UNIVMON_L2_COLUMNS: [u32; 7] = [624, 2_367, 14_349, 56_817, 226_130, 1_409_067, 5_630_630];
 const UNIVMON_DISTINCT_HEAP_SIZES: [u32; 4] = [13_500, 54_000, 337_500, 1_350_000];
+/// UnivMon's row counts: the L2 failure probability of each,
+/// `P(Binomial(rows, 0.1) ≥ ⌈rows/2⌉)`, is 8.6e-3, 8.9e-4, 9.9e-5, 1.1e-5
+/// and 1.4e-6, so 21 rows meet a whole-result δ = 0.01 split over 1,000
+/// groups. Rows past one 128-bit key hash hash again under their own seed.
+const UNIVMON_ROWS: [u32; 5] = [5, 9, 13, 17, 21];
 
-const UNIVMON_PARAMETERS: [SketchParams; 40] = univmon_parameters();
+const UNIVMON_PARAMETERS: [SketchParams; 180] = univmon_parameters();
 
-/// The L2-norm shapes, the distinct-count shapes, then each L2 column
-/// count × distinct heap size (by column count, then heap size), last the
-/// shape for every other statistic.
-const fn univmon_parameters() -> [SketchParams; 40] {
+/// The L2-norm shapes (each column count at each row count), the
+/// distinct-count shapes, then each L2 column count × distinct heap size ×
+/// row count (by column count, then heap size, then rows), last the shape
+/// for every other statistic.
+const fn univmon_parameters() -> [SketchParams; 180] {
     const fn univmon(
         heap_size: u32,
         sketch_rows: u32,
@@ -214,12 +221,16 @@ const fn univmon_parameters() -> [SketchParams; 40] {
         }
     }
     const BASELINE: SketchParams = univmon(256, 5, 1_024, 16);
-    let mut list = [BASELINE; 40];
+    let mut list = [BASELINE; 180];
     let mut next = 0;
     let mut columns = 0;
     while columns < UNIVMON_L2_COLUMNS.len() {
-        list[next] = univmon(1, 5, UNIVMON_L2_COLUMNS[columns], 1);
-        next += 1;
+        let mut rows = 0;
+        while rows < UNIVMON_ROWS.len() {
+            list[next] = univmon(1, UNIVMON_ROWS[rows], UNIVMON_L2_COLUMNS[columns], 1);
+            next += 1;
+            rows += 1;
+        }
         columns += 1;
     }
     let mut heap = 0;
@@ -232,13 +243,17 @@ const fn univmon_parameters() -> [SketchParams; 40] {
     while columns < UNIVMON_L2_COLUMNS.len() {
         heap = 0;
         while heap < UNIVMON_DISTINCT_HEAP_SIZES.len() {
-            list[next] = univmon(
-                UNIVMON_DISTINCT_HEAP_SIZES[heap],
-                5,
-                UNIVMON_L2_COLUMNS[columns],
-                19,
-            );
-            next += 1;
+            let mut rows = 0;
+            while rows < UNIVMON_ROWS.len() {
+                list[next] = univmon(
+                    UNIVMON_DISTINCT_HEAP_SIZES[heap],
+                    UNIVMON_ROWS[rows],
+                    UNIVMON_L2_COLUMNS[columns],
+                    19,
+                );
+                next += 1;
+                rows += 1;
+            }
             heap += 1;
         }
         columns += 1;
