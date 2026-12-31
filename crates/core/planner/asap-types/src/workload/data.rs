@@ -196,6 +196,20 @@ pub struct SourceFacts {
     /// KMV's guarantee needs no bound.
     #[serde(default)]
     pub max_distinct_per_evaluation: Option<u64>,
+    /// Upper bound on the distinct items one group's distinct-count summary
+    /// counts in one complete evaluation (every merged tumbling window
+    /// included), keyed by the label (PromQL) or column (SQL) whose values
+    /// form the groups, e.g. `{"host": 7200}` when each host sends at most
+    /// 7,200 rows in the longest window any query reads. It applies to a
+    /// distinct count over one scan of the source (no join, union or binary
+    /// operator below it) whose groups are keyed by that label, alone or
+    /// with others; several declared labels among the keys give the smallest
+    /// bound. It says nothing about a coarser grouping, which
+    /// [`Self::max_distinct_per_evaluation`] covers. The deployment must
+    /// enforce it; an observed count is not a bound. Omitted from JSON when
+    /// empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub max_distinct_per_group_per_evaluation: BTreeMap<String, u64>,
     /// How many distinct values each label (PromQL) or column (SQL) of the
     /// source takes, keyed by its name (default: none declared), e.g.
     /// `{"host": 1000, "job": 10}`. Plan selection prices the groups of a
@@ -502,7 +516,12 @@ impl DataWorkload {
                     });
                 }
             }
-            if facts.max_distinct_per_evaluation == Some(0) {
+            if facts.max_distinct_per_evaluation == Some(0)
+                || facts
+                    .max_distinct_per_group_per_evaluation
+                    .values()
+                    .any(|&bound| bound == 0)
+            {
                 return Err(WorkloadError::ZeroMaxDistinct);
             }
             if facts
@@ -651,6 +670,35 @@ mod tests {
                 "m".to_string(),
                 SourceFacts {
                     max_distinct_per_evaluation: Some(bound),
+                    ..SourceFacts::default()
+                },
+            )]),
+            ..DataWorkload::default()
+        };
+        assert!(with(1).validate().is_ok());
+        assert_eq!(with(0).validate(), Err(WorkloadError::ZeroMaxDistinct));
+    }
+
+    /// A per-group distinct bound is keyed by the label (or column) whose
+    /// values form the groups, and is positive.
+    #[test]
+    fn max_distinct_per_group_per_evaluation_is_per_label_and_positive() {
+        let facts: SourceFacts = serde_json::from_value(serde_json::json!({
+            "max_distinct_per_group_per_evaluation": {"host": 7200}
+        }))
+        .unwrap();
+        assert_eq!(
+            facts.max_distinct_per_group_per_evaluation,
+            BTreeMap::from([("host".to_string(), 7200)])
+        );
+        let with = |bound: u64| DataWorkload {
+            sources: BTreeMap::from([(
+                "flows".to_string(),
+                SourceFacts {
+                    max_distinct_per_group_per_evaluation: BTreeMap::from([(
+                        "host".to_string(),
+                        bound,
+                    )]),
                     ..SourceFacts::default()
                 },
             )]),

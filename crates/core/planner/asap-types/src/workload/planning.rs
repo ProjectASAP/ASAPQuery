@@ -158,8 +158,12 @@ pub enum WorkloadError {
     /// finite.
     #[error("a stream norm must be finite and non-negative, got {0}")]
     InvalidStreamNorm(f64),
-    /// Bad input: a source's `max_distinct_per_evaluation` of zero.
-    #[error("a source's max_distinct_per_evaluation must be greater than zero")]
+    /// Bad input: a source's `max_distinct_per_evaluation`, or a bound in
+    /// its `max_distinct_per_group_per_evaluation`, of zero.
+    #[error(
+        "a source's max_distinct_per_evaluation and max_distinct_per_group_per_evaluation bounds \
+         must be greater than zero"
+    )]
     ZeroMaxDistinct,
     /// Bad input: a zero count in a source's `distinct_values_per_label`
     /// or `distinct_values_per_label_set`.
@@ -293,6 +297,10 @@ mod tests {
                             l2: None,
                         }),
                         max_distinct_per_evaluation: Some(100),
+                        max_distinct_per_group_per_evaluation: BTreeMap::from([(
+                            "instance".to_string(),
+                            10,
+                        )]),
                         distinct_values_per_label: BTreeMap::from([
                             ("job".to_string(), 10),
                             ("instance".to_string(), 1_000),
@@ -322,6 +330,7 @@ mod tests {
                     "sample_interval": 15000,
                     "stream_norms": {"l1": 1e9, "l2": null},
                     "max_distinct_per_evaluation": 100,
+                    "max_distinct_per_group_per_evaluation": {"instance": 10},
                     "distinct_values_per_label": {"instance": 1000, "job": 10},
                     "distinct_values_per_label_set": [
                         {"labels": ["job", "instance"], "distinct_values": 1000}

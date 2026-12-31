@@ -1408,8 +1408,8 @@ async fn distinct_answers(plan: &InstallablePlan, distinct: &[i64]) -> Vec<(i64,
 }
 
 /// Distinct values per series over 10 minutes, at most 1,000 declared: the plan
-/// keeps HLL windows of precision 15, whose merged state still holds every
-/// distinct value (up to 4,096), so the answers are the exact counts.
+/// keeps HLL windows of precision 13, whose merged state still holds every
+/// distinct value (up to 1,024), so the answers are the exact counts.
 #[tokio::test(flavor = "multi_thread")]
 async fn hll_answers_small_distinct_counts_exactly() {
     let mut inputs = common::inputs(false);
@@ -1422,7 +1422,7 @@ async fn hll_answers_small_distinct_counts_exactly() {
     let plan = plan_workload(&distinct_values_workload(1_000, 0.01), &inputs)
         .unwrap()
         .0;
-    assert_eq!(hll_precisions(&plan), [15]);
+    assert_eq!(hll_precisions(&plan), [13]);
     for (exact, answered) in distinct_answers(&plan, &[7, 100, 999, 1_000]).await {
         assert_eq!(answered, exact as f64);
     }

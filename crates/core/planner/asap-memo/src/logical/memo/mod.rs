@@ -499,24 +499,54 @@ impl Memo {
         }
     }
 
-    /// The most distinct items one distinct-count summary over `group`'s
-    /// rows counts in one evaluation: the sum of the bounds the data
-    /// workload declares for the sources scanned below it
-    /// (`GroupProperties::scanned_sources`,
-    /// `declared_max_distinct_per_evaluation`); `None` when one of them
-    /// declares none.
+    /// The most distinct items one state (one group) of the distinct-count
+    /// summary `group` counts in one evaluation, from what the data workload
+    /// declares: the smaller of the sources' bounds
+    /// ([`declared_max_distinct_per_evaluation`], summed over the sources
+    /// scanned below) and the bound per group of its keys
+    /// ([`Self::max_distinct_per_group`]). `None` when neither is declared.
     ///
-    /// Example: `count(distinct user_id)` over `Scan events` with `events`
-    /// bounded at 9,636 gives 9,636 for every group above the scan.
+    /// Example: `SELECT host, count(DISTINCT dst) FROM flows GROUP BY host`
+    /// with `flows` declaring 100,000 per evaluation and `{"host": 7200}` per
+    /// group gives 7,200; without a `GROUP BY` it gives 100,000.
     pub fn max_distinct_per_evaluation(&self, group: MemoGroupId) -> Option<u64> {
-        declared_max_distinct_per_evaluation(
+        let of_sources = declared_max_distinct_per_evaluation(
             &self.source_facts,
             self.groups[group.0 as usize]
                 .group_properties
                 .scanned_sources
                 .iter()
                 .map(source_name),
-        )
+        );
+        smaller_known(of_sources, self.max_distinct_per_group(group))
+    }
+
+    /// The smallest bound the scanned source declares for one of the keys of
+    /// the summary `group`
+    /// (`SourceFacts::max_distinct_per_group_per_evaluation`). `None` when it
+    /// declares none for them, when a key is not a source column (a
+    /// per-series value, a computed key or a time), and unless the rows come
+    /// from one scan through operators of one input each: a join, union or
+    /// binary operator pairs or mixes rows the bound says nothing about.
+    fn max_distinct_per_group(&self, group: MemoGroupId) -> Option<u64> {
+        let (KeysOfValues::SourceColumns(keys), input) = self.keys_of_values(group)? else {
+            return None;
+        };
+        let mut below = input;
+        let source = loop {
+            let input_group = &self.groups[below.0 as usize];
+            match input_group.expression.children().as_slice() {
+                [] => break input_group.group_properties.scanned_sources.first()?,
+                [child] => below = **child,
+                _ => return None,
+            }
+        };
+        let (facts, _) = series_facts(&self.source_facts, source_name(source))?;
+        keys.iter()
+            .filter(|key| &key.source == source)
+            .filter_map(|key| facts.max_distinct_per_group_per_evaluation.get(&key.column))
+            .min()
+            .copied()
     }
 
     /// What the values of `group` are keyed by, and the group of rows they

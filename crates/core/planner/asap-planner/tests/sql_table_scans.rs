@@ -26,6 +26,7 @@ use asap_types::ir::operator::Source;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp};
 use asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload;
+use asap_types::summary_type::SketchParams;
 use futures::{executor::block_on, TryStreamExt};
 
 const MINUTE_MS: i64 = 60_000;
@@ -1099,4 +1100,81 @@ async fn a_count_filtered_on_its_group_key_keeps_the_groups_no_row_passes() {
             );
         }
     }
+}
+
+/// Distinct users per service over 5 minutes, relative error 0.05 at failure
+/// probability 0.05 over the whole result, planned over 40,000 rows/s of 200
+/// declared services (δ = 2.5e-4 each) without raw data. Without a bound on
+/// the distinct users per service the plan keeps no HLL; with at most 4,000
+/// declared it keeps precision 15, whose state holds up to 4,096 users, and
+/// answers the exact counts at a lower predicted cost.
+#[tokio::test]
+async fn a_distinct_bound_per_group_keeps_an_hll_that_answers_exactly() {
+    let catalog = SqlCatalog::new().with_table("http", http_schema());
+    let deployment = DeploymentCapabilities {
+        raw_data_retained: false,
+        ..DeploymentCapabilities::default()
+    };
+    let exact = [100, 1_000, 4_000];
+    let rows: Vec<Vec<Value>> = exact
+        .iter()
+        .enumerate()
+        .flat_map(|(service, &users)| {
+            (0..12_000).map(move |i: i64| {
+                vec![
+                    Value::Timestamp(EVALUATION_MS - 299_000 + i * 24),
+                    Value::Utf8(format!("s{service}").into()),
+                    Value::Int64(i % users),
+                    Value::Float64(1.0),
+                ]
+            })
+        })
+        .collect();
+    let mut costs = Vec::new();
+    for (bound, precisions) in [
+        (serde_json::json!({}), vec![]),
+        (serde_json::json!({"service": 4000}), vec![15u8]),
+    ] {
+        let mut workload = workload(
+            &[DISTINCT_USERS_LAST_5_MINUTES],
+            r#"{"accuracy_metric": "relative", "max_error": 0.05, "failure_probability": 0.05}"#,
+            MINUTE_MS as u64,
+        );
+        workload.data_workload = serde_json::from_value(serde_json::json!({
+            "arrival": {"ingesting": {"rows_per_second": 40_000.0}},
+            "sources": {"http": {"distinct_values_per_label": {"service": 200},
+                "max_distinct_per_group_per_evaluation": bound}},
+        }))
+        .unwrap();
+        let (plan, report) = plan_installable(UserInput::new(
+            &workload,
+            FrontendInput::Sql { catalog: &catalog },
+            PlanningModels::builtin().with_deployment_capabilities(&deployment),
+        ))
+        .await
+        .unwrap();
+        let mut kept: Vec<u8> = plan
+            .dag
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.parameters {
+                Some(SketchParams::Hll { precision }) => Some(*precision),
+                _ => None,
+            })
+            .collect();
+        kept.dedup();
+        assert_eq!(kept, precisions, "{bound}");
+        costs.push(report.cost_per_second.unwrap());
+        if !kept.is_empty() {
+            let expected = exact
+                .iter()
+                .enumerate()
+                .map(|(service, &users)| (format!("s{service}"), shown(&Value::Int64(users))));
+            assert_eq!(
+                by_key(run_data_plane_over(&plan, rows.clone()).remove(0)),
+                expected.collect()
+            );
+        }
+    }
+    assert!(costs[1] < costs[0], "{costs:?}");
 }

@@ -1,19 +1,22 @@
 //! HLL's distinct count: its relative standard error, without a failure
 //! probability, and classic HLL's certified guarantee over a source of at
 //! most a declared number of distinct items per evaluation
-//! ([`classic_guarantee_at`]), from its linear-counting branch.
+//! ([`classic_guarantee_at`]), from its linear-counting branch; and, where
+//! that number keeps the state sparse, the exact count
+//! ([`sparse_exact_guarantee`]).
 //!
-//! The certificate assumes independent uniform bucket hashes and an upper
+//! The certificates assume independent uniform bucket hashes and an upper
 //! bound on the distinct items in the complete evaluation population
 //! (including all merged tumbling windows), which the data workload declares
-//! (`SourceFacts::max_distinct_per_evaluation`); observations alone do not
+//! (`SourceFacts::max_distinct_per_evaluation`,
+//! `max_distinct_per_group_per_evaluation`); observations alone do not
 //! establish it. It is not an RSE-to-normal conversion or a fit.
 
 use super::*;
 
-/// HLL's guarantee at `params` for its distinct count: classic HLL's
-/// certified one at `failure_probability` when the source declares at most
-/// `max_distinct_per_evaluation` distinct items and the contract covers that
+/// HLL's guarantee at `params` for its distinct count: exact when at most
+/// `max_distinct_per_evaluation` distinct items keep the state sparse
+/// ([`sparse_exact_guarantee`]); else classic HLL's certified one at `failure_probability` when the contract covers that
 /// bound ([`classic_guarantee_at`]); else the relative standard error, whose
 /// failure probability is unknown.
 pub(super) fn guarantee(
@@ -25,7 +28,10 @@ pub(super) fn guarantee(
         return None;
     };
     max_distinct_per_evaluation
-        .and_then(|bound| classic_guarantee_at(*precision, failure_probability, bound))
+        .and_then(|bound| {
+            sparse_exact_guarantee(*precision, bound)
+                .or_else(|| classic_guarantee_at(*precision, failure_probability, bound))
+        })
         .or_else(|| {
             Some(super::bounded_guarantee(
                 AccuracyMetric::Relative,
@@ -35,6 +41,30 @@ pub(super) fn guarantee(
                 },
             ))
         })
+}
+
+/// HLL's guarantee at `precision` over at most `max_distinct` distinct items
+/// when its state holds them all: up to `m/8` items (`m = 2^precision`) it is
+/// the set of their distinct 64-bit hashes
+/// (`asap_sketchlib::HyperLogLogSparse`), and merging keeps the union, so the
+/// count is exact unless two of the `n` hashes collide: relative error 0,
+/// failing with probability at most `n(n − 1) / 2^65` (`n(n − 1)/2` pairs,
+/// each colliding with probability `2^-64`). `None` above `m/8`.
+///
+/// Example: precision 16 (`m/8` = 8,192) over at most 7,200 distinct items
+/// fails with probability at most 1.4e-12; precision 15 (4,096) is not exact.
+fn sparse_exact_guarantee(precision: u8, max_distinct: u64) -> Option<AccuracyGuarantee> {
+    if max_distinct > (1 << precision) / 8 {
+        return None;
+    }
+    let n = max_distinct as f64;
+    Some(super::bounded_guarantee(
+        AccuracyMetric::Relative,
+        0.0,
+        ProbabilityExpr::Constant {
+            value: n * (n - 1.0).max(0.0) / 2f64.powi(65),
+        },
+    ))
 }
 
 /// HLL's relative standard error, `1.04 / √m` for `m = 2^precision` buckets.
@@ -49,8 +79,9 @@ fn relative_standard_error(precision: u8) -> f64 {
 /// relative error below 1 is certified (the bound is outside the contract
 /// for this precision).
 ///
-/// Example: at precision 18 and δ = 0.01, a bound of 9,636 certifies a
-/// relative error just under 0.05; a bound of 1,000,000 certifies none.
+/// Example: at precision 15 and δ = 0.05, a bound of 5,000 is past the 4,096
+/// items the sparse state holds and still certifies a relative error; a bound
+/// of 1,000,000 certifies none.
 fn classic_guarantee_at(
     precision: u8,
     failure_probability: f64,
