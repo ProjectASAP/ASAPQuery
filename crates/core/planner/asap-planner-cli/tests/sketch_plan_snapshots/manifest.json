@@ -11,6 +11,12 @@
       "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/deployments/mvp.capabilities.json",
       "--cost-inputs",
       "tools/planner/dag-viewer/cost-inputs/aws-fargate-us-east-1.json"
+    ],
+    "mvp_without_exact_top_k": [
+      "--deployment-capabilities",
+      "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/deployments/mvp-without-exact-top-k.capabilities.json",
+      "--cost-inputs",
+      "tools/planner/dag-viewer/cost-inputs/aws-fargate-us-east-1.json"
     ]
   },
   "workloads": [
@@ -274,6 +280,30 @@
       "covers": "avg by (job) of avg_over_time over [1h], no raw samples: each mean reads one sum-and-count state",
       "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/avg-of-avg-over-time-1h.json",
       "deployment": "mvp"
+    },
+    {
+      "id": "l2-over-time-6h-raw-retained",
+      "covers": "l2_over_time [6h] over 4 series at 10 Hz, relative error 0.05: UnivMon built at query time",
+      "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/l2-over-time-6h.json",
+      "deployment": "raw_retained"
+    },
+    {
+      "id": "l2-over-time-6h-mvp",
+      "covers": "l2-over-time-6h with raw data not retained: a UnivMon chain built at ingestion time, which the executor cannot refresh yet (#1098)",
+      "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/l2-over-time-6h.json",
+      "deployment": "mvp"
+    },
+    {
+      "id": "topk-rate-l1-error-mvp-without-exact-top-k",
+      "covers": "topk(10) of a rate over 1,000 URLs within 0.01 of the total, no exact top-k: a Count-Min sketch with a heap over the exact rates",
+      "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/topk-rate-l1-error.json",
+      "deployment": "mvp_without_exact_top_k"
+    },
+    {
+      "id": "topk-rate-l2-error-mvp-without-exact-top-k",
+      "covers": "topk(10) of a rate over 300 URLs within 0.05 of the L2 norm, no exact top-k: a Count Sketch with a heap over the exact rates",
+      "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/topk-rate-l2-error.json",
+      "deployment": "mvp_without_exact_top_k"
     }
   ]
 }
