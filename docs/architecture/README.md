@@ -10,4 +10,5 @@ How AsapDB works, and why. For contributors, researchers and architects.
 - [Cost model](cost-model.md): how the planner predicts what a plan costs.
 - [Planner-runtime contract](planner-runtime-contract.md): what the planner hands to the data plane.
 - [Data plane](data-plane.md): how data is ingested and queries are answered.
+- [Executor](executor.md): how a plan DAG is run.
 - [Storage engine](storage-engine.md): how summaries and raw samples are stored and found.

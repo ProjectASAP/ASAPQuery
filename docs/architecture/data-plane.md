@@ -8,5 +8,4 @@ Planned contents:
 
 - The ingest-time precompute engine
 - The query engine
-- Executing a DAG
 - How work is spread over threads
