@@ -36,6 +36,9 @@ pub struct asap_self_instrumentation::Latency
 impl asap_self_instrumentation::Latency
 pub fn asap_self_instrumentation::Latency::observe(&self, f64)
 pub fn asap_self_instrumentation::Latency::render(&self, &mut alloc::string::String, &str, &str)
+pub struct asap_self_instrumentation::LogLimiter
+impl asap_self_instrumentation::LogLimiter
+pub fn asap_self_instrumentation::LogLimiter::suppressed_if_due(&mut self) -> core::option::Option<u64>
 pub struct asap_self_instrumentation::Metrics
 pub asap_self_instrumentation::Metrics::append: asap_self_instrumentation::PhaseStats
 pub asap_self_instrumentation::Metrics::collector_states: asap_self_instrumentation::CollectorStateMetrics
@@ -64,6 +67,10 @@ pub asap_self_instrumentation::Metrics::view_windows_not_persisted: core::sync::
 pub asap_self_instrumentation::Metrics::watermark_ms: core::sync::atomic::AtomicI64
 impl asap_self_instrumentation::Metrics
 pub fn asap_self_instrumentation::Metrics::new(&[(i64, alloc::vec::Vec<alloc::string::String>)]) -> Self
+pub struct asap_self_instrumentation::OutageLog
+impl asap_self_instrumentation::OutageLog
+pub fn asap_self_instrumentation::OutageLog::failed(&self, impl core::ops::function::FnOnce())
+pub fn asap_self_instrumentation::OutageLog::worked(&self, impl core::ops::function::FnOnce())
 pub struct asap_self_instrumentation::PhaseStats
 impl asap_self_instrumentation::PhaseStats
 pub fn asap_self_instrumentation::PhaseStats::record(&self, asap_self_instrumentation::Timer) -> f64

@@ -8,6 +8,9 @@ pub asap_query_engine::Fallback::Forward
 pub asap_query_engine::Fallback::Forward::reason: core::option::Option<alloc::string::String>
 pub asap_query_engine::Fallback::Refuse
 pub asap_query_engine::Fallback::Refuse::reason: alloc::string::String
+impl asap_query_engine::Fallback
+pub fn asap_query_engine::Fallback::because(alloc::string::String, bool) -> Self
+pub fn asap_query_engine::Fallback::new(asap_query_engine::NotAnswered, &str, bool) -> Self
 pub enum asap_query_engine::NotAnswered
 pub asap_query_engine::NotAnswered::EngineError(asap_query_engine::QueryEngineError)
 pub asap_query_engine::NotAnswered::NotReady(alloc::string::String)
@@ -61,20 +64,16 @@ pub struct asap_query_engine::QueryEngine
 impl asap_query_engine::QueryEngine
 pub async fn asap_query_engine::QueryEngine::answer(&self, &asap_query_engine::QueryRequest) -> core::result::Result<asap_query_engine::QueryResult, asap_query_engine::NotAnswered>
 pub fn asap_query_engine::QueryEngine::check(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<(), asap_installed_plan::InstallError>
-pub fn asap_query_engine::QueryEngine::fallback(&self, asap_query_engine::NotAnswered, &str, bool) -> asap_query_engine::Fallback
-pub fn asap_query_engine::QueryEngine::fallback_because(&self, alloc::string::String, bool) -> asap_query_engine::Fallback
 pub fn asap_query_engine::QueryEngine::install(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<(), asap_installed_plan::InstallError>
 pub fn asap_query_engine::QueryEngine::installed(&self) -> core::option::Option<&asap_query_engine::InstalledQueries>
 pub async fn asap_query_engine::QueryEngine::instant(&self, &str, i64) -> core::result::Result<asap_query_engine::Answer, asap_query_engine::NotAnswered>
 pub fn asap_query_engine::QueryEngine::new(asap_query_engine::QueryOptions, asap_storage_engine::open::Snapshots) -> Self
-pub fn asap_query_engine::QueryEngine::no_forward(&self) -> bool
 pub async fn asap_query_engine::QueryEngine::range(&self, &str, impl core::iter::traits::iterator::Iterator<Item = i64>) -> core::result::Result<alloc::vec::Vec<(i64, asap_query_engine::Answer)>, asap_query_engine::NotAnswered>
 pub struct asap_query_engine::QueryEngineError
 pub struct asap_query_engine::QueryOptions
+pub asap_query_engine::QueryOptions::has_existing_database: bool
 pub asap_query_engine::QueryOptions::label_pushdown: bool
-pub asap_query_engine::QueryOptions::no_forward: bool
 pub asap_query_engine::QueryOptions::query_time_results_max_bytes: usize
-pub asap_query_engine::QueryOptions::query_time_results_retention_ms: u64
 pub asap_query_engine::QueryOptions::result_cache: bool
 pub asap_query_engine::QueryOptions::result_cache_max_bytes: usize
 pub asap_query_engine::QueryOptions::run_memory_limit_bytes: usize
@@ -112,11 +111,15 @@ pub asap_query_engine::Sample::value: f64
 pub struct asap_query_engine::Table
 pub asap_query_engine::Table::columns: alloc::vec::Vec<alloc::string::String>
 pub asap_query_engine::Table::rows: alloc::vec::Vec<alloc::vec::Vec<asap_query_engine::TableValue>>
+pub const asap_query_engine::ANSWERED_BY_PLAN: &str
 pub const asap_query_engine::EXECUTION_HEADER: &str
+pub const asap_query_engine::FORWARDED: &str
 pub const asap_query_engine::FORWARD_REASON_HEADER: &str
 pub const asap_query_engine::MAX_RANGE_STEPS: i64
+pub const asap_query_engine::REFUSED: &str
 pub trait asap_query_engine::FallbackClient: core::marker::Send + core::marker::Sync
 pub fn asap_query_engine::FallbackClient::execute<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 asap_query_engine::QueryRequest, &'life2 [(alloc::string::String, alloc::string::String)]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<asap_query_engine::FallbackResponse, asap_query_engine::FallbackError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn asap_query_engine::forward_reason_header_text(&str) -> alloc::string::String
+pub fn asap_query_engine::is_sql(&str) -> bool
 pub type asap_query_engine::Answer = alloc::rcs::arc::Arc<alloc::vec::Vec<asap_query_engine::ResultSample>>
 pub type asap_query_engine::LabelSet = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>

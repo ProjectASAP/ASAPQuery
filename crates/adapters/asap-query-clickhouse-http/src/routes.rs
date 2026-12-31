@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use asap_query_engine::{
     forward_reason_header_text, Fallback, FallbackClient, QueryEngine, QueryRequest, QueryResult,
-    EXECUTION_HEADER, FORWARD_REASON_HEADER,
+    ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 use axum::body::Bytes;
-use axum::extract::{RawQuery, State};
+use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -28,6 +28,10 @@ struct ClickHouseState {
     forward_by_post: Option<Arc<dyn FallbackClient>>,
 }
 
+/// The longest body of a query, which is read whole to look the query up in
+/// the plan; a longer one gets 413.
+const MAX_QUERY_BYTES: usize = 10 << 20;
+
 /// The ClickHouse routes over `query_engine`, forwarding the queries the
 /// plan does not answer to `fallback`; without one they are refused.
 pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<ClickHouseHttpFallback>) -> Router {
@@ -41,6 +45,7 @@ pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<ClickHouseHttpFal
             get(clickhouse_get).post(clickhouse_post),
         )
         .route("/clickhouse/ping", get(clickhouse_ping))
+        .layer(DefaultBodyLimit::max(MAX_QUERY_BYTES))
         .with_state(Arc::new(ClickHouseState {
             query_engine,
             forward_by_get,
@@ -139,8 +144,7 @@ async fn clickhouse_query(
 /// body (`x-asap-execution: forwarded`, and `x-asap-forward-reason` for a
 /// planned query the plan did not answer); 502 with the reason when the
 /// server cannot be reached or its response cannot be read. Without a
-/// fallback, or under `--no-forward`, the query is refused with the
-/// reason, written by `refuse` (`x-asap-execution: refused`).
+/// fallback, the query is refused with the reason, written by `refuse` (`x-asap-execution: refused`).
 async fn answer_or_forward(
     query_engine: &QueryEngine,
     fallback: Option<Arc<dyn FallbackClient>>,
@@ -155,7 +159,7 @@ async fn answer_or_forward(
         Err(format) => {
             let reason = format!("the plan's answers are written as TabSeparated, not {format}");
             return forward_or_refuse(
-                query_engine.fallback_because(reason, can_forward),
+                Fallback::because(reason, can_forward),
                 fallback,
                 request,
                 forwarded_headers,
@@ -174,7 +178,7 @@ async fn answer_or_forward(
                 Ok(mut response) => {
                     response
                         .headers_mut()
-                        .insert(EXECUTION_HEADER, HeaderValue::from_static("plan"));
+                        .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
                     response
                 }
                 Err(reason) => (StatusCode::NOT_IMPLEMENTED, reason).into_response(),
@@ -182,7 +186,7 @@ async fn answer_or_forward(
         }
         Err(reason) => reason,
     };
-    let decision = query_engine.fallback(reason, &request.query, can_forward);
+    let decision = Fallback::new(reason, &request.query, can_forward);
     forward_or_refuse(decision, fallback, request, forwarded_headers, refuse).await
 }
 
@@ -204,7 +208,7 @@ async fn forward_or_refuse(
         let mut response = refuse(&reason);
         response
             .headers_mut()
-            .insert(EXECUTION_HEADER, HeaderValue::from_static("refused"));
+            .insert(EXECUTION_HEADER, HeaderValue::from_static(REFUSED));
         return response;
     };
     let reason = reason.clone();
@@ -221,7 +225,7 @@ async fn forward_or_refuse(
     }
     response
         .headers_mut()
-        .insert(EXECUTION_HEADER, HeaderValue::from_static("forwarded"));
+        .insert(EXECUTION_HEADER, HeaderValue::from_static(FORWARDED));
     if let Some(reason) = reason {
         let value = HeaderValue::from_str(&forward_reason_header_text(&reason))
             .expect("visible ASCII is a valid header value");

@@ -66,13 +66,15 @@ mod workers;
 pub(crate) use answer::{AnswerSource, EngineQueryResult};
 pub(crate) use engine::ExecutorQueryEngine;
 // The engine, its options, and how a query it does not answer falls back
-// (the query adapters' routes and asapdb-server).
+// (the query adapters' routes and asap-data-plane-server).
 pub use dispatcher::{Fallback, NotAnswered, QueryEngine};
 pub use engine::QueryOptions;
+// The language of a plan file's query texts, which the file does not name.
+pub use sql_window::is_sql;
 // Why the engine did not answer: in `NotAnswered`, which the Prometheus
 // routes build from a `QueryRunError`.
 pub use answer::QueryEngineError;
-// The installed plan's handle and what asapdb-server reads from it: the
+// The installed plan's handle and what asap-data-plane-server reads from it: the
 // compiled queries' measurements, the query-time results and the result
 // cache (`/metrics`), and the snapshot its test accessor returns.
 pub use query_time_results::QueryTimeResults;
@@ -81,8 +83,8 @@ pub use workers::InstalledQueries;
 // The forwarding seam the query adapters implement, and the headers the
 // routes set on an answer.
 pub use fallback::{
-    forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, EXECUTION_HEADER,
-    FORWARD_REASON_HEADER,
+    forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, ANSWERED_BY_PLAN,
+    EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 // Requests and results (the query adapters build and render them).
 pub use request::{QueryEval, QueryRequest};
@@ -316,7 +318,7 @@ impl CompiledQueries {
     }
 
     /// The query-time `OneEvaluation` nodes several queries' runs share
-    /// (outside this crate, read only by tests through asapdb-server's
+    /// (outside this crate, read only by tests through asap-data-plane-server's
     /// `EngineHandle::shared_nodes`).
     #[doc(hidden)]
     pub fn shared_nodes(&self) -> &BTreeSet<PhysicalASAPNodeId> {
@@ -481,7 +483,7 @@ const _: fn() = || {
 /// What evaluations read: the raw data and views published when they
 /// started and the watermark then ([`asap_storage_engine::Snapshot`]), and the
 /// raw chunks they converted so far. Outside this crate, only tests name
-/// it (asapdb-server's `EngineHandle::snapshot`).
+/// it (asap-data-plane-server's `EngineHandle::snapshot`).
 #[doc(hidden)]
 pub struct Snapshot {
     storage_snapshot: asap_storage_engine::Snapshot,

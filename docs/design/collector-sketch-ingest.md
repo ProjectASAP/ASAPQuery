@@ -116,7 +116,7 @@ Scope:
 | Capabilities | `asap_types::deployment_capabilities::source::SourceCapabilities` (type); ASAPCollector-public prints them (`asap-collector --print-capabilities`) | Declares, in the planner's vocabulary, what the collector can run and how series are placed on its instances (§1) |
 | Collector view rule | the planner's source phase, `crates/core/planner/asap-source-pushdown` (`assign_to_source`) | Assigns nodes of the installed plan to the collector bottom-up against the capabilities and cuts the collector sub-DAG; the only copy of the rule |
 | Collector contract | `asap-collector-contract`, `crates/core/data-plane/asap-collector-contract` in this repository; the collector repository builds against it by git revision | What both sides must agree on: the sequence frame (`frame_sequence`/`unframe_sequence`), the metadata keys (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`, `asap.state`), `ViewMatchKey`, the view metric name `<metric>.asap_view.<node_id>`, `CollectorViewsFile`, the exact-state header (`[version][kind][record]`), and the OTLP-to-Prometheus label rules (`AttributeValue::label_text`) with their shared golden table. Of the planner it depends on `asap-types` only |
-| Collector-views file | `CollectorViewsFile` in the contract crate; written by `asapdb-cli plan --emit-collector-views` (`CollectorViewsFile::new`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
+| Collector-views file | `CollectorViewsFile` in the contract crate; written by `asapdb plan --collector-views` (`CollectorViewsFile::new`) | The collector sub-DAG (its roots are the collector views), the plan id, which metrics the backend still reads raw |
 | `collector_views` processor | ASAPCollector-public | Config `collector_views: <path>`. Loads the file at start, runs the sub-DAG on the embedded executor (v1: each leaf view's per-series states), writes the view identity into metric metadata (`asap.plan_id`, `asap.node_id`, `asap.view_state_key`, `asap.view_selection`, `asap.collector_instance_id`), exports summary points with `asap.state` |
 | `raw_forward` processor | ASAPCollector-public | Config `collector_views: <path>`. Forwards raw samples to the backend, except metrics the file marks `backend_reads_raw: false` |
 | OTLP adapter | `crates/adapters/asap-ingest-otlp` | Decodes Schema and Dictionary as for raw samples; a metric whose metadata has a view identity key becomes an `asap_ingest_engine::CollectorViewMetric` (its name, its metadata as label texts, each point's window and `asap.state` bytes by series); never reads what the metadata or the state bytes mean |
@@ -142,7 +142,7 @@ crate / repository   depends on
 asap-ingest-otlp          + asap-ingest-engine (CollectorViewMetric, SampleBuilder), + asap-collector-contract (the label rules, the metadata and state key names)
 asap-ingest-engine        + decoding ASAPv1 through asap-storage-engine's existing codec (persist.rs decode_sketch)
 asap-source-pushdown + asap-types (the IR the rule reads, the source capabilities); never asap-collector-contract
-asapdb-server        reads CollectorViewsFile from asap-collector-contract
+asapdb serve         reads CollectorViewsFile from asap-collector-contract
 asap-collector-contract  in this repository (crates/core/data-plane/); depends on asap-types only
 ASAPCollector-public + asap-types, asap-executor, asap-collector-contract from this repository, pinned at one git rev
 ```
@@ -1145,7 +1145,7 @@ The rule is the planner's source phase after plan selection,
 reads the capabilities as `asap_types::deployment_capabilities::source::SourceCapabilities`
 (the JSON `asap-collector --print-capabilities` prints) and returns the
 source's sub-DAG, the metrics still read raw and why each other node is not
-assigned (`NotAssigned`). `asapdb-cli plan` writes the file from it with the
+assigned (`NotAssigned`). `asapdb plan` writes the file from it with the
 contract's `CollectorViewsFile::new`.
 
 ```rust
@@ -1175,10 +1175,10 @@ pub enum NotAssigned {
 ```
 
 CLI:
-`asapdb-cli plan --plan <plan.json> --collector-capabilities
-<capabilities.json> --emit-collector-views <collector-views.json>`; the data plane takes
+`asapdb plan --from-plan <plan.json> --collector-capabilities
+<capabilities.json> --collector-views <collector-views.json>`; the data plane takes
 `--collector-views <collector-views.json>` and, once started, saves it in
-`--view-dir`, where a restart with other collector views finds the
+`storage.data_dir`, where a restart with other collector views finds the
 previous file (decision 14).
 
 ## Worked example: q01
@@ -1380,7 +1380,7 @@ reach the backend: 50 samples per series per window become one state.
     kept go on taking them and only states of dropped or changed views are
     rejected (`unknown_view`). Once the data plane has started with a
     collector-views file, it saves the file as `collector-views.json` in
-    `--view-dir`; a start that fails changes nothing there. When the saved
+    `storage.data_dir`; a start that fails changes nothing there. When the saved
     file's match keys differ from those of the file it starts with (another
     plan, or new collector views of one plan), the saved file becomes
     `previous-collector-views.json`, and its match keys are the old ones; a
@@ -1395,7 +1395,7 @@ reach the backend: 50 samples per series per window become one state.
     (`job="a"` widened to `job=~"a|b"`) marks nothing; only one previous
     file is kept, so after views A, then B, then C before the collectors
     reload, the old keys are B's and states of a collector still on A are
-    only rejected; with `--no-view-persistence`, or after the view
+    only rejected; with `storage.persist_views: false`, or after the data
     directory is deleted, there are no old keys. A previous file with keys
     the collectors never ran marks windows that lack nothing: their queries
     are refused though an answer was possible. A live reload is later work.

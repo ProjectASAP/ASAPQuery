@@ -14,8 +14,7 @@ comments, design docs and `eval/` means the earlier engine, kept at tag
 AsapDB/
 ├── Cargo.toml                         # workspace
 ├── bins/                              # binary crates; nothing depends on them
-│   ├── asapdb-server/                 # the server: runs asap-data-plane-server's startup, binds and serves
-│   └── asapdb-cli/                    # the command line: plan, parallelism, check; query, import, status
+│   └── asapdb/                        # the one executable: serve, check, plan, explain, status, query
 ├── crates/
 │   ├── adapters/
 │   │   ├── asap-ingest-file/
@@ -57,20 +56,19 @@ AsapDB/
 
 | Path | Holds |
 |---|---|
-| `bins/asapdb-server/` | The server's `main`: parses `ServerArgs`, runs the startup, binds `--listen` (and `--otlp-grpc-listen`), serves, shuts down |
-| `bins/asapdb-cli/` | The command line: `plan` (workload → plan file, collector views file), `parallelism` (a plan's parallelism as text, JSON or HTML), `check` (the server's startup, offline); `query`, `import`, `status` (HTTP to a running server) |
-| `crates/core/asap-data-plane-server/` | The data plane as a server, short of binding its ports: the server's flags (`ServerArgs`), the startup they drive (`startup`), wiring of storage, engines and adapters, plan install (`PlanInstaller`), status, readiness, event-time barrier and `/metrics` routes (`DataPlane`, `router`); planning a workload with the planner for this data plane and the plan file (`planning`), the collector-views file (`collector_views_file`) |
+| `bins/asapdb/` | The one executable, one file per subcommand: `serve` (binds the ports, plans or reads the plan, serves, shuts down), `check` (validates settings and files), `plan` (workload → plan file, collector views file), `explain` (a plan's parallelism as text, JSON or HTML); `status`, `query` (HTTP to a running server) |
+| `crates/core/asap-data-plane-server/` | The data plane as a server, short of binding its ports: the deployment settings (`Settings`), what a server starts from and the plan it saves (`startup`), wiring of storage, engines and adapters, plan install (`PlanInstaller`), status, readiness, event-time barrier and `/metrics` routes (`DataPlane`, `router`); planning a workload with the planner for this data plane and the plan file (`planning`), the collector-views file (`collector_views_file`) |
 | `crates/core/planner/` | The planner library, one crate per folder: the facade `asap-planner`; `asap-types` (the shared contract: plan IR and plan types); `asap-memo` (the memo and the types one stage hands the next, the planner's internal working state; Stage 0's copy-in is `Memo::from_queries`); `asap-executor` (the runtime the data plane executes plans with); the frontends `asap-frontend-*`, `asap-sql-function-catalog` and the vendored `metricsql_common` and `metricsql_parser` (not a workspace member); the stages `asap-stage1-pass1-per-computation-candidates`, `asap-stage1-pass2-reuse-candidates`, `asap-stage2-physical-optimization`, `asap-stage3-plan-selection`; the phases after Stage 3 `asap-source-pushdown` (which nodes a source such as the collector computes before ingest) and `asap-parallelism` (how the engines parallelize the plan, and its viewer); the models `asap-accuracy`, `asap-cost`; `asap-planner-cli` (the `asap_planner` command line), `asap-devtools`, `asap-planner-integration-tests`; and `calibration/` (measured cost files, not a crate). See the [planner developer docs](planner/index.md) |
-| `crates/core/data-plane/asap-ingest-engine/` | Ingest shards, ingest coordinator, precompute pool and committer, declared-sign check, back-pressure, raw-store forwarding; the ingest boundary (`SampleBuilder`) |
+| `crates/core/data-plane/asap-ingest-engine/` | Ingest shards, ingest coordinator, precompute pool and committer, declared-sign check, back-pressure, writes to the existing database; the ingest boundary (`SampleBuilder`) |
 | `crates/core/data-plane/asap-query-engine/` | `QueryEngine`: matches a query to the plan, runs it on the query workers, says whether to forward; SQL window matching, result cache; the query boundary (`QueryRequest`, `QueryResult`, `FallbackClient`) |
 | `crates/core/data-plane/asap-storage-engine/` | Raw samples and views: memory tier, window cache, segments, persistence, persist threads |
 | `crates/core/data-plane/asap-installed-plan/` | The plan both engines install: `InstalledPlan` (the plan, its `PlanId` and its `ParallelismPlan`), `InstallError` |
 | `crates/core/data-plane/asap-collector-contract/` | The collector ↔ data plane wire contract, which the collector repository builds against: `collector-views.json` (`CollectorViewsFile`, built by `CollectorViewsFile::new`), the state-sequence frame, the view metadata and state keys, the exact-state header, `ViewMatchKey`, and the OTLP → Prometheus label rules with their golden table |
 | `crates/asap-self-instrumentation/` | The backend's measurements of itself and their `/metrics` text |
-| `crates/adapters/asap-ingest-prometheus-remote-write/` | Remote Write v1, `POST /api/v1/write`, raw-store tee; its protobuf reader, series cache and replies serve the other ingest adapters |
+| `crates/adapters/asap-ingest-prometheus-remote-write/` | Remote Write v1, `POST /api/v1/write`, and the copy for the existing database; its protobuf reader, series cache and replies serve the other ingest adapters |
 | `crates/adapters/asap-ingest-victoriametrics-remote-write/` | VictoriaMetrics Remote Write (zstd), `POST /api/v1/import` |
 | `crates/adapters/asap-ingest-otlp/` | OTLP metrics over HTTP (`POST /v1/metrics`) and gRPC (`MetricsService`) |
-| `crates/adapters/asap-ingest-file/` | CSV and JSON-lines files at startup (`--ingest-file`) |
+| `crates/adapters/asap-ingest-file/` | CSV and JSON-lines files at startup (the `file` data source) |
 | `crates/adapters/asap-query-prometheus-http/` | Prometheus HTTP API (`/api/v1/query`, `/api/v1/query_range`) and its fallback client |
 | `crates/adapters/asap-query-clickhouse-http/` | ClickHouse HTTP routes (`/clickhouse/query`, `/clickhouse/ping`) and their fallback client |
 | `crates/benchmarks/` | Micro benchmarks (`micro/`, built as examples of `asap-data-plane-server`) and profiling scripts (`scripts/`) |

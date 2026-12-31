@@ -8,7 +8,7 @@ the workload, the plan file, the server's command line and the query.
 
 1. **Is it the approximation?** Set every query's accuracy target in the
    workload to exact (`"max_error": 0.0`) and plan again with
-   `asapdb-cli plan`. If the exact plan answers correctly, the error comes
+   `asapdb plan`. If the exact plan answers correctly, the error comes
    from a summary: continue with [Error above target](error-above-target.md).
 2. **Is it the plan or the data plane?** The Planner's executor
    (`asap-executor`) is the reference: it runs the same plan over every raw

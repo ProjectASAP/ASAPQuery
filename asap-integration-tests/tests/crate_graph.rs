@@ -87,12 +87,11 @@
 //!   other or on an adapter. Each depends on
 //!   `asap-self-instrumentation` directly, not through `asap-storage-engine`; an edge
 //!   to `asap-storage-engine` comes from real store reads or writes;
-//! - the **data plane server** (`asap-data-plane-server`: the server's flags,
-//!   startup, install and routes, short of binding its ports) depends on
+//! - the **data plane server** (`asap-data-plane-server`: the server's
+//!   settings, startup, install and routes, short of binding its ports) depends on
 //!   every library crate: `asap-installed-plan`, `asap-self-instrumentation`, the
 //!   engines and the adapters;
-//! - the **binaries** (`bins/*`: `asapdb-server`, which binds and serves,
-//!   and `asapdb-cli`, the data plane's command line), the **integration
+//! - the **binary** (`bins/asapdb`, the command line), the **integration
 //!   tests** (`asap-integration-tests`) and the **examples** (`asap-examples`) may
 //!   depend on every library crate, `asap-data-plane-server` included;
 //! - in tests, any crate may depend on any pinned external crate; nothing
@@ -160,11 +159,10 @@ enum Role {
     StorageEngine,
     /// The ingest engine and the query engine, over the store.
     Engine,
-    /// `asap-data-plane-server`: the server's flags, startup, install and
-    /// routes, which both binaries build on.
+    /// `asap-data-plane-server`: the server's settings, startup, install and
+    /// routes, which the binary builds on.
     DataPlaneServer,
-    /// A binary crate in `bins/`: `asapdb-server` (binds and serves) and
-    /// `asapdb-cli` (the data plane's command line).
+    /// A binary crate in `bins/`: `asapdb`, the command line.
     Bin,
     /// `asap-integration-tests`: the end-to-end tests.
     IntegrationTests,
@@ -225,7 +223,7 @@ fn role_of(name: &str) -> Option<Role> {
         "asap-storage-engine" => Role::StorageEngine,
         "asap-ingest-engine" | "asap-query-engine" => Role::Engine,
         "asap-data-plane-server" => Role::DataPlaneServer,
-        "asapdb-server" | "asapdb-cli" => Role::Bin,
+        "asapdb" => Role::Bin,
         "asap-integration-tests" => Role::IntegrationTests,
         "asap-examples" => Role::Examples,
         _ => return None,
@@ -1367,20 +1365,14 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
             ],
             &[],
         ),
-        package("asapdb-server", &["asap-data-plane-server"], &[]),
-        // Forbidden: one binary on the other.
-        package(
-            "asapdb-cli",
-            &["asap-data-plane-server", "asapdb-server"],
-            &[],
-        ),
+        package("asapdb", &["asap-data-plane-server"], &[]),
         // Forbidden: the integration tests on a binary.
         package(
             "asap-integration-tests",
             &[],
             &[
                 "asap-data-plane-server",
-                "asapdb-server",
+                "asapdb",
                 "asap-query-prometheus-http",
             ],
         ),
@@ -1389,20 +1381,17 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
         // the examples.
         package(
             "asap-query-clickhouse-http",
-            &["asap-query-engine", "asapdb-cli", "asap-data-plane-server", "asap-examples"],
+            &["asap-query-engine", "asapdb", "asap-data-plane-server", "asap-examples"],
             &[],
         ),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge asapdb-cli -> asapdb-server: \
+            "forbidden [dev-dependencies] edge asap-integration-tests -> asapdb: \
              nothing depends on a binary crate (bins/)"
                 .to_string(),
-            "forbidden [dev-dependencies] edge asap-integration-tests -> asapdb-server: \
-             nothing depends on a binary crate (bins/)"
-                .to_string(),
-            "forbidden [dependencies] edge asap-query-clickhouse-http -> asapdb-cli: \
+            "forbidden [dependencies] edge asap-query-clickhouse-http -> asapdb: \
              nothing depends on a binary crate (bins/)"
                 .to_string(),
             "forbidden [dependencies] edge asap-query-clickhouse-http -> asap-data-plane-server: \

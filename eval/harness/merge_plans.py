@@ -7,7 +7,8 @@ put side by side with their node ids offset. Nothing is shared between them
 by the merge. The data plane validates the result when it installs it.
 
 A plan file is `{"wire_version", "dag": {"nodes", "edges", "roots",
-"scalar_roots"}, "query_texts"}` (wire version 16 and later); query `i` is
+"scalar_roots"}, "query_texts"}` (wire version 16 and later), with
+"metric_signs" from wire version 20 on; query `i` is
 the scalar root keyed `i` when there is one, and otherwise the next entry of
 `roots`. Plans of any one wire version merge. A plan with any other
 top-level field (such as a later version's `free_variables`) is refused rather than
@@ -21,6 +22,9 @@ import sys
 
 # The top-level fields this script merges; a plan with others is refused.
 PLAN_FIELDS = {"wire_version", "dag", "query_texts"}
+# Added to them by wire version 20: one entry per scanned metric of known sign.
+SIGNS_FIELD = "metric_signs"
+SIGNS_WIRE_VERSION = 20
 
 # Operator fields and scalar-expression variants whose value names another
 # node: an id, or a list of ids (`children`, `levels`). A scalar expression's
@@ -56,14 +60,26 @@ def _shift_references(value, offset):
     return referenced
 
 
+def _merge_signs(plans):
+    """The plans' metric signs, one entry per metric, by name; the plans must
+    agree on a metric's sign."""
+    signs = {}
+    for plan in plans:
+        for entry in plan[SIGNS_FIELD]:
+            if signs.setdefault(entry["metric"], entry) != entry:
+                raise ValueError(f"plans with different signs of {entry['metric']}")
+    return [signs[metric] for metric in sorted(signs)]
+
+
 def merge(plans):
     if not plans:
         raise ValueError("no plans to merge")
     for plan in plans:
-        if set(plan) != PLAN_FIELDS:
+        fields = PLAN_FIELDS | ({SIGNS_FIELD} if plan["wire_version"] >= SIGNS_WIRE_VERSION else set())
+        if set(plan) != fields:
             raise ValueError(
-                f"plan fields {sorted(plan)}: only {sorted(PLAN_FIELDS)} are merged; "
-                f"merging would drop {sorted(set(plan) - PLAN_FIELDS)}"
+                f"plan fields {sorted(plan)}: only {sorted(fields)} are merged; "
+                f"merging would drop {sorted(set(plan) - fields)}"
             )
     versions = {plan["wire_version"] for plan in plans}
     if len(versions) != 1:
@@ -94,11 +110,14 @@ def merge(plans):
         query_texts += plan["query_texts"]
         if nodes:
             offset = max(node["id"] for node in nodes) + 1
-    return {
+    merged = {
         "wire_version": versions.pop(),
         "dag": {"nodes": nodes, "edges": edges, "roots": roots, "scalar_roots": scalar_roots},
         "query_texts": query_texts,
     }
+    if SIGNS_FIELD in plans[0]:
+        merged[SIGNS_FIELD] = _merge_signs(plans)
+    return merged
 
 
 if __name__ == "__main__":

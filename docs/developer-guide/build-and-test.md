@@ -23,7 +23,7 @@ cargo test --workspace --locked
 Run one crate's tests with `-p <package>`, for example
 `cargo test -p asap-storage-engine`. The executables' tests also check that the
 [CLI reference](../cli-reference/index.md) matches their flags;
-`UPDATE_CLI_REFERENCE=1 cargo test -p asapdb-server -p asapdb-cli --bins cli_reference`
+`UPDATE_CLI_REFERENCE=1 cargo test -p asapdb -p asap-data-plane-server cli_reference`
 rewrites its option tables.
 
 Each library crate's public API is snapshot in `public-api.txt`:

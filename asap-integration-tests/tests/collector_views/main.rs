@@ -121,9 +121,8 @@ fn query_time_ms() -> i64 {
     now - now.rem_euclid(10_000) - 20_000
 }
 
-fn no_forward(stream_start_ms: i64) -> EngineOptions {
+fn stream_from(stream_start_ms: i64) -> EngineOptions {
     EngineOptions {
-        no_forward: true,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(stream_start_ms),
@@ -133,19 +132,18 @@ fn no_forward(stream_start_ms: i64) -> EngineOptions {
     }
 }
 
-/// [`no_forward`]'s ingestion, storing no metric's raw samples: the
+/// [`stream_from`]'s ingestion, storing no metric's raw samples: the
 /// collector views' metric is read only by them.
 fn reading_no_raw_metric() -> IngestionOptions {
     IngestionOptions {
         raw_metrics: RawMetrics::Listed(BTreeSet::new()),
-        ..no_forward(0).ingestion
+        ..stream_from(0).ingestion
     }
 }
 
 fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
     let plan = serde_json::to_string(plan).unwrap();
-    let state =
-        Arc::new(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap());
+    let state = Arc::new(DataPlane::install(plan, options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -161,7 +159,7 @@ fn collector_options(plan: &InstallablePlan, node: usize) -> EngineOptions {
             ..CollectorViewOptions::default()
         },
         ingestion: reading_no_raw_metric(),
-        ..no_forward(0)
+        ..stream_from(0)
     }
 }
 
@@ -229,7 +227,7 @@ async fn built_here(plan: &InstallablePlan, time_ms: i64) -> Value {
 
 /// [`built_here`] with no sample in `(gap.0, gap.1]`: the feed stopped.
 async fn built_here_without(plan: &InstallablePlan, time_ms: i64, gap: (i64, i64)) -> Value {
-    let (app, _state) = data_plane(plan, no_forward(time_ms - RANGE_MS));
+    let (app, _state) = data_plane(plan, stream_from(time_ms - RANGE_MS));
     let timeseries = JOBS
         .iter()
         .map(|job| TimeSeries {
@@ -357,7 +355,7 @@ async fn queries_sharing_a_merge_of_collector_windows_compute_it_once() {
         format!("asap_collector_view_windows_total{{node_id=\"{node}\",outcome=\"committed\"}}");
     wait_for(&state, &committed, (RANGE_MS / width_ms) as f64).await;
 
-    let (reference_app, _reference) = data_plane(&plan, no_forward(time_ms - RANGE_MS));
+    let (reference_app, _reference) = data_plane(&plan, stream_from(time_ms - RANGE_MS));
     let timeseries = JOBS
         .iter()
         .map(|job| TimeSeries {
@@ -706,7 +704,7 @@ async fn windows_of_a_stopped_collector_close_by_the_clock() {
         },
         ingestion: reading_no_raw_metric(),
         clock: clock.clone(),
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let (app, _state) = data_plane(&plan, options);
     let states: Vec<State> = states(alpha, width_ms, at)
@@ -928,10 +926,10 @@ fn data_plane_with_views_file(
         clock: WallClock::manual(time_ms + 1_000),
         ..options
     };
-    let state = Arc::new(DataPlane::with_options(
+    let state = Arc::new(DataPlane::install(
         serde_json::to_string(plan).unwrap(),
-        "http://127.0.0.1:1".into(),
         options,
+        None,
     )?);
     Ok((router(state.clone()), state))
 }
@@ -1057,12 +1055,12 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
 /// Today's collector's capabilities, as `asap-collector --print-capabilities`
 /// prints them.
 fn collector_capabilities() -> Value {
-    // The data plane's copy, shared with asapdb-cli's tests.
+    // The data plane's copy, shared with asapdb's tests.
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/collector-capabilities.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// The collector-views file `asapdb-cli plan` writes for `plan` from the
+/// The collector-views file `asapdb plan` writes for `plan` from the
 /// collector's `capabilities` (the planner's source phase, then
 /// `CollectorViewsFile::new`), read back as the data plane reads it.
 fn views_file_for(plan: &InstallablePlan, capabilities: &Value) -> CollectorViewsFile {
@@ -1078,7 +1076,7 @@ fn views_file_for(plan: &InstallablePlan, capabilities: &Value) -> CollectorView
     serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap()
 }
 
-/// The collector-views file `asapdb-cli plan` writes for `plan` from
+/// The collector-views file `asapdb plan` writes for `plan` from
 /// today's collector's capabilities, read back as the data plane reads it.
 fn collector_views_file(plan: &InstallablePlan) -> CollectorViewsFile {
     views_file_for(plan, &collector_capabilities())
@@ -1223,9 +1221,9 @@ async fn the_collector_views_file_makes_the_chain_a_collector_view() {
             collector,
             ingestion: IngestionOptions {
                 raw_metrics: RawMetrics::of_views_file(&file),
-                ..no_forward(0).ingestion
+                ..stream_from(0).ingestion
             },
-            ..no_forward(0)
+            ..stream_from(0)
         },
     );
     let states = states(alpha, width_ms, time_ms);
@@ -1287,7 +1285,7 @@ fn the_file_reads_back_and_its_views_keep_their_keys() {
 }
 
 /// A collector-views file with two views of one match key is refused
-/// before `asapdb-cli plan` writes it, naming both nodes: the data plane
+/// before `asapdb plan` writes it, naming both nodes: the data plane
 /// could not tell their states apart. The second view is the plan's
 /// DDSketch chain and its `Scan` again under new node ids.
 #[test]
@@ -1340,10 +1338,10 @@ fn a_collector_views_file_of_another_plan_is_refused() {
             ..CollectorViewOptions::default()
         },
         ingestion: reading_no_raw_metric(),
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let plan = serde_json::to_string(&plan).unwrap();
-    let refused = DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options)
+    let refused = DataPlane::install(plan, options, None)
         .err()
         .expect("refused");
     assert!(
@@ -1587,7 +1585,7 @@ async fn windows_of_a_stopped_collector_close_after_the_declared_delay() {
         precompute_mode: PrecomputeMode::Push,
         collector: CollectorViewOptions::from(&file),
         clock: clock.clone(),
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let (app, _state) = data_plane(&plan, options);
     let states: Vec<State> = states(alpha, width_ms, at)
@@ -1838,7 +1836,7 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
     let (plan, views, width_ms, alpha) = plan_of_two_matchers();
     let time_ms = query_time_ms();
 
-    let (built, _built_state) = data_plane(&plan, no_forward(time_ms - RANGE_MS));
+    let (built, _built_state) = data_plane(&plan, stream_from(time_ms - RANGE_MS));
     let timeseries = JOBS
         .iter()
         .map(|job| TimeSeries {
@@ -1868,7 +1866,7 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
             views: views.iter().map(|(_, _, node)| *node).collect(),
             ..CollectorViewOptions::default()
         },
-        ..no_forward(0)
+        ..stream_from(0)
     };
     let (app, state) = data_plane(&plan, options);
     let all = states(alpha, width_ms, time_ms);
@@ -1901,11 +1899,11 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
 }
 
 /// With a collector-views file, its `promote_resource_attributes` is what
-/// the data plane promotes: the flag may repeat it (in any order), and a
-/// flag that differs refuses to start rather than label raw samples unlike
+/// the data plane promotes: the setting may repeat it (in any order), and a
+/// setting that differs refuses to start rather than label raw samples unlike
 /// the collector's states.
 #[test]
-fn the_promote_flag_must_equal_the_collector_views_file() {
+fn the_promote_setting_must_equal_the_collector_views_file() {
     let (plan, _, _, _) = plan();
     let promoted = [
         "deployment.environment".to_string(),
@@ -1913,29 +1911,29 @@ fn the_promote_flag_must_equal_the_collector_views_file() {
     ];
     let mut file = collector_views_file(&plan);
     file.promote_resource_attributes = promoted.to_vec();
-    let promotes = |flag: &[&str]| {
-        let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();
+    let promotes = |setting: &[&str]| {
+        let setting: Vec<String> = setting.iter().map(|name| name.to_string()).collect();
         asap_data_plane_server::collector_views_file::otlp_label_options(
-            asap_ingest_otlp::LabelOptions::from_flag(&flag),
+            asap_ingest_otlp::LabelOptions::from_setting(&setting),
             &file,
         )
     };
-    for flag in [&[][..], &["host.name", "deployment.environment"]] {
+    for setting in [&[][..], &["host.name", "deployment.environment"]] {
         assert_eq!(
-            promotes(flag).unwrap().promote_resource_attributes,
+            promotes(setting).unwrap().promote_resource_attributes,
             promoted,
-            "{flag:?}"
+            "{setting:?}"
         );
     }
-    for flag in [
+    for setting in [
         &["host.name"][..],
         &["deployment.environment", "host.name", "k8s.pod.name"],
     ] {
-        let error = promotes(flag).unwrap_err().to_string();
+        let error = promotes(setting).unwrap_err().to_string();
         assert!(
-            error.contains("--otlp-promote-resource-attributes")
+            error.contains("promote_resource_attributes")
                 && error.contains("promote_resource_attributes"),
-            "{flag:?}: {error}"
+            "{setting:?}: {error}"
         );
     }
 }

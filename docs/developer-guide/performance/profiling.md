@@ -5,11 +5,11 @@ Find where the time goes: in the server, per component, and in the planner.
 ## Flamegraphs of a running server
 
 `crates/benchmarks/scripts/profile.sh [SECONDS] [OUTPUT.svg]` records a CPU
-profile of a running `asapdb-server` and writes a flamegraph. Build with
+profile of a running `asapdb serve` and writes a flamegraph. Build with
 symbols first:
 
 ```sh
-CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p asapdb-server
+CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p asapdb
 crates/benchmarks/scripts/profile.sh 30 server.svg
 ```
 

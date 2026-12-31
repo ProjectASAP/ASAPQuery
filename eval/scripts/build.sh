@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the paced feeder (with campaign/paced-feeder-realistic.diff applied, for
-# FEEDER_VALUES=realistic), this repository's asapdb-server and asapdb-cli, and
+# FEEDER_VALUES=realistic), this repository's asapdb, and
 # optionally ASAPQuery's query engine, and install the binaries into $BIN_DIR.
 #   ASAPQ_BENCH, BIN_DIR   required (see eval/README.md)
 #   ASAP_PLANNER_DIR       optional: also build the Planner's random-workload example
@@ -20,8 +20,10 @@ else
 fi
 (cd "$FEEDER/paced-feeder" && cargo build --release)
 install -m 0755 "$CARGO_TARGET_DIR/release/paced_feeder" "$BIN_DIR/"
-(cd "$ASAPQ_BENCH/backend" && cargo build --release -p asapdb-cli -p asapdb-server)
-install -m 0755 "$CARGO_TARGET_DIR/release/asapdb-server" "$CARGO_TARGET_DIR/release/asapdb-cli" "$BIN_DIR/"
+# The name the campaign jobs and build_backend.sh use.
+install -m 0755 "$CARGO_TARGET_DIR/release/paced_feeder" "$BIN_DIR/paced_feeder_realistic"
+(cd "$ASAPQ_BENCH/backend" && cargo build --release -p asapdb)
+install -m 0755 "$CARGO_TARGET_DIR/release/asapdb" "$BIN_DIR/"
 if [ "${ASAPQUERY_ENGINE:-0}" = 1 ]; then
   (cd "$ASAPQ_BENCH/ASAPQuery" && cargo build --release -p query_engine_rust --bin query_engine_rust)
   install -m 0755 "$CARGO_TARGET_DIR/release/query_engine_rust" "$BIN_DIR/"

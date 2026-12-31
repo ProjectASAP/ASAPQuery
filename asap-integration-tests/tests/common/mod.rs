@@ -228,10 +228,9 @@ pub fn one_query_plan_json(query: &str, series: usize, extra: Value) -> String {
 /// refreshes every window: no allowed lateness, the producers' stream
 /// starting at 0, and the clock stopped (`WallClock::stopped`).
 #[allow(dead_code)]
-pub fn no_forward_options() -> EngineOptions {
+pub fn test_options() -> EngineOptions {
     EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),

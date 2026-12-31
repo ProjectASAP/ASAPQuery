@@ -1,7 +1,7 @@
 #!/bin/bash
 # Host-side live run of the final query workload (demo48 at 2,800 series: 21 queries, 19 planned and
 # 2 VictoriaMetrics-only; 4 feeder shards; 4 query users), as the final campaign prepared it (its plan,
-# feeder tables and manifest, unchanged), on backend 24342eab, with equal and larger engine limits
+# feeder tables and manifest, unchanged), with equal and larger engine limits
 # than chain_d48.sh (where VictoriaMetrics could not keep up at 12 cores):
 #   ASAP             cpuset 0-9,28-37   (20 vCPUs, SMT siblings together), cpu.max 20 cores
 #   VictoriaMetrics  cpuset 10-19,38-47 (20 vCPUs),                        cpu.max 20 cores
@@ -10,13 +10,15 @@
 #                    containers 24-27,52-55
 # ASAP precomputes with 20 threads. The run has no fixed end. The previous run's data is moved
 # aside, not deleted. Screenshots after 10 min, 1 h, 3 h (every accuracy check has started) and 6 h.
-: "${ASAPQ_BENCH:?set ASAPQ_BENCH}" "${BENCH_ROOT:?set BENCH_ROOT}"
+# LIVE_COMMIT: the AsapDB commit to run, installed by campaign/build_backend.sh. The recorded run used
+# backend 24342eab, of the repository before AsapDB; its executables do not take these settings.
+: "${ASAPQ_BENCH:?set ASAPQ_BENCH}" "${BENCH_ROOT:?set BENCH_ROOT}" "${LIVE_COMMIT:?set LIVE_COMMIT}"
 set -u
 cd $ASAPQ_BENCH || exit 1
-[ -x $BENCH_ROOT/bin-live-2434-d48/data_plane ] || { echo "no $BENCH_ROOT/bin-live-2434-d48/data_plane"; exit 1; }
+[ -x $BENCH_ROOT/campaign-bin-$LIVE_COMMIT/asapdb ] || { echo "no $BENCH_ROOT/campaign-bin-$LIVE_COMMIT/asapdb"; exit 1; }
 [ -f demo/live/prep-demo48-s2800/backend/plan.json ] || { echo "no demo/live/prep-demo48-s2800"; exit 1; }
-export BIN_DIR=$BENCH_ROOT/bin-live-2434-d48 SERIES=2800 WORKLOAD=demo48 \
-       DATA_PLANE_ARGS="--precompute-threads 20 --view-cache-max-bytes 0" LIMITS=1 START_LOAD_USERS=4 \
+export BIN_DIR=$BENCH_ROOT/campaign-bin-$LIVE_COMMIT SERIES=2800 WORKLOAD=demo48 \
+       DATA_PLANE_ARGS="--set threads.precompute=20 --set storage.view_cache_max_bytes=0" LIMITS=1 START_LOAD_USERS=4 \
        ASAP_CPUS=0-9,28-37 VM_CPUS=10-19,38-47 REF_CPUS=20-23,48-51 AUX_CPUS=24-27,52-55 \
        LIMIT_CORES=20 LIMIT_MEMORY_BYTES=$((96 * 1024 * 1024 * 1024)) LIMIT_DISK_BYTES=214748364800 \
        INGEST_GAUGE=data INGEST_SERIES_QUERY='max_over_time(data[30m])' INGEST_COUNT_QUERY=
