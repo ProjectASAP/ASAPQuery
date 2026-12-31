@@ -1,0 +1,36 @@
+{
+  "query_workload": {
+    "language": "promql",
+    "repeating_queries": [
+      {
+        "query": "sum by (job) (rate(http_requests_total[1m]))",
+        "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.0, "failure_probability": 0.0}},
+        "predictability": {"predictable": {"known_at": null}}
+      },
+      {
+        "query": "histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[1m])))",
+        "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.0, "failure_probability": 0.0}},
+        "predictability": {"predictable": {"known_at": null}}
+      }
+    ]
+  },
+  "data_workload": {
+    "arrival": {"ingesting": {"rows_per_second": 260.0}},
+    "sources": {
+      "http_requests_total": {
+        "series_count": 20,
+        "sample_interval": 1000,
+        "metric_type": "counter",
+        "distinct_values_per_label": {"job": 4}
+      },
+      "http_request_duration_seconds_bucket": {
+        "series_count": 240,
+        "sample_interval": 1000,
+        "metric_type": "histogram",
+        "distinct_values_per_label": {"job": 4, "le": 12}
+      }
+    }
+  }
+}

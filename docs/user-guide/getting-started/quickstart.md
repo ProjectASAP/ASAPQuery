@@ -21,18 +21,21 @@ you cloned. If you installed it with Docker, see
 ## Look at the workload
 
 This page uses an
-[example workload](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/planner-layering-example1.json)
-about web requests. It lists two PromQL queries:
+[example workload](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/user-guide/quickstart-workload.json)
+about a website. It lists two PromQL queries:
 
-| Query | What it answers | Accuracy |
-|---|---|---|
-| `sum by (job) (rate(http_requests_total[1m]))` | How many requests per second did each job get over the last minute? | Exact |
-| `topk by (job) (10, sum_over_time(http_requests_total[1m]))` | Which 10 request counters in each job had the highest totals over the last minute? | May be off by up to 1% |
+| Query | What it answers |
+|---|---|
+| `sum by (job) (rate(http_requests_total[1m]))` | How many requests per second did each job get over the last minute? |
+| `histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[1m])))` | Within how many seconds did 99% of each job's requests finish over the last minute? |
+
+A workload also says how accurate each answer must be. This one asks for exact
+results.
 
 ## Start AsapDB
 
 ```sh
-asapdb serve --workload docs/examples/planner-layering-example1.json
+asapdb serve --workload docs/examples/user-guide/quickstart-workload.json
 ```
 
 Leave it running. AsapDB takes a moment to get ready. Open a second terminal and
@@ -53,7 +56,7 @@ In the second terminal, run:
 asapdb datagen
 ```
 
-This sends made-up web request counts to AsapDB until you stop it. Leave it running
+This sends made-up request counts and response times to AsapDB until you stop it. Leave it running
 for about 90 seconds before you continue: the queries cover a full minute of data,
 and AsapDB waits a little longer in case some data arrives late.
 
@@ -73,6 +76,14 @@ answered by: the plan
 
 This means that AsapDB answered the query itself. If you get an error instead, there
 is not enough data yet. Wait a few seconds and try again.
+
+Now ask for the response times:
+
+```sh
+asapdb query --query-string 'histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[1m])))'
+```
+
+The answer is in seconds.
 
 ## Try a query that is not in the workload
 

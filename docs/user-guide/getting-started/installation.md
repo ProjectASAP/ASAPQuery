@@ -28,7 +28,7 @@ To follow the [first quickstart](quickstart.md) with Docker, start AsapDB like t
 
 ```sh
 docker run --rm --name asapdb -p 8088:8088 \
-  -v "$PWD/docs/examples/planner-layering-example1.json:/workload.json:ro" \
+  -v "$PWD/docs/examples/user-guide/quickstart-workload.json:/workload.json:ro" \
   asapdb serve --workload /workload.json
 ```
 
