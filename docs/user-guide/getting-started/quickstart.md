@@ -13,41 +13,43 @@ A guide to writing your own workload is coming ([Writing a workload](../workload
 
 ## Start AsapDB
 
-Build both executables from source (Rust stable, from the repository root):
+Build the `asapdb` executable from source (Rust stable, from the repository
+root):
 
 ```sh
-cargo build --release -p asapdb-server -p asapdb-cli
+cargo build --release -p asapdb
 ```
 
-They land in `target/release/`: `asapdb-cli` plans a workload, and
-`asapdb-server` serves the plan. Or run both with Docker, which plans
-Example 1 and serves it on port 8088, and skip to [Send sample data](#send-sample-data):
+It lands in `target/release/`. Or run it with Docker, which serves Example 1
+on port 8088, and skip to [Send sample data](#send-sample-data):
 
 ```sh
-docker compose -f deployment/docker-compose.yml up --build
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" docker compose -f deployment/docker-compose.yml up --build
 ```
+
+The container runs standalone, like the server below: it refuses queries that
+are not in the workload. To have your own database answer them, see
+[Drop-in quickstart](drop-in-quickstart.md#with-docker).
 
 ## Apply the example workload
 
-Plan the workload once. `asapdb-cli` asks ASAPPlanner for the cheapest plan
-this backend can run within each query's accuracy target, and writes it:
+Start a server for the workload:
 
 ```sh
-target/release/asapdb-cli plan \
-  --workload docs/examples/planner-layering-example1.json --out plan.json
+target/release/asapdb serve \
+  --workload docs/examples/planner-layering-example1.json
 ```
 
-Serve the plan. The server listens on `0.0.0.0:8088`; queries the plan
-does not cover are forwarded to `--prometheus-url`:
+The server listens on `0.0.0.0:8088`. It asks ASAPPlanner for the cheapest
+plan it can run within each query's accuracy target, then accepts data. In
+another terminal, `status` prints `running` once the plan is ready:
 
 ```sh
-target/release/asapdb-server --plan plan.json \
-  --workload docs/examples/planner-layering-example1.json \
-  --prometheus-url http://localhost:9090
+target/release/asapdb status
 ```
 
-`--workload` lets the server check each sample's sign against what the
-workload declares ([Load data](../load-data.md#sign-checks)).
+The server keeps its files, including the plan, in `asapdb-data` in the
+working directory.
 
 ## Send sample data
 
@@ -65,21 +67,21 @@ With your own data, point Prometheus `remote_write` at
 ## Run a query
 
 ```sh
-curl -sG -i http://localhost:8088/api/v1/query \
-  --data-urlencode 'query=sum by (job) (rate(http_requests_total[1m]))'
+target/release/asapdb query \
+  --query-string 'sum by (job) (rate(http_requests_total[1m]))'
 ```
 
-The `x-asap-execution: plan` header says the plan answered it; a query the
-plan does not cover carries `x-asap-execution: forwarded`. The first
-window each refresh group sees is skipped (it may have started before the
-server), and a window closes `--allowed-lateness-ms` (15 s) after a later
+`answered by AsapDB` says that AsapDB answered it from the plan. A query the plan does not
+cover is refused, since no existing database is set to answer it. AsapDB skips the first
+window of each view (it may have started before the
+server), and a window closes 15 s after a later
 sample passes its end, so the first answers arrive at least one window
-plus 15 s after samples start; until then the query is forwarded. The answer is a
-plain Prometheus response: it carries no error bound. The bound is the
+plus 15 s after samples start; until then the query is refused. The answer carries no error bound. The bound is the
 accuracy target the workload set for the query, which the plan meets
 ([Accuracy targets](../concepts/accuracy-targets.md)).
 
-A range query over the last minute, one step every 10 s (Example 1's plan
+The server speaks the Prometheus query API, so `curl` works too; its
+`x-asap-execution` response header says who answered. A range query over the last minute, one step every 10 s (Example 1's plan
 keeps about a minute of history):
 
 ```sh
@@ -89,12 +91,15 @@ curl -sG http://localhost:8088/api/v1/query_range \
   --data-urlencode "end=$(date +%s)" --data-urlencode 'step=10'
 ```
 
-To use it from Grafana, add `http://localhost:8088` as a Prometheus data
+To use AsapDB from Grafana, add `http://localhost:8088` as a Prometheus data
 source.
 
 ## Next steps
 
 - See how the engines run the plan:
-  `target/release/asapdb-cli parallelism --plan plan.json --format html --out parallelism.html`.
+  `target/release/asapdb explain --plan asapdb-data/plan.json --format html --out explain.html`.
+- See what a workload's plan keeps and costs, without a server:
+  `target/release/asapdb plan --workload docs/examples/planner-layering-example1.json`.
+- Change the server's settings ([Configuration](../operate/configuration.md)).
 - Watch the server's own measurements on `/metrics` ([Monitoring](../operate/monitoring.md)).
 - Run AsapDB in front of Prometheus ([Drop-in quickstart](drop-in-quickstart.md)).

@@ -18,16 +18,20 @@ use axum::Router;
 use crate::{Decoder, Limits, RemoteWriteError};
 
 /// What `/api/v1/write` needs: the installed ingest engine, the request
-/// limits, and in forward mode the raw store's forwarder.
+/// limits, and what writes the accepted requests to the existing database, if
+/// anything.
 struct WriteState {
     ingest: InstalledPrecompute,
     limits: Limits,
     raw_forward: Option<Arc<RawForwarder>>,
 }
 
+/// Where a sender posts Prometheus Remote Write requests.
+pub const WRITE_PATH: &str = "/api/v1/write";
+
 /// `POST /api/v1/write` over `ingest`, bodies over
-/// `limits.max_compressed_bytes` refused with 413. With `raw_forward`
-/// (forward mode), each accepted body is also delivered to the raw store.
+/// `limits.max_compressed_bytes` refused with 413. With `raw_forward`,
+/// each accepted body is also written to the existing database.
 pub fn router(
     ingest: InstalledPrecompute,
     limits: Limits,
@@ -42,7 +46,7 @@ pub fn router(
         raw_forward,
     });
     Router::new()
-        .route("/api/v1/write", post(write).layer(body_limit))
+        .route(WRITE_PATH, post(write).layer(body_limit))
         .with_state(state)
 }
 
@@ -65,15 +69,15 @@ async fn write(State(state): State<Arc<WriteState>>, body: Bytes) -> Response {
             if samples.is_empty() {
                 return StatusCode::NO_CONTENT.into_response();
             }
-            // Forward mode: room in the raw store's queue first, so a refused
-            // request reaches neither store and a retry duplicates nothing.
+            // Room in the existing database's queue first, so a refused
+            // request reaches neither database and a retry duplicates nothing.
             let reservation = match &state.raw_forward {
                 Some(forwarder) => match forwarder.reserve(body.len() as u64) {
                     Some(reservation) => Some(reservation),
                     None => {
                         return (
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "the raw store's forward queue is full",
+                            "the queue of writes to the existing database is full",
                         )
                             .into_response()
                     }
@@ -84,7 +88,7 @@ async fn write(State(state): State<Arc<WriteState>>, body: Bytes) -> Response {
                 Ok(violations) => violations,
                 Err(error) => return refusal(error, "Remote Write").into_response(),
             };
-            // The raw store gets the whole body, refused samples too, so
+            // The existing database gets the whole body, refused samples too, so
             // forwarded answers read them: it assumes no sign, and the
             // sender does not retry a 400, so dropping the body would lose
             // its other samples.

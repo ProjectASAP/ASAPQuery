@@ -13,6 +13,7 @@ pub asap_self_instrumentation::Gauges::persist_backlog: u64
 pub asap_self_instrumentation::Gauges::persist_backlog_bytes: u64
 pub asap_self_instrumentation::Gauges::precompute_backlog: u64
 pub asap_self_instrumentation::Gauges::queries: &'a [(alloc::string::String, asap_self_instrumentation::QueryMetrics)]
+pub asap_self_instrumentation::Gauges::query_raw_reads: &'a asap_self_instrumentation::RawReadCounts
 pub asap_self_instrumentation::Gauges::query_time_results: asap_self_instrumentation::QueryTimeResultCounts
 pub asap_self_instrumentation::Gauges::result_cache: core::option::Option<asap_self_instrumentation::ResultCacheCounts>
 pub asap_self_instrumentation::Gauges::samples_queued: u64
@@ -35,9 +36,13 @@ pub struct asap_self_instrumentation::Latency
 impl asap_self_instrumentation::Latency
 pub fn asap_self_instrumentation::Latency::observe(&self, f64)
 pub fn asap_self_instrumentation::Latency::render(&self, &mut alloc::string::String, &str, &str)
+pub struct asap_self_instrumentation::LogLimiter
+impl asap_self_instrumentation::LogLimiter
+pub fn asap_self_instrumentation::LogLimiter::suppressed_if_due(&mut self) -> core::option::Option<u64>
 pub struct asap_self_instrumentation::Metrics
 pub asap_self_instrumentation::Metrics::append: asap_self_instrumentation::PhaseStats
 pub asap_self_instrumentation::Metrics::collector_states: asap_self_instrumentation::CollectorStateMetrics
+pub asap_self_instrumentation::Metrics::ingestion_raw_reads: alloc::rcs::arc::Arc<asap_self_instrumentation::RawReadCounts>
 pub asap_self_instrumentation::Metrics::otlp_decode: asap_self_instrumentation::PhaseStats
 pub asap_self_instrumentation::Metrics::otlp_rejected_points: core::sync::atomic::AtomicU64
 pub asap_self_instrumentation::Metrics::precompute: alloc::vec::Vec<(alloc::string::String, asap_self_instrumentation::PhaseStats)>
@@ -62,6 +67,10 @@ pub asap_self_instrumentation::Metrics::view_windows_not_persisted: core::sync::
 pub asap_self_instrumentation::Metrics::watermark_ms: core::sync::atomic::AtomicI64
 impl asap_self_instrumentation::Metrics
 pub fn asap_self_instrumentation::Metrics::new(&[(i64, alloc::vec::Vec<alloc::string::String>)]) -> Self
+pub struct asap_self_instrumentation::OutageLog
+impl asap_self_instrumentation::OutageLog
+pub fn asap_self_instrumentation::OutageLog::failed(&self, impl core::ops::function::FnOnce())
+pub fn asap_self_instrumentation::OutageLog::worked(&self, impl core::ops::function::FnOnce())
 pub struct asap_self_instrumentation::PhaseStats
 impl asap_self_instrumentation::PhaseStats
 pub fn asap_self_instrumentation::PhaseStats::record(&self, asap_self_instrumentation::Timer) -> f64
@@ -92,6 +101,10 @@ pub asap_self_instrumentation::QueryTimeResultCounts::bytes: u64
 pub asap_self_instrumentation::QueryTimeResultCounts::computes: u64
 pub asap_self_instrumentation::QueryTimeResultCounts::hits: u64
 pub asap_self_instrumentation::QueryTimeResultCounts::results: u64
+pub struct asap_self_instrumentation::RawReadCounts
+pub asap_self_instrumentation::RawReadCounts::reads: core::sync::atomic::AtomicU64
+pub asap_self_instrumentation::RawReadCounts::rows_in_time_range: core::sync::atomic::AtomicU64
+pub asap_self_instrumentation::RawReadCounts::rows_returned: core::sync::atomic::AtomicU64
 pub struct asap_self_instrumentation::ResultCacheCounts
 pub asap_self_instrumentation::ResultCacheCounts::bytes: u64
 pub asap_self_instrumentation::ResultCacheCounts::entries: u64

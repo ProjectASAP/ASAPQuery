@@ -70,7 +70,6 @@ fn data_plane(plan: &str, view_dir: Option<std::path::PathBuf>) -> Router {
     let tiered = view_dir.is_some();
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         result_cache: false,
         run_memory_limit_bytes: 32 << 20,
         view_dir,
@@ -83,9 +82,7 @@ fn data_plane(plan: &str, view_dir: Option<std::path::PathBuf>) -> Router {
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.into(), options, None).unwrap());
     router(state)
 }
 

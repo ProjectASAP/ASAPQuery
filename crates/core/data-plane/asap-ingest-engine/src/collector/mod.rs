@@ -42,7 +42,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use asap_collector_contract::exact_state::{frame_exact_state, unframe_exact_state};
 use asap_collector_contract::view_match::{distinct_match_keys, ViewMatchKey};
@@ -61,6 +60,7 @@ use asap_storage_engine::Asapv1Decoder;
 use asap_storage_engine::{ColumnKind, Series, MAX_TIME_MS};
 
 use crate::ingestion::{ClosedWindow, Computed, DagIndex, Ingestion, Precompute};
+use asap_self_instrumentation::LogLimiter;
 
 mod staging;
 mod view_metrics;
@@ -285,12 +285,9 @@ pub(crate) struct CollectorViews {
     /// How far past the wall clock a state's window end may be before the
     /// state is rejected (the ingestion's `max_future_ms`).
     max_future_ms: i64,
-    /// When each (view, reason) rejection was last logged.
-    logged: Mutex<HashMap<(Option<PhysicalASAPNodeId>, &'static str), Instant>>,
+    /// Limits how often each (view, reason) rejection is logged.
+    logged: Mutex<HashMap<(Option<PhysicalASAPNodeId>, &'static str), LogLimiter>>,
 }
-
-/// How often a rejection of one view and reason is logged.
-const LOG_INTERVAL: Duration = Duration::from_secs(60);
 
 impl CollectorViews {
     /// The collector views of `dag`: the views of `ingestion`'s collector
@@ -619,15 +616,13 @@ impl CollectorViews {
         detail: &dyn Fn() -> String,
     ) {
         let mut logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        if logged
-            .get(&(view, reason))
-            .is_some_and(|last| now.duration_since(*last) < LOG_INTERVAL)
+        if let Some(suppressed) = logged
+            .entry((view, reason))
+            .or_default()
+            .suppressed_if_due()
         {
-            return;
+            tracing::warn!(?view, reason, detail = %detail(), suppressed, "collector states rejected");
         }
-        logged.insert((view, reason), now);
-        tracing::warn!(?view, reason, detail = %detail(), "collector states rejected");
     }
 
     /// The view collector view group `group` builds.

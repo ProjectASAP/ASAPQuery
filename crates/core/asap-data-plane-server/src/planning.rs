@@ -10,9 +10,13 @@
 
 use std::path::Path;
 
+mod summary;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+pub use summary::plan_summary;
+
+use anyhow::Context;
 use asap_executor::planner::ir::schema::{DataType, Field, Schema};
 use asap_executor::planner::workload::QueryLanguage;
 pub use asap_installed_plan::backend_capabilities;
@@ -24,7 +28,7 @@ use asap_planner::{
 
 /// What the backend gives the Planner about its deployment. The Planner
 /// selects; these only say what can run and what it costs.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct DeploymentInputs {
     /// What the data plane can execute and keep (Stages 1–3).
     pub deployment_capabilities: DeploymentCapabilities,
@@ -42,7 +46,7 @@ pub struct DeploymentInputs {
 /// sample, with its time, its `value` (`Float64`) and the label columns'
 /// values (`Utf8`, empty where a series lacks the label), as ASAPQuery's
 /// SQL schema declares a table (time, value and metadata columns).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SqlTable {
     pub name: String,
@@ -142,6 +146,13 @@ fn write_json(value: &impl serde::Serialize, path: &Path) -> Result<(), PlanErro
     })
 }
 
+/// The JSON file at `path`, parsed as a `T`.
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
 /// Reads a plan written by [`save_plan`] and checks that it is valid and
 /// that the Planner's executor compiles it.
 pub fn load_plan(path: &Path) -> Result<InstallablePlan, PlanError> {
@@ -149,8 +160,12 @@ pub fn load_plan(path: &Path) -> Result<InstallablePlan, PlanError> {
         path: path.display().to_string(),
         message,
     };
-    let text = std::fs::read_to_string(path).map_err(|e| file_error(e.to_string()))?;
-    let plan = InstallablePlan::from_json(&text)?;
+    parse_plan(&std::fs::read_to_string(path).map_err(|e| file_error(e.to_string()))?)
+}
+
+/// The plan in a plan file's `text`, checked as [`load_plan`] says.
+pub(crate) fn parse_plan(text: &str) -> Result<InstallablePlan, PlanError> {
+    let plan = InstallablePlan::from_json(text)?;
     plan.validate()?;
     asap_planner::check_plan_compiles(&plan).map_err(PlanError::NotExecutable)?;
     Ok(plan)

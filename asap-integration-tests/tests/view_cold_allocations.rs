@@ -90,13 +90,12 @@ fn data_plane(
 ) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         result_cache: false,
         view_dir,
         // Tiered: nothing cached, every window read from its (sealed,
         // mapped) segment; one window per segment.
         view_cache_max_bytes: tiered.then_some(0),
-        view_cache_idle_ms: (!tiered).then_some(0),
+        view_cache_retention_period_ms: (!tiered).then_some(0),
         view_segment_ms: if tiered {
             10_000
         } else {
@@ -109,9 +108,7 @@ fn data_plane(
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.into(), options, None).unwrap());
     (router(state.clone()), state)
 }
 

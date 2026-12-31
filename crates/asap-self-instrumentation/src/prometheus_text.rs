@@ -4,7 +4,7 @@
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{thread_cpu_seconds, Metrics, PhaseStats, QueryMetrics, WindowLatency};
+use crate::{thread_cpu_seconds, Metrics, PhaseStats, QueryMetrics, RawReadCounts, WindowLatency};
 
 /// What `/metrics` reports beside [`Metrics`], read by the caller from the
 /// engines and stores.
@@ -19,6 +19,8 @@ pub struct Gauges<'a> {
     pub now_ms: i64,
     /// Each planned query's measurements, by query text, sorted.
     pub queries: &'a [(String, QueryMetrics)],
+    /// Rows of the query runs' raw reads.
+    pub query_raw_reads: &'a RawReadCounts,
     pub query_time_results: QueryTimeResultCounts,
     /// `None` when the result cache is off.
     pub result_cache: Option<ResultCacheCounts>,
@@ -285,6 +287,28 @@ pub fn render_metrics(metrics: &Metrics, gauges: &Gauges) -> String {
         "Raw-data panes held, over every metric.",
         load(&metrics.raw_data_panes),
     );
+    for (runs, counts) in [
+        ("query", gauges.query_raw_reads),
+        ("ingestion", &*metrics.ingestion_raw_reads),
+    ] {
+        for (name, help, value) in [
+            ("raw_reads_total", "Raw reads of the runs.", &counts.reads),
+            (
+                "raw_read_rows_in_time_range_total",
+                "Rows of the runs' raw reads in their time ranges, before the store selected series by the Scans' label predicates.",
+                &counts.rows_in_time_range,
+            ),
+            (
+                "raw_read_rows_returned_total",
+                "Rows the runs' raw reads returned, after the store selected series by the Scans' label predicates.",
+                &counts.rows_returned,
+            ),
+        ] {
+            let name = format!("asap_{runs}_{name}");
+            family(&mut out, &name, "counter", help);
+            let _ = writeln!(out, "{name} {}", load(value));
+        }
+    }
     gauge(
         &mut out,
         "asap_view_bytes",
@@ -375,7 +399,7 @@ pub fn render_metrics(metrics: &Metrics, gauges: &Gauges) -> String {
         ),
         (
             "asap_view_persist_over_bound_total",
-            "Windows queued for the view files while the queue held more than --max-persist-backlog-bytes (the data plane does not wait for its disk).",
+            "Windows queued for the view files while the queue held more than 256 MiB (the data plane does not wait for its disk).",
             load(&metrics.view_persist_over_bound),
         ),
         (
@@ -579,10 +603,17 @@ mod tests {
         metrics.append.record(Timer::start());
         let queries = [("sum(x)".to_string(), QueryMetrics::default())];
         queries[0].1.latency.observe(0.003);
+        let query_raw_reads = RawReadCounts::default();
+        query_raw_reads.rows_returned.store(7, Ordering::Relaxed);
+        metrics
+            .ingestion_raw_reads
+            .rows_in_time_range
+            .store(9, Ordering::Relaxed);
         let text = render_metrics(
             &metrics,
             &Gauges {
                 queries: &queries,
+                query_raw_reads: &query_raw_reads,
                 ingestion: IngestionCounts::default(),
                 samples_queued: 0,
                 precompute_backlog: 2,
@@ -604,6 +635,8 @@ mod tests {
         ));
         assert!(text.contains("asap_query_latency_seconds_bucket{query=\"sum(x)\",le=\"0.005\"} 1"));
         assert!(text.contains("asap_precompute_backlog_windows 2"));
+        assert!(text.contains("asap_query_raw_read_rows_returned_total 7"));
+        assert!(text.contains("asap_ingestion_raw_read_rows_in_time_range_total 9"));
         assert!(text.contains("asap_thread_cpu_seconds_total{thread="));
     }
 }

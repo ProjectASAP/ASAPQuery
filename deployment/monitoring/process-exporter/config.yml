@@ -4,8 +4,8 @@
 # are not counted. A run can add its own groups in front
 # (PROCESS_EXPORTER_CONFIG names that file; see docker-compose.yml).
 process_names:
-  - name: asapdb-server
-    comm: [asapdb-server]
+  - name: asapdb
+    comm: [asapdb]
   - name: victoria-metrics
     cmdline: ['victoria-metrics.*-httpListenAddr=127\.0\.0\.1:195']
   - name: prometheus-reference

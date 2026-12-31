@@ -16,7 +16,7 @@ use asap_ingest_prometheus_remote_write::{Limits, RemoteWriteError, KEPT_DECOMPR
 
 mod routes;
 
-pub use routes::{decode_samples, router};
+pub use routes::{decode_samples, router, IMPORT_PATH};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum VictoriaMetricsRemoteWriteError {

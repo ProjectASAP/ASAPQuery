@@ -29,11 +29,9 @@ fn plan_json() -> String {
 fn data_plane() -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         view_dir: None,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     (router(state.clone()), state)
 }
 

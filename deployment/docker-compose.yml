@@ -1,31 +1,33 @@
-# Plan a workload once with asapdb-cli, then serve the plan with
-# asapdb-server on port 8088 (Remote Write on /api/v1/write, the Prometheus
-# query API on /api/v1/query[_range]). Run from this directory:
+# Serve a workload with asapdb on port 8088 (Remote Write on /api/v1/write,
+# the Prometheus query API on /api/v1/query[_range]). The server plans the
+# workload at its first start and reuses the plan while the workload does not
+# change. Run from this directory:
 #
-#   docker compose up --build
-#   WORKLOAD=/path/to/workload.json PROMETHEUS_URL=http://prometheus:9090 docker compose up
+#   ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" docker compose up --build
+#   WORKLOAD=/path/to/workload.json docker compose up
+#   docker compose exec asapdb asapdb status
 #   docker compose down -v
 #
 # WORKLOAD defaults to the planner-layering Example 1 in docs/examples.
-# PROMETHEUS_URL answers the queries the plan does not; the default is a
-# Prometheus on the Docker host.
+# The queries the plan does not answer are refused, unless
+# EXISTING_DATABASE puts AsapDB in front of a database, here a Prometheus on the
+# Docker host that already gets the samples:
+#
+#   EXISTING_DATABASE='{type: prometheus, url: "http://host.docker.internal:9090", ingest_through: existing_database}' docker compose up
 services:
-  plan:
+  asapdb:
     build:
       context: ..
       dockerfile: deployment/Dockerfile
+      args:
+        # Part of the version: a server plans again when it changed.
+        ASAPDB_COMMIT: ${ASAPDB_COMMIT:-}
     image: asapdb
-    command: ["asapdb-cli", "plan", "--workload", "/workload.json", "--out", "/data/plan.json"]
-    volumes:
-      - ${WORKLOAD:-../docs/examples/planner-layering-example1.json}:/workload.json:ro
-      - data:/data
-
-  data-plane:
-    image: asapdb
-    depends_on:
-      plan:
-        condition: service_completed_successfully
-    command: ["asapdb-server", "--plan", "/data/plan.json", "--workload", "/workload.json", "--listen", "0.0.0.0:8088", "--prometheus-url", "${PROMETHEUS_URL:-http://host.docker.internal:9090}"]
+    command:
+      - serve
+      - --workload=/workload.json
+      - --data-dir=/data
+      - "--set=existing_database=${EXISTING_DATABASE:-}"
     ports:
       - "${DATA_PLANE_PORT:-8088}:8088"
     extra_hosts:

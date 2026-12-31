@@ -10,7 +10,7 @@
 //!
 //! Each workload is planned by the control plane twice, for a deployment
 //! that keeps raw samples and for one that does not. The data plane
-//! installs the plan with `--no-forward`, takes the samples by Remote
+//! installs the plan without an existing database, takes the samples by Remote
 //! Write, closes the windows with the event-time barrier and answers each
 //! query over HTTP. The reference runs the same plan in process as the
 //! Planner's runtime tests do: every raw sample in an `InMemoryDataStore`,
@@ -41,6 +41,7 @@ use asap_executor::physical_planner::compile;
 use asap_executor::planner::ir::operator::Source;
 use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
+use asap_executor::planner::workload::bounds::source_name;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
 use asap_executor::values::Value;
@@ -49,7 +50,6 @@ use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
-use asap_storage_engine::stored_metric;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
@@ -122,7 +122,8 @@ fn reach_back_ms(plan: &InstallablePlan) -> i64 {
 
 /// `SERIES` series of each scanned metric, every 10 s from `start_ms`
 /// (exclusive) through the evaluation: a counter (`*_total`) grows, any
-/// other metric takes pseudo-random values, some negative.
+/// other metric takes pseudo-random values, some negative unless the plan
+/// relies on none being.
 fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
     let mut points = Vec::new();
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -133,8 +134,10 @@ fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
         (state >> 11) as f64 / (1u64 << 53) as f64
     };
     for source in scanned_schemas(plan).keys() {
-        let metric = stored_metric(source);
+        let metric = source_name(source);
         let counter = metric.ends_with("_total");
+        let one_sign = plan.metric_signs.iter().any(|m| m.metric == metric);
+        let lowest = if one_sign { 0.0 } else { -100.0 };
         for series in 0..SERIES {
             let mut labels: Labels = [
                 ("__name__", metric.to_string()),
@@ -157,7 +160,7 @@ fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
                     total += (next() * 10.0).floor();
                     total
                 } else {
-                    (next() * 1000.0).round() - 100.0
+                    (next() * 1000.0).round() + lowest
                 };
                 points.push(Point {
                     labels: labels.clone(),
@@ -261,7 +264,7 @@ impl Drop for DataPlaneUnderTest {
     }
 }
 
-/// The data plane running `plan` with `--no-forward`, fed `points` by
+/// The data plane running `plan` without an existing database, fed `points` by
 /// Remote Write (one request per minute of event time) from `start_ms`,
 /// with the barrier at the evaluation time, its result cache on or off,
 /// and its view windows kept as `views` says.
@@ -312,7 +315,6 @@ async fn data_plane_over(
         view_cache_max_bytes,
         // Two persist threads, not one per core, for each data plane.
         persist_threads: 2,
-        no_forward: true,
         result_cache,
         ingest_threads: shards.ingest_threads,
         precompute_mode: shards.precompute_mode,
@@ -329,14 +331,8 @@ async fn data_plane_over(
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let mut by_minute: BTreeMap<i64, BTreeMap<&Labels, Vec<Sample>>> = BTreeMap::new();
     for point in points {
@@ -486,7 +482,7 @@ fn raw_tables(plan: &InstallablePlan, points: &[Point]) -> InMemoryDataStore {
         let schema = Arc::new(schema);
         let rows = points
             .iter()
-            .filter(|p| p.labels["__name__"] == stored_metric(&source))
+            .filter(|p| p.labels["__name__"] == source_name(&source))
             .map(|point| {
                 schema
                     .fields
@@ -1555,7 +1551,7 @@ async fn a_planned_window_is_open_at_its_start_and_closed_at_its_end() {
 /// absolute bound on the time column next to a trailing window does not
 /// plan yet, ProjectASAP/ASAPPlanner#1648) matches only a request with
 /// that time; a request for a format other than TabSeparated is not
-/// answered from the plan. The data plane runs with `--no-forward`, so
+/// answered from the plan. The data plane runs without an existing database, so
 /// either is refused (501, the reason as text).
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_planned_absolute_bound_and_tab_separated_are_the_plans() {

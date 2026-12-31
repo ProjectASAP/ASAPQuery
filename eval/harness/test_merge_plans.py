@@ -121,6 +121,18 @@ class MergeWireVersion16(unittest.TestCase):
         a["wire_version"] = b["wire_version"] = 17
         self.assertEqual(merge([a, b])["wire_version"], 17)
 
+    def test_metric_signs_of_wire_version_20_are_united(self):
+        def signs(metric):
+            return {"metric": metric, "sign": "non_negative", "declared": True}
+        a, b = plan_a(), plan_b()
+        a["wire_version"] = b["wire_version"] = 20
+        a["metric_signs"] = [signs("data"), signs("x")]
+        b["metric_signs"] = [signs("a"), signs("data")]
+        self.assertEqual(merge([a, b])["metric_signs"], [signs("a"), signs("data"), signs("x")])
+        b["metric_signs"] = [dict(signs("data"), sign="non_positive")]
+        with self.assertRaisesRegex(ValueError, "different signs of data"):
+            merge([a, b])
+
     def test_no_plans_are_refused(self):
         with self.assertRaises(ValueError):
             merge([])

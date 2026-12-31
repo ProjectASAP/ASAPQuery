@@ -84,7 +84,7 @@ mod tests {
         let (raw_writer, view_writer, snapshots) =
             asap_storage_engine::open(StorageConfig::default());
         let ingest = Arc::new(IngestEngine::new(options.ingest(), raw_writer, view_writer));
-        let query = Arc::new(QueryEngine::new(options.query(), snapshots));
+        let query = Arc::new(QueryEngine::new(options.query(true), snapshots));
         (ingest, query)
     }
 

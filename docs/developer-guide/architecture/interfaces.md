@@ -6,8 +6,7 @@ The two contracts between components: the plan interface (planner to data plane)
 
 The planner hands the data plane one `InstallablePlan`, written as the
 [plan file](../../api-reference/formats/plan-file.md). Its types live in
-`asap-types`; `asapdb-cli` and `asapdb-server` are always built against the
-same planner, and a plan file of another `wire_version` is refused when it
+`asap-types`; `asapdb plan` and `asapdb serve` are one executable, and a plan file of another `wire_version` is refused when it
 is read. How the server validates and installs a plan is in
 [Data plane architecture](data-plane.md#install). The planner also reads,
 from the data plane, its `DeploymentCapabilities`

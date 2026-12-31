@@ -21,7 +21,7 @@ Look at the `x-asap-execution` header of the response:
   exactly as it is sent: add it and plan again
   ([Writing a workload](../workload/writing-a-workload.md)).
 - A query answered by the plan but slow: check its predicted latency in
-  `asapdb-cli plan --report report.json` (per query, and
+  `asapdb plan --cost-report report.json` (per query, and
   `exceeded_latency_targets` when the plan misses a `max_latency_ms`).
   Set a `max_latency_ms` in the workload if it has none, and plan again.
 - Answers forwarded right after start: they come from the plan once its

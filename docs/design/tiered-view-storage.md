@@ -170,7 +170,7 @@ The window cache decides which `Stored` windows stay decoded:
    the window's `Pending` state share one `Arc`; its bytes count once.
 2. **Recency.** Each read sets the entry's reference bit. A CLOCK hand
    (second chance) evicts entries whose bit is clear. An entry not read
-   for `--view-cache-idle-ms` is evicted even when the budget has room.
+   for `storage.view_cache_retention_period_ms` is evicted even when the budget has room.
    The default is 60 s, four 15 s dashboard refreshes, raised per view to
    twice the newest interval between evaluation times of the slowest query
    reading it, when that is at most 30 min (a slower query decodes its
@@ -179,7 +179,7 @@ The window cache decides which `Stored` windows stay decoded:
    periodic query repeating exactly every 60 s would otherwise find its
    windows evicted just before each evaluation. A window read by every evaluation never
    goes idle.
-3. **Budget.** When the cache holds more than `--view-cache-max-bytes`
+3. **Budget.** When the cache holds more than `storage.view_cache_max_bytes`
    (counted with the bytes `ViewStore::append` already records per window,
    independent of the states' held-outside-run flag), the CLOCK hand runs
    until it fits.
@@ -331,7 +331,7 @@ The index is per (view, window), not per (series, window). A view read
 windows; nothing reads one series of a view window. A per-series index
 would add bytes to every row for no reader.
 
-Segments roll every `--view-segment-ms` (default 15 min, so a 1 h view
+Segments roll every `EngineOptions::view_segment_ms` (default 15 min, so a 1 h view
 spans about five). The persist thread that owns a group deletes (unlinks)
 a sealed segment once every record in it ends at or before every view's
 oldest kept window end. Readers holding an `Arc<Segment>` keep its mapping
@@ -400,7 +400,7 @@ That cannot happen here: only sealed segments are mapped, a sealed
 segment's length never changes, a torn tail is cut off only at startup
 before any mapping, and deletion is `unlink`, which keeps the mapped pages
 valid. A disk read error under a mapping would also raise `SIGBUS`
-instead of an error; `--view-read=pread` reads every fragment with
+instead of an error; `ViewRead::Pread` reads every fragment with
 `pread` into a buffer and decodes the same way (with copies), for hosts
 where that matters or a measured case prefers it. B3 compares the two.
 
@@ -426,10 +426,10 @@ needs are the ones the previous steps just inserted.
 
 **Result cache.** Unchanged. A hit reads no view; a refreshed range
 computes only its new steps, which read the newest windows, which are hot.
-Final answers stay bounded by `--result-cache-bytes`.
+Final answers stay bounded by `query.result_cache_max_bytes`.
 
 **Query-time results** (`OneEvaluation`) are outputs of runs, not view
-windows; unchanged and bounded by `--query-time-results-max-bytes`.
+windows; unchanged and bounded by `query.shared_results_max_bytes`.
 
 **Hierarchical rollup levels.** With levels, a step of `quantile_over_time
 (0.99, lat[1h])` reads about 12 coarse windows and its unaligned fine
@@ -543,12 +543,12 @@ The cgroup charges the data plane for:
 
 | Memory | Kind | Bounded by |
 | --- | --- | --- |
-| Window cache (hot windows) | anonymous | `--view-cache-max-bytes` |
-| `Pending` and `Pinned` windows | anonymous | the persist backlog (`--max-persist-backlog-bytes`) and pinned views |
+| Window cache (hot windows) | anonymous | `storage.view_cache_max_bytes` |
+| `Pending` and `Pinned` windows | anonymous | the persist backlog and pinned views |
 | Raw panes | anonymous | open windows and `Scan` lookbacks (unchanged) |
-| Query runs | anonymous | query workers × `--run-memory-limit-bytes` |
+| Query runs | anonymous | query workers × `limits.max_memory_bytes_per_run` |
 | Query-time results, result cache | anonymous | their byte options (1 GiB and 256 MiB) |
-| Persist backlog | anonymous | `--max-persist-backlog-bytes` (256 MiB) |
+| Persist backlog | anonymous | written as fast as the disk allows; counted past 256 MiB |
 | Allocator dirty pages and metadata | anonymous | jemalloc decay settings |
 | Cold segments read | file (clean) | reclaimable by the kernel |
 | Segments being written | file (dirty, then clean after sync) | the sync interval (5 s) |
@@ -558,7 +558,7 @@ reclaimed first. So "never OOM because of cold windows" holds when the
 anonymous sum stays under `memory.max`:
 
 - **Default budget.** When the data plane runs in a cgroup with a
-  `memory.max`, `--view-cache-max-bytes` defaults to `memory.max` minus
+  `memory.max`, `storage.view_cache_max_bytes` defaults to `memory.max` minus
   the other bounded pools above minus a headroom of 10 % (for page cache
   of the segments being written and the newest cold reads). Without a
   limit it defaults to unbounded, which keeps today's behavior except
@@ -610,7 +610,7 @@ gauges count bytes recorded at append, which the budget also uses.
   VictoriaMetrics has under the same limit.
 - Ingest and precompute never wait for the disk: when it cannot keep up,
   more windows stay `Pending` (in memory, as without tiering) until they
-  are written, and the windows queued past `--max-persist-backlog-bytes`
+  are written, and the windows queued past 256 MiB
   are counted (`asap_view_persist_over_bound_total`). Waiting instead let
   a slow disk under reclaim hold refreshes and the watermark (a harness run
   at 10 Hz under a 3 GiB limit lagged 43–89 s).
@@ -636,13 +636,13 @@ gauges count bytes recorded at append, which the budget also uses.
   (such as a campaign script's reused output directory) its first window is
   left missing. Never wipe the directory to restart the same stream: the
   restart would then take the window open at the stop as complete. A
-  `--view-dir` at the root of a fresh filesystem (which holds `lost+found`)
+  `storage.data_dir` at the root of a fresh filesystem (which holds `lost+found`)
   is always a restart, so use a subdirectory. The stream start is part of the hash in
   the segment headers, so segments of another plan or stream start are
   renamed `*.stale` and never read; nothing deletes them, so a directory
   reused for many streams grows until they are removed by hand. Without
   view persistence a restart cannot be detected: a restart of a stream
-  that has already begun drops `--stream-start-ms`.
+  that has already begun drops `ingest.first_sample_timestamp_ms`.
 - Windows within each view's retention of its newest window become
   `Stored` entries with their locations. Nothing is decoded at startup;
   the first evaluations decode what they read and fill the cache.
@@ -751,7 +751,7 @@ here changes the Planner.
 | Question | Decision | Rejected and why |
 | --- | --- | --- |
 | Where cold windows live | the persistence files | a second cold file (double write); encoded bytes in the heap (compact, but not reclaimable, so the cgroup OOM stays) |
-| Read primitive | `mmap` of sealed segments (format 4: each fragment decompressed from the mapping and decoded into buffers of its own; format 2: decoding in place (fixed-width columns and the dictionary borrowed, states rebuilt from the mapped bytes); `pread` for the active segment and as `--view-read=pread` | `pread` everywhere: copies every fragment into a buffer, and the row data again into Arrow arrays; kept as the fallback. `mmap` of the active segment: needs re-mapping as it grows, for windows that are mostly still cached |
+| Read primitive | `mmap` of sealed segments (format 4: each fragment decompressed from the mapping and decoded into buffers of its own; format 2: decoding in place (fixed-width columns and the dictionary borrowed, states rebuilt from the mapped bytes); `pread` for the active segment and as `ViewRead::Pread` | `pread` everywhere: copies every fragment into a buffer, and the row data again into Arrow arrays; kept as the fallback. `mmap` of the active segment: needs re-mapping as it grows, for windows that are mostly still cached |
 | Fragment encoding | columnar per (view, window), state bytes unchanged | row-wise `Vec<Vec<StoredValue>>` as today: per-value tags and interleaved identity indices (140 B per exact state), a row-to-batch conversion on every decode, nothing to borrow |
 | Index granularity | (view, window) → slice, in memory | (series, window) → offset: no reader reads one series of a view window; an index file: rebuilt from the frames at startup instead |
 | Hot policy | CLOCK recency + idle time + byte budget, insert on commit | plan-derived next-read (couples the store to the executor's tiling; follow-up if B2 shows bad evictions); LRU list (a lock on every read) |
@@ -783,8 +783,8 @@ here changes the Planner.
 Each test states what it verifies, its inputs, the expected result, and
 whether it fails today ("fails today" means it fails or cannot be built).
 The tests were written before the implementation. Unless a row says otherwise, tiering is compared with the
-same build with tiering off (`--view-cache-max-bytes` unbounded and
-`--view-cache-idle-ms 0`, which keeps every window hot).
+same build with tiering off (`storage.view_cache_max_bytes` unbounded and
+`storage.view_cache_retention_period_ms: 0`, which keeps every window hot).
 
 | # | Behavior verified | Inputs | Expected | Before this design |
 | --- | --- | --- | --- | --- |
@@ -797,7 +797,7 @@ same build with tiering off (`--view-cache-max-bytes` unbounded and
 | V6 | Concurrent reads of one cold window decode it once. | 8 query workers reading the same cold window at once (a hook slows the decode). | One decode (`asap_view_cold_reads_total` +1), 8 equal answers. | Fails: no cache. |
 | V7 | A window leaves the heap only after its record is written. | Persist delay hook (`persist_delay_ms`); budget zero; result cache off. | Until the write, the window is `Pending` and read from the heap; after the write it is `Stored`; answers unchanged throughout. | Fails: no window states. |
 | V8 | Windows that cannot be persisted stay hot. | A UnivMon view whose heaps mix key types; persistence on, budget zero. | Answered from the heap; `asap_view_pinned_bytes` > 0; never evicted. | Fails: no pinned state. |
-| V9 | Segments roll and are deleted past retention; disk is bounded. | 1 min retention, `--view-segment-ms` 15 s, 5 min of samples. | At most ⌈(retention + margin) / segment⌉ + 1 segments per group; `asap_view_file_bytes` flat after the first minute; answers unchanged. | Fails: one file per group grows without bound. |
+| V9 | Segments roll and are deleted past retention; disk is bounded. | 1 min retention, `EngineOptions::view_segment_ms` 15 s, 5 min of samples. | At most ⌈(retention + margin) / segment⌉ + 1 segments per group; `asap_view_file_bytes` flat after the first minute; answers unchanged. | Fails: one file per group grows without bound. |
 | V10 | A segment deleted while a run reads it stays readable. | A hook holds a run after it took its snapshot; the segment it reads passes retention and is unlinked. | The run's answer is complete; the file is gone after it finishes. | Fails: no segments. |
 | V11 | Restart reads the same files without decoding them up front. | Write 10 min at 1k series; stop; restart with no samples written. | Answers equal before and after; startup decodes no window (`asap_view_cold_reads_total` = 0 until the first query); `asap_view_windows_loaded_total` counts the windows indexed. | Fails: load decodes every window. |
 | V12 | Crash recovery: a torn record at the end of the last segment is cut off. | Kill (`SIGKILL`) a child data plane mid-write (`persist_delay_ms` plus a write split by a hook), or truncate the last segment by a few bytes. | Restart loads every whole record; later appends stay aligned; answers for whole windows equal. | Guard: passes today for one file; must keep passing per segment. |
@@ -808,13 +808,13 @@ same build with tiering off (`--view-cache-max-bytes` unbounded and
 | V17 | Metrics. | Any plan, a few windows, budget zero. | `asap_view_cache_{bytes,entries}`, `asap_view_{pending,pinned,file}_bytes`, `asap_view_cache_{hits,misses,evictions}_total`, `asap_view_cold_reads_total`, `asap_view_cold_read_bytes_total`, `phase="view_decode"` CPU. | Fails: new series. |
 | B1 | Bench at 10k (reported, not CI). | Dashboard-heavy and typical-dashboard at 10k series, 1 sample/s, in the harness's cgroups with the same `memory.max` for both engines; tiering off, on with the default budget, on with a budget of zero. | RSS, `memory.current` split into anon and file, peak and steady; query latency per query; CPU per phase incl. `view_decode`; disk bytes. | Tiering-off numbers come from today's code. |
 | B2 | Cold versus warm page cache (reported). | As B1, budget zero; before a round of queries, drop the segments' pages (`POSIX_FADV_DONTNEED` on each file) for the cold case. | Query latency and read bytes cold vs warm; cache hit ratio over a run (checks the recency policy). | — |
-| V18 (revised; superseded by format 4) | States and fixed-width columns are used from the mapping. | A window of 1,000 KLL and 1,000 DDSketch rows read cold from a sealed segment. | Each view's item and bucket slices lie inside the segment's mapping; text keys and plain columns too; the dictionary is shared by every window of the segment. With `--view-read=pread` they lie outside it, and the answers are equal. | Fails: no view types. |
-| V18 (format 4) | A cold read rebuilds its state columns in buffers of its own and reports their bytes; the segment's texts stay one shared dictionary. | A KLL window of 1,000 rows read cold from a sealed segment, and by `--view-read=pread`. | Same rows; the reported state bytes equal the states' mapped layout plus offsets; the dictionary values array is shared by every window of the segment. | Fails in formats 2 and 3: columns are borrowed, nothing is reported. |
+| V18 (revised; superseded by format 4) | States and fixed-width columns are used from the mapping. | A window of 1,000 KLL and 1,000 DDSketch rows read cold from a sealed segment. | Each view's item and bucket slices lie inside the segment's mapping; text keys and plain columns too; the dictionary is shared by every window of the segment. With `ViewRead::Pread` they lie outside it, and the answers are equal. | Fails: no view types. |
+| V18 (format 4) | A cold read rebuilds its state columns in buffers of its own and reports their bytes; the segment's texts stay one shared dictionary. | A KLL window of 1,000 rows read cold from a sealed segment, and by `ViewRead::Pread`. | Same rows; the reported state bytes equal the states' mapped layout plus offsets; the dictionary values array is shared by every window of the segment. | Fails in formats 2 and 3: columns are borrowed, nothing is reported. |
 | V19 | No `SIGBUS`: only sealed segments are mapped, and a sealed segment is never shortened. | Read a window of the active segment (by `pread`), seal it, read again (mapped); unlink a mapped segment and read through a held location; restart over a segment with a torn tail. | All reads equal; the torn tail is cut before any mapping; no crash. | Fails: as V2. |
 | V20 (format 2; format 4 also holds each read window's rebuilt states) | A query over cold windows allocates only its accumulators. | Dashboard plan, 1k series, 1 h of windows, window cache budget 0, all segments sealed; a counting global allocator in the test binary; `quantile_over_time(0.99, lat[1h])` and `max_over_time(lat[30m])`. | Bytes allocated during the run ≤ accumulators (series × one accumulator state) + output + a fixed bound, and at least 10× below the decoded windows' bytes; same answers as tiering off. | Fails: windows are decoded, and `SummaryMerge` collects them. |
 | V21 | Executor: `SummaryMerge` folds batch by batch and accepts mapped states. | Executor test (ASAPPlanner): a stream of 240 batches whose state columns are `Mapped`; a stream mixing owned and mapped batches; Counter windows out of order in the stream. | Same output as over owned states; at most one input batch held at a time; Counter merged in time order. | Fails: no `Mapped` storage; merge collects. |
 | V22 | Compressed-sample windows through the data plane. | A plan with a `CompressedSamples` chain (Planner fixture): commit, persist, read sealed and active, restart; a query reading the open window. | Blob bytes on disk equal the block the executor sealed; decoded rows equal the raw samples; the open window's samples are included when `reads_unsealed_window`; decoded rows are not kept after the run. | Fails: no compressed-sample chains in the pinned Planner. |
-| B3 | `pread` versus `mmap` (reported). | `examples/view_read_bench.rs` over one 10k-series segment of the dashboard plan: decode each window with `--view-read=mmap` and `pread`, page cache warm and cold. | ns per window and per state by family, bytes copied, `RssAnon`/`RssFile`. | — |
+| B3 | `pread` versus `mmap` (reported). | `examples/view_read_bench.rs` over one 10k-series segment of the dashboard plan: decode each window with `ViewRead::Mmap` and `pread`, page cache warm and cold. | ns per window and per state by family, bytes copied, `RssAnon`/`RssFile`. | — |
 
 Status of the revision's tests: V2 and V18 (revised) read DDSketch, KLL,
 Count-Min and every exact family through mapped views (same answers as
@@ -862,6 +862,6 @@ PR.
 - **Format change.** Old view files are not loaded after the upgrade.
 - **Rollout.** Tiering is on whenever persistence is on; the cache budget
   is unbounded outside a cgroup, so behavior there changes only by idle
-  eviction. `--view-cache-idle-ms 0` turns that off.
+  eviction. `storage.view_cache_retention_period_ms: 0` turns that off.
 - **Exit.** If B1 shows no RSS drop for typical-dashboard at the default
   budget, or V15 still OOMs, the design is revisited before more work.

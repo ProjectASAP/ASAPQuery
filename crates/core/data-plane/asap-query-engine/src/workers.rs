@@ -166,7 +166,7 @@ impl InstalledQueries {
     }
 
     /// The newest published snapshot, for the steps of one range request
-    /// (and for tests, through asapdb-server's `EngineHandle::snapshot`).
+    /// (and for tests, through asap-data-plane-server's `EngineHandle::snapshot`).
     #[doc(hidden)]
     pub fn snapshot(&self) -> Arc<Snapshot> {
         Arc::new(self.compiled.snapshot(&self.snapshots))
@@ -198,7 +198,7 @@ impl InstalledQueries {
     }
 
     /// The plan the queries were compiled from (outside this crate, read
-    /// only by asapdb-server's installer tests).
+    /// only by asap-data-plane-server's installer tests).
     #[doc(hidden)]
     pub fn plan(&self) -> PlanId {
         self.plan

@@ -225,13 +225,6 @@ fn a_send_error_stops_the_read() {
 }
 
 #[test]
-fn timestamp_units_parse_as_asapquery_names_them() {
-    assert_eq!("seconds".parse(), Ok(TimestampUnit::Seconds));
-    assert_eq!("millis".parse(), Ok(TimestampUnit::Millis));
-    assert!("ms".parse::<TimestampUnit>().is_err());
-}
-
-#[test]
 fn timestamps_past_i64_milliseconds_are_errors() {
     let path = file(&format!("{{\"t\": {}, \"v\": 1}}\n", i64::MAX / 10));
     let format = FileFormat::JsonLines {

@@ -106,6 +106,8 @@ pub fn asap_storage_engine::Snapshot::for_run(&self, core::option::Option<alloc:
 pub fn asap_storage_engine::Snapshot::missing_rows(&self) -> core::option::Option<alloc::string::String>
 pub fn asap_storage_engine::Snapshot::views(&self) -> &alloc::rcs::arc::Arc<asap_storage_engine::ViewStore>
 pub fn asap_storage_engine::Snapshot::watermark_ms(&self) -> core::option::Option<i64>
+pub fn asap_storage_engine::Snapshot::with_raw_read_counts(self, alloc::rcs::arc::Arc<asap_self_instrumentation::RawReadCounts>) -> Self
+pub fn asap_storage_engine::Snapshot::without_label_pushdown(self) -> Self
 impl asap_executor::sources::data_store::DataStore for asap_storage_engine::Snapshot
 pub fn asap_storage_engine::Snapshot::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::data_store::MaterializedViewRequest<'_>, asap_executor::runtime::context::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::batch::Batch>, asap_executor::values::error::Error>
 pub fn asap_storage_engine::Snapshot::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::data_store::RawDataRequest<'_>, asap_executor::runtime::context::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::batch::Batch>, asap_executor::values::error::Error>
@@ -174,6 +176,7 @@ pub const asap_storage_engine::DEFAULT_SEGMENT_MS: i64
 pub const asap_storage_engine::MAX_TIME_MS: i64
 pub fn asap_storage_engine::by_identity(&str) -> core::option::Option<&'static asap_storage_engine::Series>
 pub fn asap_storage_engine::column_kind(&asap_types::ir::schema::Schema, usize) -> core::option::Option<asap_storage_engine::ColumnKind>
+pub fn asap_storage_engine::create_dir_durably(&std::path::Path) -> core::io::error::Result<()>
 pub fn asap_storage_engine::default_view_cache_budget(&asap_storage_engine::CgroupMemory, u64) -> core::option::Option<u64>
 pub fn asap_storage_engine::intern_pairs<N: core::convert::AsRef<str>, V: core::convert::AsRef<str>>(&[(N, V)]) -> &'static asap_storage_engine::Series
 pub fn asap_storage_engine::kept_ms(&asap_types::plan::materialized_view::MaterializedView) -> i64
@@ -184,9 +187,9 @@ pub fn asap_storage_engine::plan_hash(&[u8]) -> u64
 pub fn asap_storage_engine::read_cgroup(&std::path::Path) -> core::io::error::Result<asap_storage_engine::CgroupMemory>
 pub fn asap_storage_engine::result_labels(&str) -> core::result::Result<asap_storage_engine::Labels, serde_json::error::Error>
 pub fn asap_storage_engine::scanned_metrics<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode>) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
-pub fn asap_storage_engine::stored_metric(&asap_types::ir::operator::arguments::Source) -> &str
 pub fn asap_storage_engine::wall_clock_ms() -> i64
 pub fn asap_storage_engine::window_end(i64, i64) -> i64
 pub fn asap_storage_engine::with_view_layout_states(asap_executor::batch::Batch) -> core::result::Result<asap_executor::batch::Batch, asap_executor::values::error::Error>
+pub fn asap_storage_engine::write_durably(&std::path::Path, &[u8]) -> core::io::error::Result<()>
 pub type asap_storage_engine::Labels = alloc::rcs::arc::Arc<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>
 pub type asap_storage_engine::RawShards = alloc::rcs::arc::Arc<alloc::vec::Vec<alloc::rcs::arc::Arc<asap_storage_engine::RawData>>>
