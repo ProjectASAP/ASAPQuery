@@ -18,7 +18,6 @@ asap-self-instrumentation.workspace = true
 asap-storage-engine.workspace = true
 anyhow.workspace = true
 futures = "0.3"
-serde_json.workspace = true
 # SQL requests matched against the planned SQL queries (`sql_window`): the
 # Planner's SQL parser's version, so cargo builds one copy, and the
 # datetime strings of a window's bounds.
@@ -32,3 +31,4 @@ tracing.workspace = true
 # The tests plan their workloads through the facade (`test_planning`)
 # and decide each plan's parallelism with it.
 asap-planner.workspace = true
+serde_json.workspace = true
