@@ -338,7 +338,8 @@ time in a dashboard.
 Two rules hold only over values of one sign. Both read the group property
 `column_signs` (declared per source column in `SourceFacts::column_signs`, a
 counter's value non-negative, and derived through each operator: a negation
-flips it, `abs` makes it non-negative) and test it with
+flips it, `abs` makes it non-negative, a sum or an average keeps only
+non-negative, since a sum of `-0.0` is `+0.0`) and test it with
 `ValueSign::is_one_sign`, non-negative or non-positive:
 
 - DDSketch's relative bound on a quantile. The state column's sign
