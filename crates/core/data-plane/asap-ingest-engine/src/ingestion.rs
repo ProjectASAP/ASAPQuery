@@ -292,7 +292,7 @@ pub(crate) struct Ingestion {
     /// For each metric whose raw data the plan's queries read back (the
     /// Planner's `raw_data_retention()`), how far back its samples are kept,
     /// plus the retention margin (`None`: every sample).
-    raw_data_retention_ms: HashMap<String, Option<i64>>,
+    raw_data_retention_ms: Arc<HashMap<String, Option<i64>>>,
     options: IngestionOptions,
     newest_sample_ms: Option<i64>,
     /// The newest wall-clock time an ingest ran at: the watermark never
@@ -565,7 +565,7 @@ impl Ingestion {
             }
         };
         let margin_ms = millis(options.view_retention_margin_ms);
-        let raw_data_retention_ms = dag
+        let raw_data_retention_ms: HashMap<String, Option<i64>> = dag
             .raw_data_retention()
             .map_err(|e| IngestionError::Unsupported(e.to_string()))?
             .iter()
@@ -581,7 +581,7 @@ impl Ingestion {
             groups: clocks,
             scanned_metrics: Arc::new(scanned_metrics),
             pane_width_ms,
-            raw_data_retention_ms,
+            raw_data_retention_ms: Arc::new(raw_data_retention_ms),
             options,
             newest_sample_ms: None,
             newest_clock_ms: None,
@@ -832,13 +832,12 @@ impl Ingestion {
     /// which its samples are late, and whether a group still waits for its
     /// first sample.
     ///
-    /// A metric with a raw-data retention is late at or before the
-    /// watermark: an answer at a time the watermark has passed is final
-    /// (kept in the result cache and the query-time results), so a sample
-    /// it did not see must not change what a later run answers. Any other
-    /// metric is late at or before its eviction cutoff (only windows still
-    /// to be closed read it), unless a push group scans it: push shards
-    /// drop the samples of sealed windows themselves.
+    /// A metric's samples are too late to store at or before its eviction
+    /// cutoff (no window still to be closed and no raw-data retention reads
+    /// them), unless a push group scans it: push shards drop the samples of
+    /// sealed windows themselves. One stored at or before the watermark
+    /// makes the cached answers that may have read its time stale
+    /// ([`Routing::oldest_behind_answers`]).
     pub(crate) fn routing(&self) -> Routing {
         let kept = self.kept_windows();
         let cutoffs: HashMap<String, Option<i64>> = self
@@ -857,7 +856,6 @@ impl Ingestion {
                     .then(|| (metric.clone(), through))
             })
             .collect();
-        let watermark_ms = self.watermark_ms();
         let late_through = cutoffs
             .iter()
             .map(|(metric, &cutoff)| {
@@ -869,13 +867,7 @@ impl Ingestion {
                     .iter()
                     .enumerate()
                     .any(|(index, g)| self.is_push(index) && g.metrics.contains(metric));
-                let cutoff = if pushed { None } else { cutoff };
-                let late = if self.raw_data_retention_ms.contains_key(metric) {
-                    cutoff.max(watermark_ms)
-                } else {
-                    cutoff
-                };
-                (metric.clone(), late)
+                (metric.clone(), if pushed { None } else { cutoff })
             })
             .collect();
         Routing {
@@ -884,6 +876,8 @@ impl Ingestion {
             cutoffs,
             compress_through,
             late_through,
+            raw_data_retention_ms: self.raw_data_retention_ms.clone(),
+            watermark_ms: self.watermark_ms(),
             groups_waiting: self
                 .groups
                 .iter()
@@ -1269,6 +1263,12 @@ pub(crate) struct Routing {
     /// Each scanned metric's samples at or before this are late (`None`:
     /// none are).
     late_through: HashMap<String, Option<i64>>,
+    /// The metrics query-time `Scan`s read
+    /// ([`Ingestion::raw_data_retention_ms`]).
+    raw_data_retention_ms: Arc<HashMap<String, Option<i64>>>,
+    /// The watermark as published with the raw data: answers read from raw
+    /// data are cached up to it.
+    watermark_ms: Option<i64>,
     /// Some group has not seen its first sample: report each metric's
     /// first sample.
     groups_waiting: bool,
@@ -1438,6 +1438,24 @@ impl Routing {
             routed.stats.samples_accepted += 1;
         }
         routed
+    }
+
+    /// The time of the oldest of `stored`, raw samples just stored, that an
+    /// answer cached from the raw data before them may have missed: at or
+    /// before the watermark, of a metric a query-time `Scan` reads, and not
+    /// evicted.
+    pub(crate) fn oldest_behind_answers(&self, stored: &[RawSample]) -> Option<i64> {
+        let watermark_ms = self.watermark_ms?;
+        stored
+            .iter()
+            .filter(|sample| {
+                let metric = &*sample.labels.metric;
+                sample.timestamp_ms <= watermark_ms
+                    && self.raw_data_retention_ms.contains_key(metric)
+                    && self.cutoffs[metric].is_none_or(|cutoff| sample.timestamp_ms > cutoff)
+            })
+            .map(|sample| sample.timestamp_ms)
+            .min()
     }
 
     /// Whether late samples of `window`, closed, still change a stored
@@ -2383,7 +2401,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            ingestion.raw_data_retention_ms,
+            *ingestion.raw_data_retention_ms,
             HashMap::from([("data".to_string(), None)])
         );
     }

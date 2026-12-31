@@ -29,7 +29,7 @@ mod xor_chunk;
 pub use open::{
     open, PersistedViews, RawWriter, Snapshots, StorageConfig, ViewPersistence, ViewWriter,
 };
-pub use store::Snapshot;
+pub use store::{DataRevision, Snapshot};
 // The process-wide series interner, the sample record, and time helpers
 // both engines use.
 pub use series_ids::{by_identity, intern_pairs, result_labels, Labels, Series};

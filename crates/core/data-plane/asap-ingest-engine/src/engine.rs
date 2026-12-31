@@ -189,6 +189,9 @@ struct ShardReport {
     accepted_any: bool,
     /// Samples of closed windows still kept, to merge into them.
     late: Vec<(ClosedWindow, RawSample)>,
+    /// The oldest raw sample stored that cached answers may have missed
+    /// ([`Routing::oldest_behind_answers`]).
+    late_from_ms: Option<i64>,
 }
 
 /// Most raw samples queued for the `raw-compress` thread at once
@@ -637,7 +640,7 @@ impl InstalledPrecompute {
                 })?;
         }
         let running = Arc::new(AtomicBool::new(true));
-        raw_writer.publish(Arc::new(raw_shards.clone()), None);
+        raw_writer.publish(Arc::new(raw_shards.clone()), None, None);
         let shared = Arc::new(Shared {
             queued_samples: AtomicU64::new(0),
             shard_queued: (0..shard_count).map(|_| AtomicU64::new(0)).collect(),
@@ -1226,6 +1229,7 @@ fn serve_shard(
         let mut accepted_any = false;
         let mut first_seen = Vec::new();
         let mut late = Vec::new();
+        let mut late_from_ms = None;
         loop {
             if !delay.is_zero() {
                 std::thread::sleep(delay);
@@ -1256,6 +1260,7 @@ fn serve_shard(
                 });
             }
             Arc::make_mut(&mut raw_data).append(&accepted);
+            late_from_ms = earliest(late_from_ms, routing.oldest_behind_answers(&accepted));
             accepted_any |= !accepted.is_empty();
             newest_ms = newest_ms.max(routed.newest_ms);
             let mut push_dropped = 0;
@@ -1297,6 +1302,7 @@ fn serve_shard(
             samples: count,
             accepted_any,
             late,
+            late_from_ms,
         };
         // The coordinator counts the samples out of the queues when it
         // applies the report, so samples stay counted while it cannot keep
@@ -1306,6 +1312,11 @@ fn serve_shard(
             break;
         }
     }
+}
+
+/// The earlier of two times, either of which may be missing.
+fn earliest(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    a.into_iter().chain(b).min()
 }
 
 /// The ingest coordinator: keeps the watermark over the shards, closes the
@@ -1340,11 +1351,15 @@ fn serve_ingest(
     // Late samples taken in this pass, by window: queued as one merge per
     // window at its end.
     let mut late: BTreeMap<ClosedWindow, Vec<RawSample>> = BTreeMap::new();
+    // The oldest late sample in the raw data this pass publishes.
+    let mut late_from_ms: Option<i64> = None;
     // Takes in a report; whether it ran a sample ingestion kept.
     let apply = |report: ShardReport,
                  ingestion: &mut Ingestion,
                  newest: &mut Vec<Option<i64>>,
-                 late: &mut BTreeMap<ClosedWindow, Vec<RawSample>>| {
+                 late: &mut BTreeMap<ClosedWindow, Vec<RawSample>>,
+                 late_from_ms: &mut Option<i64>| {
+        *late_from_ms = earliest(*late_from_ms, report.late_from_ms);
         for (window, sample) in report.late {
             late.entry(window).or_default().push(sample);
         }
@@ -1387,12 +1402,24 @@ fn serve_ingest(
         // Whether a report taken this pass ran a sample.
         let mut arrived = false;
         for report in held.drain(..) {
-            arrived |= apply(report, &mut ingestion, &mut newest, &mut late);
+            arrived |= apply(
+                report,
+                &mut ingestion,
+                &mut newest,
+                &mut late,
+                &mut late_from_ms,
+            );
         }
         if !moved {
             match commands.recv_timeout(TICK) {
                 Ok(Command::Report(report)) => {
-                    arrived |= apply(report, &mut ingestion, &mut newest, &mut late);
+                    arrived |= apply(
+                        report,
+                        &mut ingestion,
+                        &mut newest,
+                        &mut late,
+                        &mut late_from_ms,
+                    );
                     moved = true;
                 }
                 Ok(Command::Flushed(..)) => {}
@@ -1415,7 +1442,13 @@ fn serve_ingest(
         while let Ok(command) = commands.try_recv() {
             match command {
                 Command::Report(report) => {
-                    arrived |= apply(report, &mut ingestion, &mut newest, &mut late);
+                    arrived |= apply(
+                        report,
+                        &mut ingestion,
+                        &mut newest,
+                        &mut late,
+                        &mut late_from_ms,
+                    );
                     moved = true;
                 }
                 Command::Flushed(..) => {}
@@ -1450,7 +1483,13 @@ fn serve_ingest(
                         held.push(report)
                     }
                     Ok(Command::Report(report)) => {
-                        arrived |= apply(report, &mut ingestion, &mut newest, &mut late)
+                        arrived |= apply(
+                            report,
+                            &mut ingestion,
+                            &mut newest,
+                            &mut late,
+                            &mut late_from_ms,
+                        )
                     }
                     Ok(Command::Flushed(shard, raw_data)) => {
                         flushed[shard] = true;
@@ -1647,14 +1686,18 @@ fn serve_ingest(
                 .store(sum(RawData::panes), Ordering::Relaxed);
         }
         if queries_read_raw_data {
-            shared.raw_writer.publish(snapshot.clone(), watermark_ms);
+            shared
+                .raw_writer
+                .publish(snapshot.clone(), watermark_ms, late_from_ms.take());
         } else {
             // No query reads the raw data, and the next windows to close
             // read it as of their own flush: let the shards' raw data go,
             // so their next appends own it again instead of copying the
             // pane lists this snapshot shares (only the queued refreshes
             // still hold it, until they run).
-            shared.raw_writer.publish(no_raw_data.clone(), watermark_ms);
+            shared
+                .raw_writer
+                .publish(no_raw_data.clone(), watermark_ms, None);
             drop(snapshot);
             for raw_data in raw_shards.iter_mut() {
                 *raw_data = no_raw_data[0].clone();

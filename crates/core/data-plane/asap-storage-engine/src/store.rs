@@ -252,7 +252,8 @@ const COMPRESSED_SAMPLES_PER_SERIES: usize = 120;
 /// Consecutive closed panes' samples kept only for windows computed again
 /// from raw samples (late samples of an order-sensitive view): one XOR chunk
 /// per series over all its panes ([`crate::xor_chunk`]), decoded when read.
-/// No columnar pane ends within its span (its first to its last pane end).
+/// No columnar pane ends within its span (its first to its last pane end),
+/// and no other block's span overlaps it.
 #[derive(Debug)]
 struct CompressedBlock {
     /// Its panes' ends, oldest first.
@@ -727,6 +728,16 @@ impl RawData {
             // Not sealed in time order yet: compressed once it is.
             if metric.unsorted.contains_key(&end) {
                 break;
+            }
+            // A compressed block between two panes: a block of both would
+            // span it, and a read stopping at it would miss them. The panes
+            // before it stay columnar until they fill a block themselves.
+            if block
+                .last()
+                .is_some_and(|(last, _)| metric.compressed.range(*last..end).next().is_some())
+            {
+                block.clear();
+                samples = 0;
             }
             if block.is_empty() {
                 let series = pane.iter().map(|chunk| chunk.series.len()).max();
@@ -1210,10 +1221,14 @@ pub type RawShards = Arc<Vec<Arc<RawData>>>;
 /// failed).
 pub struct Snapshot {
     raw_data: RawShards,
+    /// The late samples `raw_data` took in; empty for a snapshot of one run
+    /// ([`Self::for_run`]).
+    raw_revisions: Revisions,
     views: Arc<ViewStore>,
     /// The watermark as of the raw data: no sample at or before it is
-    /// expected any more. `None` before the first, and for a snapshot the
-    /// ingest engine reads while it builds the views.
+    /// expected any more (a late one still changes the raw data). `None`
+    /// before the first, and for a snapshot the ingest engine reads while
+    /// it builds the views.
     watermark_ms: Option<i64>,
     /// Chunks converted by the other evaluations of the same range request.
     raw_reads: Option<Arc<RawReads>>,
@@ -1248,6 +1263,7 @@ impl Snapshot {
     ) -> Self {
         Self {
             raw_data,
+            raw_revisions: Revisions::default(),
             views,
             watermark_ms,
             raw_reads: None,
@@ -1316,6 +1332,26 @@ impl Snapshot {
     /// first.
     pub fn watermark_ms(&self) -> Option<i64> {
         self.watermark_ms
+    }
+
+    /// The revision of the stored data a result computed from this snapshot
+    /// reads; `reads_raw_data` says whether it reads raw samples, besides
+    /// views.
+    pub fn revision(&self, reads_raw_data: bool) -> DataRevision {
+        DataRevision {
+            views: self.views.revisions.revision,
+            raw_data: reads_raw_data.then_some(self.raw_revisions.revision),
+        }
+    }
+
+    /// Whether late samples at or before `time_ms` changed the stored data
+    /// between `revision` and this snapshot: a result at `time_ms` computed
+    /// from `revision` may then be stale.
+    pub fn changed_since(&self, revision: DataRevision, time_ms: i64) -> bool {
+        self.views.revisions.changed_since(revision.views, time_ms)
+            || revision
+                .raw_data
+                .is_some_and(|raw| self.raw_revisions.changed_since(raw, time_ms))
     }
 
     /// Why the run's first view or raw read failed, if one did.
@@ -1992,18 +2028,64 @@ pub struct ViewStore {
     /// retention: a read of a range holding one fails as a read of a
     /// missing window does.
     incomplete: BTreeMap<(PhysicalASAPNodeId, i64), u32>,
-    /// How many windows late samples revised ([`Self::merge_late`]).
-    revision: u64,
-    /// Each revision of the newest [`REVISIONS_KEPT`]: the end of the
-    /// window it changed, oldest first. A result cached from this store
-    /// names the revision it read; it is stale once a window it read
-    /// changed after that ([`Self::changed_since`]).
-    revisions: Arc<VecDeque<(u64, i64)>>,
+    /// Each revision of a window by late samples ([`Self::merge_late`]), at
+    /// the window's end.
+    revisions: Revisions,
 }
 
-/// How many revisions [`ViewStore`] remembers the window of: a result
-/// cached before the oldest of them is taken as stale.
+/// How many revisions [`Revisions`] remembers the time of: a result cached
+/// before the oldest of them is taken as stale.
 const REVISIONS_KEPT: usize = 4096;
+
+/// The changes late samples made to stored data that cached results may
+/// have read. A cached result names the revision it read; it is stale once
+/// data at or before its evaluation time changed after that.
+#[derive(Debug, Clone, Default)]
+struct Revisions {
+    /// How many changes so far.
+    revision: u64,
+    /// The newest [`REVISIONS_KEPT`] revisions, oldest first, each with the
+    /// time of what it changed.
+    times: Arc<VecDeque<(u64, i64)>>,
+}
+
+impl Revisions {
+    /// Notes a change of the data at `time_ms`.
+    fn note(&mut self, time_ms: i64) {
+        self.revision += 1;
+        let times = Arc::make_mut(&mut self.times);
+        if times.len() == REVISIONS_KEPT {
+            times.pop_front();
+        }
+        times.push_back((self.revision, time_ms));
+    }
+
+    /// Whether data at or before `time_ms` changed after `revision` (true
+    /// when that is older than the revisions remembered).
+    fn changed_since(&self, revision: u64, time_ms: i64) -> bool {
+        if revision >= self.revision {
+            return false;
+        }
+        match self.times.front() {
+            Some(&(oldest, _)) if oldest <= revision + 1 => self
+                .times
+                .iter()
+                .any(|&(changed, at_ms)| changed > revision && at_ms <= time_ms),
+            _ => true,
+        }
+    }
+}
+
+/// The revision of the stored data a result was computed from
+/// ([`Snapshot::revision`]); [`Snapshot::changed_since`] says whether a
+/// later snapshot makes the result stale.
+#[derive(Debug, Clone, Copy)]
+pub struct DataRevision {
+    views: u64,
+    /// `None` when the result reads no raw data: late raw samples do not
+    /// change it.
+    raw_data: Option<u64>,
+}
 
 impl ViewStore {
     /// Declares where the producer's stream starts (see `stream_start_ms`).
@@ -2095,7 +2177,7 @@ impl ViewStore {
         let marks = self.incomplete.entry((view, end_ms)).or_default();
         *marks += 1;
         if *marks == 1 {
-            self.revised(end_ms);
+            self.revisions.note(end_ms);
         }
     }
 
@@ -2259,7 +2341,7 @@ impl ViewStore {
     /// (each kernel's `merge_with`), any other row is added. The window is
     /// replaced by the merged rows at `revision` (in memory until written
     /// again, as a committed window), and a result cached from an earlier
-    /// revision that read it is stale ([`Self::changed_since`]). Returns
+    /// revision that read it is stale ([`Snapshot::changed_since`]). Returns
     /// the merged rows, to write. A window not stored is stored with
     /// `late`'s rows alone when `insert` is set ([`Self::replace_window`]);
     /// otherwise (past the view's retention, skipped or failed) `late` is
@@ -2299,7 +2381,7 @@ impl ViewStore {
         let at = rows.partition_point(|window| window.time_range_ms.1 < end_ms);
         rows.get_mut(at).expect("the window is stored").slot = slot;
         old.left_store();
-        self.revised(end_ms);
+        self.revisions.note(end_ms);
         Ok(Some(merged))
     }
 
@@ -2364,39 +2446,8 @@ impl ViewStore {
             let first = self.first_start.entry(view.node_id).or_insert(start);
             *first = (*first).min(start);
         }
-        self.revised(end);
+        self.revisions.note(end);
         Ok(Some(batches))
-    }
-
-    /// Notes a revision of a window ending `end_ms`.
-    fn revised(&mut self, end_ms: i64) {
-        self.revision += 1;
-        let revisions = Arc::make_mut(&mut self.revisions);
-        if revisions.len() == REVISIONS_KEPT {
-            revisions.pop_front();
-        }
-        revisions.push_back((self.revision, end_ms));
-    }
-
-    /// How many windows late samples revised so far.
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// Whether a window ending at or before `time_ms` was revised after
-    /// `revision` (true when that is older than the revisions remembered):
-    /// a result at `time_ms` computed from `revision` may then be stale.
-    pub fn changed_since(&self, revision: u64, time_ms: i64) -> bool {
-        if revision >= self.revision {
-            return false;
-        }
-        match self.revisions.front() {
-            Some(&(oldest, _)) if oldest <= revision + 1 => self
-                .revisions
-                .iter()
-                .any(|&(changed, end)| changed > revision && end <= time_ms),
-            _ => true,
-        }
     }
 
     /// `batch`, part `part` of its window, with each text column keyed into
@@ -2720,9 +2771,19 @@ fn window_batch_bytes(batch: &Batch, is_shared: impl Fn(&ArrayRef) -> bool) -> u
     batch.stored_bytes().saturating_sub(shared)
 }
 
+/// The raw data and views published last.
+#[derive(Clone, Default)]
+struct PublishedData {
+    raw_data: RawShards,
+    /// The late samples `raw_data` took in: published with it, so a result
+    /// never names a revision its raw data does not hold.
+    raw_revisions: Revisions,
+    views: Arc<ViewStore>,
+}
+
 /// The newest published snapshot of the store, which every query run reads.
 pub(crate) struct PublishedStore {
-    snapshot: RwLock<(RawShards, Arc<ViewStore>)>,
+    data: RwLock<PublishedData>,
     /// The watermark as of the raw data published, `i64::MIN` before the
     /// first: no sample at or before it is expected any more.
     watermark_ms: std::sync::atomic::AtomicI64,
@@ -2732,15 +2793,27 @@ impl PublishedStore {
     /// Nothing published yet: no raw data, no views.
     pub(crate) fn new() -> Self {
         Self {
-            snapshot: RwLock::default(),
+            data: RwLock::default(),
             watermark_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
         }
     }
 
     /// Makes `raw_data`, complete through `watermark_ms`, what new runs
-    /// read.
-    pub(crate) fn publish_raw_data(&self, raw_data: RawShards, watermark_ms: Option<i64>) {
-        self.snapshot.write().unwrap_or_else(|e| e.into_inner()).0 = raw_data;
+    /// read; results cached from the raw data before that are stale from
+    /// `late_from_ms` on ([`crate::RawWriter::publish`]).
+    pub(crate) fn publish_raw_data(
+        &self,
+        raw_data: RawShards,
+        watermark_ms: Option<i64>,
+        late_from_ms: Option<i64>,
+    ) {
+        {
+            let mut data = self.data.write().unwrap_or_else(|e| e.into_inner());
+            data.raw_data = raw_data;
+            if let Some(late_from_ms) = late_from_ms {
+                data.raw_revisions.note(late_from_ms);
+            }
+        }
         if let Some(watermark_ms) = watermark_ms {
             self.watermark_ms.fetch_max(watermark_ms, Ordering::SeqCst);
         }
@@ -2754,7 +2827,7 @@ impl PublishedStore {
 
     /// Makes `views` what new runs read.
     pub(crate) fn publish_views(&self, views: Arc<ViewStore>) {
-        self.snapshot.write().unwrap_or_else(|e| e.into_inner()).1 = views;
+        self.data.write().unwrap_or_else(|e| e.into_inner()).views = views;
     }
 
     /// What runs starting now read: the newest published raw data and
@@ -2763,20 +2836,19 @@ impl PublishedStore {
     /// sample at or before this watermark.
     pub(crate) fn snapshot(&self) -> Snapshot {
         let watermark_ms = self.watermark_ms();
-        let (raw_data, views) = self
-            .snapshot
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        Snapshot::published(raw_data, views, watermark_ms)
+        let data = self.data.read().unwrap_or_else(|e| e.into_inner()).clone();
+        Snapshot {
+            raw_revisions: data.raw_revisions,
+            ..Snapshot::published(data.raw_data, data.views, watermark_ms)
+        }
     }
 
     /// The views last published.
     pub(crate) fn views(&self) -> Arc<ViewStore> {
-        self.snapshot
+        self.data
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .1
+            .views
             .clone()
     }
 }
@@ -3271,6 +3343,58 @@ mod tests {
                         .sum::<usize>()
             })
             .sum()
+    }
+
+    /// Raw data published with a late sample at 20 s makes stale the
+    /// results that read raw data at 20 s or later, not earlier ones, nor
+    /// those that read only views.
+    #[test]
+    fn late_raw_samples_make_later_raw_results_stale() {
+        let store = PublishedStore::new();
+        store.publish_raw_data(RawShards::default(), Some(30_000), None);
+        let before = store.snapshot();
+        store.publish_raw_data(RawShards::default(), Some(30_000), Some(20_000));
+        let after = store.snapshot();
+        let of_raw_data = before.revision(true);
+        assert!(!after.changed_since(of_raw_data, 19_999));
+        assert!(after.changed_since(of_raw_data, 20_000));
+        assert!(!after.changed_since(before.revision(false), 30_000));
+        assert!(!after.changed_since(after.revision(true), 30_000));
+    }
+
+    /// A late sample of a series an old block did not hold makes the
+    /// block's panes columnar again, now too few samples per series to fill
+    /// a block: they are not joined with the panes after the next block, so
+    /// a read of their range still returns every sample.
+    #[test]
+    fn a_block_does_not_span_another_block() {
+        let schema = schema();
+        let series = |instance: &str| {
+            crate::intern_pairs(&[("__name__", "m_store_test"), ("instance", instance)])
+        };
+        let sample = |instance: &str, timestamp_ms: i64| RawSample {
+            labels: series(instance),
+            timestamp_ms,
+            value: 1.0,
+        };
+        let mut raw = RawData::for_metrics(&["m_store_test".to_string()], 5_000);
+        // Two samples per pane: blocks of two panes at 4 samples per series.
+        let on_time: Vec<RawSample> = (1..=12).map(|i| sample("i0", i * 2_500)).collect();
+        raw.append(&on_time);
+        raw.seal_through(30_000);
+        compress_in_blocks_of(&mut raw, 20_000, 4);
+        let block_ends = |raw: &RawData| -> Vec<i64> {
+            let metric = &raw.by_metric["m_store_test"];
+            metric.compressed.keys().copied().collect()
+        };
+        assert_eq!(block_ends(&raw), [10_000, 20_000]);
+        raw.append(&[sample("i1", 1_000)]);
+        raw.seal_through(30_000);
+        compress_in_blocks_of(&mut raw, 30_000, 4);
+        assert_eq!(block_ends(&raw), [20_000, 30_000]);
+        let rows = |range| read_rows(&raw, &schema, Some(range), None).len();
+        assert_eq!(rows((0, 10_000)), 5);
+        assert_eq!(rows((0, 30_000)), 13);
     }
 
     /// Panes compressed several to a block read back as the columnar ones,
@@ -4071,12 +4195,12 @@ mod tests {
             .replace_window(&view, (110, 120), 0, Vec::new(), false)
             .unwrap()
             .is_none());
-        let revision = views.revision();
+        let revision = views.revisions.revision;
         assert!(views
             .replace_window(&view, (110, 120), 0, Vec::new(), true)
             .unwrap()
             .is_some());
-        assert!(views.changed_since(revision, 120));
+        assert!(views.revisions.changed_since(revision, 120));
         let ends: Vec<i64> = views.rows()[&1].iter().map(|(range, _)| range.1).collect();
         assert_eq!(ends, [110, 120, 130]);
         // Overlapping (115, 125], and (20, 30], past retention (130 − 100).
@@ -4193,9 +4317,9 @@ mod tests {
         for end in [10, 20, 30] {
             views.append(&view, (end - 10, end), Vec::new()).unwrap();
         }
-        let revision = views.revision();
+        let revision = views.revisions.revision;
         views.mark_incomplete(1, 20);
-        assert!(views.changed_since(revision, 20));
+        assert!(views.revisions.changed_since(revision, 20));
         let context = RunContext::new(
             asap_executor::runtime::Scope::Query {
                 evaluation_time_ms: 30,

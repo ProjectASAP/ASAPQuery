@@ -1029,6 +1029,23 @@ fn keeps_latest_samples(plan: &InstallablePlan) -> bool {
     })
 }
 
+/// The plan of `workload` that scans raw samples when a query is asked: raw
+/// samples kept, no latest-sample state.
+fn raw_scan_plan(workload: &PlanningWorkload) -> InstallablePlan {
+    let mut inputs = common::inputs(true);
+    inputs.deployment_capabilities.excluded_candidates =
+        serde_json::from_value(serde_json::json!([
+            {"summary_family": {"exact": "Last"}},
+            {"summary_family": {"exact": "LastOrStaleMarker"}},
+        ]))
+        .unwrap();
+    let plan = plan_workload(workload, &inputs)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0;
+    assert!(!keeps_latest_samples(&plan));
+    plan
+}
+
 /// `query` ([`gauge_m_workload`]) over the samples `points` gives, answered
 /// by the plan without raw samples, which keeps a latest-sample state per
 /// series, after checking that a plan scanning the raw samples (raw samples
@@ -1045,17 +1062,7 @@ async fn answer_from_latest_samples_as_a_raw_scan(
         keeps_latest_samples(&stored),
         "{query}: no latest-sample state"
     );
-    let mut raw_scan_inputs = common::inputs(true);
-    raw_scan_inputs.deployment_capabilities.excluded_candidates =
-        serde_json::from_value(serde_json::json!([
-            {"summary_family": {"exact": "Last"}},
-            {"summary_family": {"exact": "LastOrStaleMarker"}},
-        ]))
-        .unwrap();
-    let raw_scan = plan_workload(&workload, &raw_scan_inputs)
-        .unwrap_or_else(|e| panic!("{query}: {e}"))
-        .0;
-    assert!(!keeps_latest_samples(&raw_scan), "{query}");
+    let raw_scan = raw_scan_plan(&workload);
     let (stored_app, _) = run(&stored, &points()).await;
     let (raw_scan_app, _) = run(&raw_scan, &points()).await;
     let answered = answer(&stored_app, query).await;
@@ -1308,17 +1315,18 @@ async fn nan_samples_answer_as_prometheus() {
     }
 }
 
-/// A Last view merges late samples (within the default 15 s allowed
-/// lateness) into its sealed window instead of computing it again: a late
-/// sample older than the window's latest leaves the answer, a later one
-/// replaces it, and one sent again at the latest's time (a sender's retry,
-/// which the plan keeps no raw samples to recognize) leaves it, as
-/// Prometheus keeps a series' first sample at a time.
+/// A late sample (within the default 15 s allowed lateness) counts whichever
+/// plan answers: merged into a Last view's sealed window, or stored for a
+/// query-time raw scan. One older than the window's latest leaves the
+/// answer, a later one replaces it, and one sent again at the latest's time
+/// (a sender's retry) leaves it, as Prometheus keeps a series' first sample
+/// at a time. Every answer but the first replaces one the result cache kept.
 #[tokio::test]
-async fn a_latest_sample_view_merges_late_samples() {
+async fn late_samples_count_from_a_view_and_from_a_raw_scan() {
     let query = "max by (job) (m)";
-    let plan = plan_without_raw_samples(&gauge_m_workload(query), false);
-    assert!(keeps_latest_samples(&plan));
+    let workload = gauge_m_workload(query);
+    let stored = plan_without_raw_samples(&workload, false);
+    assert!(keeps_latest_samples(&stored));
     let sample = |before_ms: i64, value: f64| Point {
         labels: labels(&[("__name__", "m"), ("job", "a"), ("instance", "i1")]),
         timestamp_ms: EVALUATION_MS - before_ms,
@@ -1326,16 +1334,59 @@ async fn a_latest_sample_view_merges_late_samples() {
     };
     let mut points: Vec<Point> = (1..40).map(|step| sample(step * 15_000, 1.0)).collect();
     points.push(sample(5_000, 10.0));
+    let job_a = |value: f64| vec![(labels(&[("job", "a")]), value)];
+    for (name, plan) in [("view", stored), ("raw scan", raw_scan_plan(&workload))] {
+        let (app, state) = run(&plan, &points).await;
+        assert_eq!(answer(&app, query).await, job_a(10.0), "{name}");
+        for (late, answered) in [
+            (sample(10_000, 99.0), 10.0),
+            (sample(2_000, 20.0), 20.0),
+            (sample(2_000, 30.0), 20.0),
+        ] {
+            write_points(&app, &state, &[late]).await;
+            common::barrier(&app, EVALUATION_MS).await;
+            assert_eq!(answer(&app, query).await, job_a(answered), "{name}");
+        }
+    }
+}
+
+/// A metric read both by a query-time raw scan and through a stored view: a
+/// late sample changes both answers, and the same sample sent again changes
+/// neither, so the view's sum does not count it twice.
+#[tokio::test]
+async fn a_late_sample_reaches_a_raw_scan_and_a_view_of_its_metric_once() {
+    let (latest, sum) = ("max by (job) (m)", "sum by (job) (sum_over_time(m[30m]))");
+    let mut workload = serde_json::to_value(gauge_m_workload(latest)).unwrap();
+    let queries = workload["query_workload"]["repeating_queries"]
+        .as_array_mut()
+        .unwrap();
+    let mut second = queries[0].clone();
+    second["query"] = sum.into();
+    queries.push(second);
+    let plan = raw_scan_plan(&serde_json::from_value(workload).unwrap());
+    // The sum's window comes from views, so only the 15 s lookback of the
+    // latest sample is kept raw.
+    assert_eq!(
+        plan.dag.raw_data_retention().unwrap()[0].lookback_ms(),
+        Some(15_000)
+    );
+    assert!(!plan.dag.materialized_views().unwrap().is_empty());
+    let sample = |before_ms: i64, value: f64| Point {
+        labels: labels(&[("__name__", "m"), ("job", "a"), ("instance", "i1")]),
+        timestamp_ms: EVALUATION_MS - before_ms,
+        value,
+    };
+    // 120 samples of 1 in the 30 minutes before T.
+    let points: Vec<Point> = (0..160).map(|i| sample(5_000 + i * 15_000, 1.0)).collect();
     let (app, state) = run(&plan, &points).await;
     let job_a = |value: f64| vec![(labels(&[("job", "a")]), value)];
-    assert_eq!(answer(&app, query).await, job_a(10.0));
-    for (late, answered) in [
-        (sample(10_000, 99.0), 10.0),
-        (sample(2_000, 20.0), 20.0),
-        (sample(2_000, 30.0), 20.0),
-    ] {
-        write_points(&app, &state, &[late]).await;
+    assert_eq!(answer(&app, latest).await, job_a(1.0));
+    assert_eq!(answer(&app, sum).await, job_a(120.0));
+    for _ in 0..2 {
+        write_points(&app, &state, &[sample(2_000, 20.0)]).await;
         common::barrier(&app, EVALUATION_MS).await;
-        assert_eq!(answer(&app, query).await, job_a(answered));
+        assert_eq!(answer(&app, latest).await, job_a(20.0));
+        assert_eq!(answer(&app, sum).await, job_a(140.0));
     }
+    assert_eq!(state.engine.stats().samples_duplicate, 1);
 }

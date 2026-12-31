@@ -71,8 +71,10 @@ size limit is `ResourceExhausted`.
 - A sample at a time its series already has is dropped; the first value is
   kept, as Prometheus does.
 - A sample later than `--allowed-lateness-ms` behind the newest sample is
-  late. Within its views' retention it is merged into the stored window;
-  beyond it, it is dropped.
+  late. Within its views' retention it is merged into the stored window,
+  and within its raw data's retention it is stored for the queries that
+  scan raw samples; past both, it is dropped. An answer given before it
+  arrived can change when asked again.
 - The first window of each refresh group may have started before the
   server did, so it is skipped, unless `--stream-start-ms` says where the
   stream starts.
