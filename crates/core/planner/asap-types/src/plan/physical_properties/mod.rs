@@ -1,15 +1,15 @@
 //! A physical candidate's physical properties $p^{\mathrm{phys}}_v = (\tau, \ell)$
 //! (concepts doc `memo-groups-properties-requirements.md`, sections 1
-//! and 3): when it runs ([`ExecutionTiming`]) and how long its output lives
+//! and 2): when it runs ([`ExecutionTiming`]) and how long its output lives
 //! ([`Lifetime`]). There is no schedule property: a `None` or `OneEvaluation`
 //! output runs on the schedule of the context κ that runs it, and a tumbling
-//! grid is anchored at phase 0 with its width in the logical window layout.
+//! grid is anchored at phase 0 with its width an argument of the chain operator.
 //!
 //! | timing | lifetime | runs |
 //! |---|---|---|
 //! | query | `None` | in each context κ that reads it |
 //! | query | `OneEvaluation` | in one context κ; that evaluation's consumers share it |
-//! | query | `AcrossEvaluations` | one window when each window ends |
+//! | query | `AcrossEvaluations` | one window when each window ends, or one result at each evaluation time |
 //! | ingestion | `None` | inside the ingestion work that reads it |
 //! | ingestion | `AcrossEvaluations` | one window when each window ends |
 //! | ingestion | `OneEvaluation` | invalid: there is no evaluation at ingestion time |

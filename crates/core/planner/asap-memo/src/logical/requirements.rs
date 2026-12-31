@@ -4,10 +4,9 @@
 
 use asap_types::accuracy::AccuracyMetric;
 
-/// $r^{\log}_{c,i}$: only what $G_{c,i}$'s identity does not fix. Only a
-/// readout's input (`SummaryEstimate`, `FinalizeExactAccumulator`,
-/// `EvaluatePopulation` over an approximate state) carries one (concepts
-/// doc, section 2, "Logical requirements").
+/// $r^{\log}_{c,i}$: only what $G_{c,i}$'s identity does not fix. Only the
+/// input of a readout of a sketch state (`SummaryEstimate`, `SummaryJoin`)
+/// carries one (concepts doc, section 2, "Logical requirements").
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LogicalRequirements {
     /// `None` on every input that is not a readout's, and on a readout's
