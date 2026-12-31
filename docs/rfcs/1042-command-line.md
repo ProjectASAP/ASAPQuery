@@ -46,6 +46,8 @@ The end state has three main changes:
 - **Engine:** the part of the server that stores samples, builds views and
   computes answers. The engine includes the executor, which runs plans, and the
   storage engine, which keeps samples and views.
+- **Existing database:** the database a user already runs, such as Prometheus,
+  when AsapDB is placed in front of it.
 - **Data directory:** the directory where the server keeps its files.
 - **Remote Write:** the HTTP protocol Prometheus uses to send samples.
 
@@ -245,16 +247,17 @@ fails, and with code 2 on a usage error.
 
 `--config` names one YAML file. The file holds only deployment settings, never
 the workload or the plan. A typical file sets the address, where data comes from,
-the database for other queries, and the data directory:
+the database AsapDB sits in front of, and the data directory:
 
 ```yaml
 listen:
   http: 0.0.0.0:8088
 data_sources:
   - type: prometheus_remote_write
-query_fallback:
+existing_database:
   type: prometheus
   url: http://prometheus:9090
+  ingest_through: existing_database
 storage:
   data_dir: /var/lib/asapdb
 log:
@@ -279,13 +282,35 @@ file:
 ```sh
 asapdb serve --workload workload.json --config asapdb.yaml \
   --set threads.ingest=8 \
-  --set 'query_fallback={type: prometheus, url: http://prometheus:9090}'
+  --set existing_database.url=http://prometheus:9090
 ```
 
 `--set` reads the value as YAML.
 
 The [appendix](#appendix-server-flags-to-configuration-keys) lists every
 setting.
+
+#### Which settings belong in the file
+
+Who has enough information to choose a value decides where the setting goes:
+
+| Kind | Who chooses the value | Where it is | Examples |
+|---|---|---|---|
+| Basic | Only the user can | The file, and the quickstart | Addresses, the data directory, `data_sources`, `existing_database` |
+| Resources and trade-offs | AsapDB chooses a default, and the user can change it | The file, and an "Advanced" section of the docs | Threads, memory limits, how late a sample may arrive, how often files are synced to disk |
+| Internal | Developers | Only the code, where tests and benchmarks can change it | Batch sizes, the time one view file covers |
+
+One question separates the last two kinds: **can one sentence tell a user when to
+change the setting?**
+
+- `storage.view_cache_max_bytes`: yes. "Lower it when the machine runs out of
+  memory; queries then get slower." It belongs in the file.
+- The number of samples grouped before they are added to views: no. Only a
+  benchmark can find a good value. It stays in the code.
+
+The docs give that sentence, with the cost of the change, for every advanced
+setting. Developers choose the internal values with benchmarks. If the best value
+depends on the machine or the workload, AsapDB should choose it automatically.
 
 #### `data_sources`: where data comes from
 
@@ -310,9 +335,9 @@ data_sources:
     path: data.csv
     format: csv
     metric: cpu_usage
-    value_col: value
-    label_cols: [host, region]
-    timestamp_col: ts
+    value_column: value
+    label_columns: [host, region]
+    timestamp_column: ts
 ```
 
 The server reads a `file` source once, at startup, after the plan is ready. The
@@ -325,21 +350,52 @@ an `otlp` source is therefore an error, which `check` also reports.
 A `clickhouse_http` source, which would accept ClickHouse inserts, is future work
 ([#1049](https://github.com/ProjectASAP/AsapDB/issues/1049)).
 
-#### `query_fallback`: who answers other queries
+#### `existing_database`: the database AsapDB sits in front of
 
-`query_fallback` names one database that answers the queries the plan does not
-answer. Without `query_fallback`, the server refuses those queries. One database
-is enough because all queries in a workload share one language.
+`existing_database` selects the deployment mode:
 
-| Type | Queries |
-|---|---|
-| `prometheus` | PromQL |
-| `victoriametrics` | PromQL |
-| `clickhouse` | SQL |
+- **Standalone**, without it: AsapDB is the only database, and the server refuses
+  the queries the plan does not answer.
+- **Drop-in**, with it: AsapDB sends those queries to the existing database.
 
-Each type takes a `url` and a `timeout_seconds`. `clickhouse` also takes a
-`database`. At startup, `serve` logs a warning if the database does not answer,
-but still starts, because a database that is down may come back.
+```yaml
+existing_database:
+  type: victoriametrics
+  url: http://victoriametrics:8428
+  ingest_through: asapdb
+```
+
+`ingest_through` says which database your data sources send samples to:
+
+| `ingest_through` | Path of the samples | Example |
+|---|---|---|
+| `asapdb` | data sources → AsapDB → existing database | An agent writes to AsapDB, which writes every sample on to VictoriaMetrics |
+| `existing_database` | data sources → existing database → AsapDB | Prometheus scrapes its targets and sends AsapDB a copy with `remote_write` |
+
+`ingest_through` has no default, because AsapDB cannot detect the path. A wrong
+guess would leave samples out of the existing database, or write them twice. If
+the setting is missing, `check` and `serve` fail and explain both values.
+
+| Type | Queries | `ingest_through: asapdb` |
+|---|---|---|
+| `prometheus` | PromQL | not supported yet |
+| `victoriametrics` | PromQL | supported, with `prometheus_remote_write` as the only data source |
+| `clickhouse` | SQL | not supported yet |
+
+An unsupported combination is an error. So is a type whose query language is not
+the workload's: that database could not answer any of the workload's queries. One
+database is enough because all queries in a workload share one language.
+
+For `prometheus` and `victoriametrics`, AsapDB also passes on every request it
+does not serve itself, such as `/api/v1/labels`, which Grafana needs. The one
+exception is the path of a data source that `data_sources` does not list: the
+server refuses it, because the samples would otherwise bypass AsapDB.
+
+Each type also takes `timeout_seconds`, and `clickhouse` takes `database`. With
+`ingest_through: asapdb`, two more settings limit the samples waiting to be
+written: `write_queue_max_bytes` and `write_concurrency`. At startup, `serve` logs
+a warning if the database does not answer, but still starts, because a database
+that is down may come back.
 
 ### Planning at startup
 
@@ -384,6 +440,13 @@ A maintainer has chosen each option below.
 - **Chosen: only listed data sources are accepted.** The configuration file then
   shows exactly where data can come from. Accepting every HTTP source, as today,
   was rejected because `data_sources` would not show what the server accepts.
+- **Chosen: one setting describes the existing database.** `query_fallback` for
+  queries and `--raw-store-url` for samples were rejected because they could name
+  two databases, and then only one of them would get the queries.
+- **Chosen: `ingest_through` names the database that gets the samples first.** A
+  setting such as `forward_samples: true` was rejected because it describes what
+  AsapDB does, and not how the user's system is connected. A separate drop-in
+  command or flag was rejected because it could contradict the file.
 - **Chosen: forwarding is off by default.** The legacy ASAPQuery engine had the
   same default. Today's default forwards to `localhost:9090`, which the user may
   not run.
@@ -418,6 +481,14 @@ A maintainer has chosen each option below.
 - **Chosen: `serve` only warns about an unreachable database.** The server can
   still answer planned queries. Refusing to start, as the legacy ASAPQuery
   engine did, would tie the server's start to another system.
+- **Chosen: some keys get clearer names than their flags.** The name says whether
+  a setting is a limit, and in which unit. For example, `result_cache_bytes`
+  becomes `result_cache_max_bytes`, and `value_col` becomes `value_column`, as in
+  the file that `sql_tables` names. Renaming later would break users' files.
+- **Chosen: internal settings stay out of the file.** An `internal` section was
+  rejected because users would come to depend on it, and the values could then no
+  longer change freely. Hidden environment variables were rejected because nobody
+  could see that one was in effect.
 - **Chosen: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
 - **Chosen: no positional arguments.** Every input has a named flag, so a command
@@ -437,10 +508,15 @@ A maintainer has chosen each option below.
 
 ## Open questions
 
+- **Should AsapDB pass write and delete requests on to the existing database?**
+  It does for now, as today's forward mode does.
+  [#1301](https://github.com/ProjectASAP/AsapDB/issues/1301) will decide.
 - **What is the format of a batch query file?**
   [#1047](https://github.com/ProjectASAP/AsapDB/issues/1047) will decide.
-- **Where are raw samples stored, and how does AsapDB use an external store?**
-  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide.
+- **Where does AsapDB itself store raw samples?** `existing_database` settles how
+  AsapDB uses an external store.
+  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide the
+  rest.
 
 ## Future improvements
 
@@ -459,13 +535,26 @@ each flag. The CLI reference must be updated to describe the configuration keys
 when the configuration file is implemented.
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
-`true`. Seven flags have no key:
+`true`. These flags have no key:
 
 - `--workload`, `--plan` and `--collector-views`: they stay flags of `asapdb serve`.
-- `--no-forward`: leaving out `query_fallback` has the same effect.
-- `--raw-store-url`, `--raw-forward-queue-bytes` and `--raw-forward-concurrency`:
-  [#1051](https://github.com/ProjectASAP/AsapDB/issues/1051) will decide the
-  design of the raw store.
+- `--no-forward`: leaving out `existing_database` has the same effect.
+- `--measured-operation-costs`: the `cost_inputs` file already has a field for the
+  measured costs. `asapdb plan` drops this flag too.
+- The flags below, which are
+  [internal settings](#which-settings-belong-in-the-file). The server keeps
+  today's defaults.
+
+| Removed flag | What it sets |
+|---|---|
+| `--no-label-pushdown` | Read every series and filter by label later, for comparison |
+| `--no-shared-results` | Compute a result that several queries share once per query, for comparison |
+| `--view-read` | The system call that reads view files |
+| `--view-segment-ms` | How much time one view file covers |
+| `--push-batch-samples`, `--push-batch-max-ms` | How many samples are grouped before they are added to views |
+| `--query-time-results-retention-ms` | How long shared query results are kept; `query_time_results_max_bytes` still limits their memory |
+| `--ingest-batch-size` | Rows of a file handed to the engine at once |
+| `--max-persist-backlog-bytes` | Nothing: windows waiting to be written beyond it are only counted in a metric |
 
 **Top level**
 
@@ -486,7 +575,6 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 | `--sql-tables` | `sql_tables` |
 | `--deployment-capabilities` | `deployment_capabilities` |
 | `--cost-inputs` | `cost_inputs` |
-| `--measured-operation-costs` | `measured_operation_costs` |
 | `--ignore-accuracy-guarantees` | `ignore_accuracy_guarantees` |
 
 **`listen`**
@@ -513,15 +601,14 @@ the collector views file.
 | `--ingest-file-advance-watermark` | `advance_watermark` |
 | `--ingest-format` | `format` |
 | `--ingest-metric-name` | `metric` |
-| `--ingest-value-col` | `value_col` |
-| `--ingest-label-cols` | `label_cols` |
-| `--ingest-timestamp-col` | `timestamp_col` |
+| `--ingest-value-col` | `value_column` |
+| `--ingest-label-cols` | `label_columns` |
+| `--ingest-timestamp-col` | `timestamp_column` |
 | `--ingest-timestamp-unit` | `timestamp_unit` |
 | `--ingest-start-ts-ms` | `start_ts_ms` |
 | `--ingest-ts-step-ms` | `ts_step_ms` |
-| `--ingest-batch-size` | `batch_size` |
 
-**`query_fallback`**
+**`existing_database`**
 
 | Flag today | Key |
 |---|---|
@@ -529,6 +616,9 @@ the collector views file.
 | `--clickhouse-url` | `url` |
 | `--clickhouse-database` | `database` |
 | `--forward-timeout-seconds` | `timeout_seconds` |
+| `--raw-store-url` | `url`, with `ingest_through: asapdb` |
+| `--raw-forward-queue-bytes` | `write_queue_max_bytes` |
+| `--raw-forward-concurrency` | `write_concurrency` |
 
 **`ingest`**
 
@@ -538,7 +628,7 @@ the collector views file.
 | `--max-future-ms` | `max_future_ms` |
 | `--stream-start-ms` | `stream_start_ms` |
 | `--max-queued-samples` | `max_queued_samples` |
-| `--max-precompute-backlog` | `max_precompute_backlog` |
+| `--max-precompute-backlog` | `max_precompute_backlog_windows` |
 
 **`storage`**
 
@@ -550,9 +640,6 @@ the collector views file.
 | `--view-sync-interval-ms` | `view_sync_interval_ms` |
 | `--view-cache-max-bytes` | `view_cache_max_bytes` |
 | `--view-cache-idle-ms` | `view_cache_idle_ms` |
-| `--view-segment-ms` | `view_segment_ms` |
-| `--view-read` | `view_read` |
-| `--max-persist-backlog-bytes` | `max_persist_backlog_bytes` |
 
 `data_dir` replaces `--view-dir` with the parent directory: views move to
 `data_dir/views/`.
@@ -562,9 +649,7 @@ the collector views file.
 | Flag today | Key |
 |---|---|
 | `--no-result-cache` | `result_cache` |
-| `--result-cache-bytes` | `result_cache_bytes` |
-| `--no-shared-results` | `shared_results` |
-| `--query-time-results-retention-ms` | `query_time_results_retention_ms` |
+| `--result-cache-bytes` | `result_cache_max_bytes` |
 | `--query-time-results-max-bytes` | `query_time_results_max_bytes` |
 
 **`precompute`**
@@ -573,8 +658,6 @@ the collector views file.
 |---|---|
 | `--precompute-mode` | `mode` |
 | `--precompute-memory-budget-bytes` | `memory_budget_bytes` |
-| `--push-batch-samples` | `push_batch_samples` |
-| `--push-batch-max-ms` | `push_batch_max_ms` |
 
 **`threads`** (`asapdb explain` uses the same names)
 
@@ -589,4 +672,4 @@ the collector views file.
 
 | Flag today | Key |
 |---|---|
-| `--run-memory-limit-bytes` | `run_memory_bytes` |
+| `--run-memory-limit-bytes` | `max_memory_bytes_per_run` |
