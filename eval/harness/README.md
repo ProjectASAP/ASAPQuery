@@ -56,7 +56,7 @@ python3 report.py --prep ../prep/seed-862.workload-01.s1000 --run ../runs/w01 \
 ProjectASAP/ASAPPlanner#780; its values are Pareto) only when the backend's
 pinned Planner has it.
 
-# ASAP data plane vs VictoriaMetrics demo
+# ASAP data plane vs VictoriaMetrics
 
 Two arms under test, one reference, on the same feed and query schedule:
 
@@ -95,40 +95,40 @@ differs from Prometheus' by design.
 
 Planning is offline: `prepare.py` times `asapdb plan` on the
 joint workload (wall seconds, CPU core-seconds and peak RSS from `wait4`,
-`backend/plan_joint_summary.json`) and `demo_table.py` prints it as a
+`backend/plan_joint_summary.json`) and `comparison_table.py` prints it as a
 separate one-time line; it is never in an arm's CPU or RSS. Planning enforces
 the accuracy guarantees unless `IGNORE_ACCURACY_GUARANTEES=1` (the earlier MVP
 runs ignored them). `prepare.py` writes the `PlanningWorkload` itself in
 ASAPPlanner main's format (`fixed_interval_at` demand, `column_signs`);
 `WORKLOAD_EMITTER=converter` uses the older example binary.
 
-Workloads: seed-862 `workload-01..03`, and `demo/dashboard-heavy`
+Workloads: seed-862 `workload-01..03`, and `eval/dashboard-heavy`
 (`../workloads/dashboard-heavy.json`: `quantile_over_time(0.99, data[1h])`,
 `topk(10, sum by (region, service, job) (rate(data_total[1h])))`,
 `max_over_time(data[30m])`, `sum by (region, service) (increase(data_total[1h]))`,
 every 10-15 s). Its ingest phase is the longest window (1 h) per arm.
-`demo/smoke` is the same shapes with 1-minute windows, for a quick check.
+`eval/smoke` is the same shapes with 1-minute windows, for a quick check.
 
 Placement (one host): `run.py --arm-cores N` pins each arm's engine
 processes to its own cpuset of N cores (consecutive blocks from cpu 0 in
 `--arms` order; `--arm-cpus` sets them explicitly); the feeders and the
 harness (scheduler + query client) run on the remaining cores, and
-`run_vm_demo.sh` moves the monitoring stack there too. Arms run one after
+`compare_systems.sh` moves the monitoring stack there too. Arms run one after
 another on the same feed. Each arm's cpusets are recorded in
 `resources.json`. At the end of each arm, run.py saves the engine's own
 `/metrics` (`engine_metrics_end.txt`: the data plane's query-time result
 hits/misses/computes and backlog, VictoriaMetrics' counters), which
-`demo_table.py` prints.
+`comparison_table.py` prints.
 
 ```sh
-SERIES="1000 10000" ARM_CORES=16 QUERY_PHASE_S=600 WORKLOADS="demo/dashboard-heavy" ../scripts/run_vm_demo.sh
+SERIES="1000 10000" ARM_CORES=16 QUERY_PHASE_S=600 WORKLOADS="eval/dashboard-heavy" ../scripts/compare_systems.sh
 ```
 
-`run_vm_demo.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`asapdb`
+`compare_systems.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`asapdb`
 there when missing (from `$BACKEND_DIR`), starts the monitoring stack
 (`../../deployment/monitoring`: docker compose, or `run_binaries.sh` without docker), and
 for each workload runs prepare → run (`--metrics-port 19093`) → `report.py`
-→ `demo_table.py` (also into the monitoring textfile directory). `PROFILE=1`
+→ `comparison_table.py` (also into the monitoring textfile directory). `PROFILE=1`
 runs `../scripts/profile_query_phase.sh` beside it. Grafana:
 `http://127.0.0.1:13000/d/asap-vs-vm`.
 
@@ -145,8 +145,8 @@ arms alike; ASAPPlanner plans the workload with `range_evaluation
 {step_ms, span_ms}` on each entry. Each request reads span + window, so the
 ingest phase grows by the span. Range runs go to their own prep/run
 directories (`.range-15-3600` suffix) and are reported apart
-(`demo_table.py` names the mode; report.py compares the matrices per series
-and step). `run_vm_demo.sh` runs both groups (`MODES="instant range"`,
+(`comparison_table.py` names the mode; report.py compares the matrices per series
+and step). `compare_systems.sh` runs both groups (`MODES="instant range"`,
 `RANGE=15:3600`).
 
 ## Disk
@@ -158,82 +158,10 @@ written and read (`/proc/<pid>/io` write_bytes/read_bytes) are recorded per
 phase and shown per component; `resources.json` `storage_bytes` has each data
 directory's size at the end.
 
-## Live Grafana demo (`../demo/run_live_demo.sh`)
-
-A long-running setup for showing the comparison in Grafana:
-one paced feeder per engine (same seed and start, real time, continuous)
-sends the same samples to the ASAP data plane (no `existing_database`, the plan of
-`workloads/dashboard-live.json` planned with `range_evaluation` step 15 s,
-span 1 h; views persisted in `demo/live/data/asapdb`), VictoriaMetrics (no
-stream aggregation) and Prometheus 3.5 (exact). Each engine runs on its own
-cpuset (`ASAP_CPUS`, `VM_CPUS`, `PROM_CPUS`; feeders and proxies on
-`AUX_CPUS`). `dashboard-live` is dashboard-heavy's query shapes aggregated to
-at most 20 output series (so a panel stays readable at 10k input series) at
-1 sample/s.
-
-Grafana queries each engine through `demo/live/proxy.py`, a pass-through that logs
-every request (start/end/step, status, the data plane's refusal reason) to
-`demo/live/logs/requests-*.jsonl` and exports `live_proxy_*` metrics. Data sources
-`ASAP`, `VictoriaMetrics`, `Prometheus (exact)` are provisioned
-(`../demo/monitoring/grafana-datasources-live.yml`, which `../demo/run_live_demo.sh` drops into
-the monitoring stack); the dashboard `asap-vs-vm-live`
-(`../demo/monitoring/make_live_dashboard.py`) has one row
-per query with the three panels side by side, all `query_range` over the last
-hour at a 15 s step (min interval 15 s, max data points 11000), shifted 6 s
-back (the query delay). Grafana aligns start and end down to a multiple of the step (UTC
-dashboard), so every request lands on the plan's grid and its newest step's
-windows are closed past the 2 s allowed lateness.
-
-The data plane refuses a whole range request if any step reads a window it
-has no rows for, so the ASAP panels answer once span + longest window
-(2 h for `dashboard-live`) of data exist after the feed starts; before that
-they show the refusal.
-
-```sh
-SERIES=10000 ../demo/run_live_demo.sh start  # plan, start, wire up monitoring
-../demo/run_live_demo.sh status               # processes, ingestion, recent requests
-../demo/run_live_demo.sh verify --since-minutes 30   # per data source and query: statuses, start/end/step seen
-EXACT=1 ../demo/run_live_demo.sh compare      # ASAP and VM vs Prometheus on the plan's grid (needs EXACT=1 at start)
-../demo/run_live_demo.sh browse --minutes 10  # headless browser holds the dashboard open; screenshots
-ssh -N -L 13000:127.0.0.1:13000 <run host>   # then http://127.0.0.1:13000/d/asap-vs-vm-live
-```
-
 ## Screenshots
 
 `../deployment/monitoring/screenshot.sh <uid> <from> <to> <out dir> [var=value]` renders a
 dashboard (whole page) and each panel alone to PNG with headless Chromium
-(pinned Playwright image). `run_vm_demo.sh` does it for `asap-vs-vm` over each
+(pinned Playwright image). `compare_systems.sh` does it for `asap-vs-vm` over each
 run's time range with `SCREENSHOTS=1`. The report panels read gauges written
 after the run, so render with `to` at or after the report time.
-
-## Presentation dashboard (`asap-demo`)
-
-`SERIES=1000 WORKLOAD=asap-demo ../demo/run_live_demo.sh start` runs the live setup
-on `workloads/asap-demo.json` (gauge `lat` and counter `reqs` per series;
-`http_requests_total` with 20 status codes, one 5xx, uniform increments so
-5% of requests are 5xx; gauge `queue_depth`; all 1 sample/s) and generates
-`../demo/monitoring/make_demo_dashboard.py` -> uid `asap-demo`: ASAP vs
-VictoriaMetrics only, resource usage only. A reference VictoriaMetrics with its
-own feeder and no query load is the reference for `demo/live/accuracy.py` (max relative error per query
-and the answers table, every minute, at a time on the plan's grid) and is
-never shown. The Resources and Scale rows read the final experiment from
-`REPORT_DATA` (a final experiment's report_data.json, not in this repository; keys in
-`demo/live/experiment_to_textfile.py`); without it those rows stay empty. ASAP answers a panel once window + 1 h
-span of data exist (2 h for the 1 h windows, 7 h for the 6 h window).
-
-### Ingestion while querying (live)
-
-`../demo/run_live_demo.sh load on|off` starts or stops the query load
-(`demo/live/query_load.py`): the planned queries at their intervals, sent alike to
-both engines, 6 s after each evaluation time, at most one request in flight
-per engine and query. Starting and stopping it posts annotations on the
-dashboards. `demo/live/ingest_exporter.py` (port 19724) exports, per engine:
-- the feeder's start lag and its overrun ticks (from the feeder logs);
-- what the feeder offers;
-- answer freshness: VictoriaMetrics' `now - max(timestamp(lat))`, and ASAP's
-  watermark lag;
-- one series of `max_over_time(lat[30m])` from both engines.
-
-The asap-demo row "Ingestion while querying" shows these. The live setup gives
-each engine 12 cores (ASAP 24-35, VictoriaMetrics 36-47). The feeders, the
-query load, the proxies and the browser use 48-55.

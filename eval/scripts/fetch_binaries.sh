@@ -1,5 +1,5 @@
 #!/bin/bash
-# Download the pinned third-party binaries the VictoriaMetrics demo uses into
+# Download the pinned third-party binaries the comparison uses into
 # $BIN_DIR (required), each checked against its pinned sha256.
 # Already-present binaries are kept. Linux amd64 only.
 #

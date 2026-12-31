@@ -1,9 +1,9 @@
 #!/bin/bash
-# CPU-profile the demo arms during their query phase.
+# CPU-profile the arms during their query phase.
 #
 #   scripts/profile_query_phase.sh RUN_DIR [SECONDS] [ARMS]
 #
-# Start it next to run.py (run_vm_demo.sh does with PROFILE=1). For each arm
+# Start it next to run.py (compare_systems.sh does with PROFILE=1). For each arm
 # in ARMS (default "victoriametrics asap") it waits for RUN_DIR/<arm>/state.json
 # to say the query phase started (run.py writes it), waits PROFILE_OFFSET_S
 # (default 10), then profiles the arm's engine for SECONDS (default 60):

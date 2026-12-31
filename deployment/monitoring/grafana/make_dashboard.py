@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Write dashboards/asap-vs-vm.json, the Grafana dashboard of the ASAP data
-plane vs VictoriaMetrics demo. Rerun after editing; Grafana reloads it.
+plane vs VictoriaMetrics comparison. Rerun after editing; Grafana reloads it.
 
 Sources (all through the monitoring Prometheus, datasource uid `monprom`):
   asap_bench_*         harness run.py --metrics-port (live) and
-  asap_bench_report_*  demo_table.py --textfile-dir (after a run; node-exporter)
+  asap_bench_report_*  comparison_table.py --textfile-dir (after a run; node-exporter)
   namedprocess_*       process-exporter
   asap_*               the data plane's GET /metrics (names assumed; regex matched)
   vm_*, go_*, process_* VictoriaMetrics' /metrics

@@ -184,8 +184,6 @@ This is the starting point of the scale sweep.
 | `cache_hits_total` / `cache_lookups_total` | counter | 10k / 10k | 200k |
 | `queue_depth` / `capacity_rps` / `request_latency_seconds` | gauge | 10k each | 300k |
 | `http_request_duration_seconds_bucket` | histogram | 10k × 8 `le` | 800k |
-| `power` | gauge | 10k | 100k |
-| `delivery_latency_bucket`, `calc_duration_bucket`, `data_latency_bucket` | histogram | 10k × 8 `le` each | 800k each |
 
 The data is semantically valid: errors ≤ requests, hits ≤ lookups,
 histogram buckets cumulative in `le`; 5% of counters reset every
@@ -210,17 +208,8 @@ histogram buckets cumulative in `le`; 5% of counters reset every
 | I | `sum by (region) (max by (region, service) (max_over_time(queue_depth[1h])))` | 15 s |
 | J | `max by (job) (max_over_time(queue_depth[1h])) > max by (job) (max_over_time(queue_depth[1h] offset 1h))` | 15 s |
 | K | `sum(increase(http_errors_total[1h])) / sum(increase(http_requests_total[1h]))` | 15 s |
-| L1 | `stddev_over_time(power{host=~".*"}[6h])` | 15 s |
-| L2 | `quantile_over_time(1., power{host=~"<pattern>"}[6h])` | 15 s |
-| L3 | `quantile_over_time(0.99, power{host=~".*"}[6h])` | 15 s |
-| L4 | `sum by (le) (rate(delivery_latency_bucket{region=~"<pattern>", host=~"<200+ hosts>", kind="written"}[40s]))` | 15 s |
-| L5 | `histogram_quantile(0.95, sum by (le, svc) (rate(label_replace(calc_duration_bucket{env="prod"}, "svc", "$1", "service", "<regex>")[1m]))) > 2` | 15 s |
-| L6 | `histogram_quantile(0.95, sum by (le, app, instance) (rate(data_latency_bucket{app=~"<pattern>", instance=~"<pattern>", env="prod"}[30s]))) offset 30s` | 15 s |
 
-L1–L6 are common slow-query shapes (long lookbacks, quantiles over long
-windows, high-cardinality series with broad regex matchers, histogram
-quantiles with `label_replace` and `offset`) with their windows capped at
-6 h. Queries that read each series' latest sample (instant selectors joined
+Queries that read each series' latest sample (instant selectors joined
 with `and on`, `unless on`, several `group_left` levels) cannot be planned
 without raw data; they are shown only with VictoriaMetrics as the existing database (section 10.1), answered
 by VictoriaMetrics and labelled as such.
