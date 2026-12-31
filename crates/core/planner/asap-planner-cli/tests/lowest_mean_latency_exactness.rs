@@ -1,5 +1,5 @@
 //! The speed-ups of cost model 3's `lowest_mean_latency` keep its optimum
-//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+//! (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, section
 //! 2.5): with the pre-solve exclusions (θ dominance, the feasible-plan
 //! bound), the flow-formulated reads and the lazy tie-break solves, the
 //! selected plan's mean latency is the one the full MILP finds without

@@ -17,7 +17,7 @@ class DockerignoreMatcherTest(unittest.TestCase):
         """`/target` and `target` drop only the root build folder."""
         for pattern in ("/target\n", "target\n"):
             rules = parse_dockerignore(pattern)
-            self.assertTrue(excluded("target/debug/asapdb-server", rules))
+            self.assertTrue(excluded("target/debug/asapdb", rules))
             self.assertFalse(excluded(SOURCE, rules))
 
     def test_a_later_exception_keeps_what_an_earlier_pattern_dropped(self):

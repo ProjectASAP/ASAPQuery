@@ -1,4 +1,4 @@
-# ASAPPlanner Plan Viewer
+# Plan Viewer
 
 A browser view of what the planner does with one workload, read from an
 `asap-stage-pipeline/v2` document written by the `asap_planner` devtool
@@ -17,11 +17,11 @@ document shows:
   views, the candidates it pruned and the size and times of its MILP, or why
   no plan was selected.
 
-To run it, see [RUNNING.md](RUNNING.md).
+To start it, see the [Plan Viewer guide](../../../docs/user-guide/plan-viewer.md#start-it).
 
 ## The page
 
-- **Examples**: one tab per entry of `examples.json`: #509 Examples 1, 3a
+- **Examples**: one tab per entry of `examples.json`: ProjectASAP/ASAPPlanner#509 Examples 1, 3a
   and 3b. The local server plans each one the first time it starts.
   `#example3b` in the URL opens that example.
 - **Workload sets** (button): one table per set listed in
@@ -207,7 +207,13 @@ them can take several minutes.
 
 `memo-examples/` holds smaller `PlanningWorkload` files, each the smallest
 subset of an ASAPQuery paper workload template that shows one kind of
-sharing; open one with **Open stage document or workload…**.
+sharing; open one with **Open stage document or workload…**. Tests read
+most of them; these two are viewer examples only:
+
+- `promql/rangeheavy-t5-q05-1h-60s-300s.json`: the same p50 over a 1h
+  window at two repeat intervals, 60 s and 300 s.
+- `promql/rangeheavy-t7-t4-1h.json`: `sum_over_time(data[1h])` per series
+  and its `sum by (job)` rollup.
 
 The two paper sets (paper-rangeheavy-first7, paper-rollupheavy-first7; one
 workload each) are the first seven queries of the paper's W-RangeHeavy

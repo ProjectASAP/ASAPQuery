@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::summary_type::{
     ExactKind, ExactParams, SamplingKind, SamplingParams, SketchAlgorithm, StatModelKind,
-    StatModelParams, WaveletKind, WaveletParams,
+    StatModelParams, SummaryTypeCapability, WaveletKind, WaveletParams,
 };
 
 /// Zero-based position of a column in a particular operator's input or output.
@@ -375,35 +375,29 @@ impl Schema {
     }
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
-/// Whether a view of `schema` holds an exact state whose value depends on
-/// the order of its samples: a counter (its merge needs inputs consecutive
-/// in time, for its resets) or an instant rate (its last two samples have
-/// no merge). A latest sample is not: of two states, the later sample
-/// wins in any order; of two at one time, the one merged first, so a late
-/// sample sent again at a window's latest time leaves it, as Prometheus
-/// keeps the first sample at a time. The source phase does not assign such
-/// a view to a source (its rule (e)).
-pub fn holds_order_sensitive_state(schema: &Schema) -> bool {
-    // By kind, not ASAPPlanner's `merges_groups`: it is false for a latest
-    // sample too (its merge takes windows of one series), yet that merge
-    // does not depend on their order.
-    schema.fields.iter().any(|field| match field.dtype {
-        FieldDataType::ExactAggregate(kind, _) => match kind {
-            ExactKind::Counter | ExactKind::IRate => true,
-            ExactKind::Sum
-            | ExactKind::Count
-            | ExactKind::Min
-            | ExactKind::Max
-            | ExactKind::Last
-            | ExactKind::LastOrStaleMarker
-            // A running mean's windows merge in any order (to rounding).
-            | ExactKind::Avg => false,
-        },
-        _ => false,
-    })
+/// Whether a view of `schema` holds a state that needs a series' samples
+/// consecutive in time
+/// ([`SummaryTypeCapability::needs_inputs_consecutive_in_time`]), so its
+/// value depends on the order of its samples: a
+/// counter (its merge joins consecutive time ranges, for its resets) or an
+/// instant rate (its last two samples have no merge). A latest sample is
+/// not: of two states, the later sample wins in any order; of two at one
+/// time, the one merged first, so a late sample sent again at a window's
+/// latest time leaves it, as Prometheus keeps the first sample at a time.
+/// The source phase does not assign such a view to a source (its rule (e)),
+/// and the parallelism phase and the ingest engine compute its windows
+/// again from raw samples when late samples come, whatever its mergeability
+/// by time
+/// ([`PartitionKey::ByTime`](crate::ir::operator::mergeability::PartitionKey::ByTime)
+/// says why).
+pub fn needs_consecutive_samples(schema: &Schema) -> bool {
+    schema
+        .fields
+        .iter()
+        .any(|field| SummaryTypeCapability::needs_inputs_consecutive_in_time(&field.dtype))
 }
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests;

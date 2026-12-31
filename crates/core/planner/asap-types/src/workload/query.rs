@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::accuracy::AccuracyTarget;
 use crate::deployment_capabilities::FinalResultsCache;
 use crate::ir::operator::TimeShift;
-use crate::stages::EvaluationGrid;
+use crate::plan::EvaluationGrid;
 use serde::{Deserialize, Serialize};
 
 use super::data::validate_rate;
@@ -347,7 +347,7 @@ impl QueryRecurrence {
     /// known: an estimated rate, a one-off query without a time, an unknown
     /// recurrence, or a zero interval. Pass 2's chain widths and the evaluation grids of
     /// Stage 3's contexts, which
-    /// [`PhysicalASAPMemoCandidates::delivers_on`](crate::stages::PhysicalASAPMemoCandidates::delivers_on)
+    /// `asap_memo::PhysicalASAPMemoCandidates::delivers_on`
     /// reads, both come from it.
     pub fn evaluation_grid_ms(&self, range_evaluation: Option<RangeEvaluation>) -> Option<u64> {
         let times_grid_ms = match self {
@@ -1029,7 +1029,7 @@ mod tests {
     }
 
     /// A fixed interval without an evaluation phase is rejected at parse
-    /// time, naming `fixed_interval_at` (#1260).
+    /// time, naming `fixed_interval_at` (ProjectASAP/ASAPPlanner#1260).
     #[test]
     fn fixed_interval_without_phase_is_rejected() {
         let error =

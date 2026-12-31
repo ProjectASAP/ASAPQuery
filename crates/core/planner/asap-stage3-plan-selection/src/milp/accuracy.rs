@@ -1,5 +1,5 @@
 //! The accuracy extension of the selection MILP
-//! (`docs/planner/design_docs/concepts/accuracy-models.md`, "Checking each query's
+//! (`docs/design/planner/concepts/accuracy-models.md`, "Checking each query's
 //! target in selection: constraint (K)"): constraint (K), per execution and
 //! per error metric, over the error each execution adds and passes on
 //! ([`AccuracyRules`], [`ErrorModel`]), and the same rule checked on one
@@ -18,8 +18,8 @@ use asap_accuracy::{
     inputs_read_value_by_value, query_roots_with_target, ranks_by_estimate,
     takes_each_value_from_one_input, tolerated_limit, ErrorContract, ErrorMetricsOfMemo,
 };
+use asap_memo::{CandidateForMemoGroupId, MemoGroupId};
 use asap_types::accuracy::{AccuracyMetric, FailureProbabilityBound};
-use asap_types::stages::{CandidateForMemoGroupId, MemoGroupId};
 
 use super::equivalent_contexts::SharedVariables;
 use super::model::SelectionInputs;

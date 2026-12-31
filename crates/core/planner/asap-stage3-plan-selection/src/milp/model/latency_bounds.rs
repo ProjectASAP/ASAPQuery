@@ -43,7 +43,7 @@ use asap_cost::{
     dependency_chains, group_latency_ms, ingest_decode_cpu_core_seconds_per_second,
     request_fixed_cost, round_scenarios, CostInputs, LatencyLimit, LatencyTarget,
 };
-use asap_types::stages::PhysicalCandidateId;
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::workload::{
     greatest_common_divisor, DataWorkload, GroupLatencyBound, QueryDependency, QueryRecurrence,
     RepeatedDemand,

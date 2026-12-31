@@ -5,6 +5,8 @@
 mod common;
 
 mod blocking_resources;
+mod capability_consistency;
+mod counter_merge_counterexamples;
 mod current_series_heap;
 mod current_timestamp;
 mod deployment;
@@ -14,6 +16,8 @@ mod hydra_cms_execution;
 mod kernel_golden;
 mod kernel_state_round_trip;
 mod keyed_summary_row_weight;
+mod layering;
+mod mergeability_consistency;
 mod multi_level_window_chains;
 mod node_ids;
 mod physical_dag;

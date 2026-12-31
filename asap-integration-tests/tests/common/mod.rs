@@ -50,7 +50,7 @@ pub fn inputs_without_levels(raw_data_retained: bool) -> DeploymentInputs {
     inputs
 }
 
-/// A #509 example workload in `docs/examples/`.
+/// A ProjectASAP/ASAPPlanner#509 example workload in `docs/examples/`.
 #[allow(dead_code)]
 pub fn workload(example: &str) -> PlanningWorkload {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -58,7 +58,7 @@ pub fn workload(example: &str) -> PlanningWorkload {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// The selected plan of a #509 example workload, for a deployment that
+/// The selected plan of a ProjectASAP/ASAPPlanner#509 example workload, for a deployment that
 /// keeps raw data or not.
 #[allow(dead_code)]
 pub fn plan(example: &str, raw_data_retained: bool) -> InstallablePlan {
@@ -228,10 +228,9 @@ pub fn one_query_plan_json(query: &str, series: usize, extra: Value) -> String {
 /// refreshes every window: no allowed lateness, the producers' stream
 /// starting at 0, and the clock stopped (`WallClock::stopped`).
 #[allow(dead_code)]
-pub fn no_forward_options() -> EngineOptions {
+pub fn test_options() -> EngineOptions {
     EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),

@@ -6,6 +6,7 @@ edition = "2021"
 
 [dependencies]
 asap-types = { path = "../asap-types" }
+asap-memo = { path = "../asap-memo" }
 asap-frontend-promql = { path = "../asap-frontend-promql" }
 asap-frontend-metricsql = { path = "../asap-frontend-metricsql" }
 asap-frontend-sql = { path = "../asap-frontend-sql" }

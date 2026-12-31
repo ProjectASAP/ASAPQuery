@@ -3,7 +3,7 @@
 use asap_types::ir::operator::tumbling_window_chain::{
     cover_windows, mean_cover_windows_per_level, CoverOffTheGrid,
 };
-use asap_types::stages::EvaluationGrid;
+use asap_types::plan::EvaluationGrid;
 
 const SECOND_MS: i64 = 1_000;
 const MINUTE_MS: i64 = 60 * SECOND_MS;

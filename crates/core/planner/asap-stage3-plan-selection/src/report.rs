@@ -6,6 +6,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use asap_cost::node::analytical::AnalyticalCostError;
 use asap_cost::{summary_type_name, CostModel};
+use asap_memo::{
+    ColumnLineage, LogicalASAPMemoCandidates, Memo, MemoGroupId, PhysicalASAPMemoCandidates,
+    PhysicalCandidate, PruneReason, PrunedCandidate, RootPruneReason,
+};
 use asap_types::accuracy::{AccuracyMetric, FailureProbabilityBound};
 use asap_types::deployment_capabilities::ExclusionSource;
 use asap_types::ir::operator::arguments::SourceColumn;
@@ -14,10 +18,6 @@ use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
-};
-use asap_types::stages::{
-    ColumnLineage, LogicalASAPMemoCandidates, Memo, MemoGroupId, PhysicalASAPMemoCandidates,
-    PhysicalCandidate, PruneReason, PrunedCandidate, RootPruneReason,
 };
 use asap_types::summary_type::SummaryInputExpr;
 use asap_types::workload::bounds::source_name;

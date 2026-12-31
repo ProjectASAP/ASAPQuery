@@ -193,9 +193,9 @@ pub(super) fn execute<'a>(
                     }
                     let batch = batch?;
                     let column = match &probe {
-                        None => crate::values::arrow_columns::repeat(
+                        None => crate::arrow_columns::repeat(
                             &dtype,
-                            crate::values::arrow_columns::ColumnDepth::BatchColumn,
+                            crate::arrow_columns::ColumnDepth::BatchColumn,
                             &bound.constant,
                             batch.num_rows(),
                         )?,
@@ -232,10 +232,10 @@ impl Bound {
     ) -> Result<arrow::array::ArrayRef, Error> {
         let (probe_type, _) = probe.dtype(batch.schema())?;
         let probed = probe.evaluate_batch(batch, &probe_type)?;
-        let values = crate::values::arrow_columns::decode(
+        let values = crate::arrow_columns::decode(
             probed.as_ref(),
             &probe_type,
-            crate::values::arrow_columns::ColumnDepth::BatchColumn,
+            crate::arrow_columns::ColumnDepth::BatchColumn,
         );
         let unmatched = (!self.has_null).then_some(false);
         let marks = values

@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use asap_cost::CostInputs;
+use asap_memo::{MemoGroupId, PhysicalASAPMemoCandidates};
 use asap_types::deployment_capabilities::FinalResultsCache;
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
-use asap_types::stages::{MemoGroupId, PhysicalASAPMemoCandidates};
 use asap_types::workload::{DataWorkload, QueryWorkloadEntry};
 
 use crate::cost::execution_costs;

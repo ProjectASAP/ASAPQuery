@@ -56,13 +56,13 @@ mod pending;
 use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{
     ASAPOp, NonASAPOp, Operator, OperatorResultKind, Predicate, ScalarExpr, TimeRangeKind,
 };
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::ExactKind;
 
 use crate::computation_targets::{

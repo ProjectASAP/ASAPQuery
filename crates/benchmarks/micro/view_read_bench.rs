@@ -21,8 +21,9 @@ use asap_executor::planner::ir::schema::{
 use asap_executor::planner::summary_type::{ExactKind, ExactParams, SketchAlgorithm};
 use asap_executor::summary_kernels::exact::ExactAccumulator;
 use asap_executor::summary_kernels::{DDSketchAccumulator, DatasketchesKLLAccumulator};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
 use asap_executor::AggregateCore;
+use asap_executor::Batch;
 use asap_storage_engine::test_support::ViewFiles;
 use asap_storage_engine::ViewRead;
 

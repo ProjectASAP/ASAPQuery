@@ -156,14 +156,14 @@ async fn corpus_lowering_matches_the_pinned_aggregate_tally() {
              gap was added/removed: {tally:?}"
         );
     };
-    // `countIf` support (issue #225 -- `ClickHouseBuiltinRewrite`, catalog-
-    // driven the same way `uniqExact` (#221) already was) clears the
+    // `countIf` support (issue ProjectASAP/ASAPPlanner#225 -- `ClickHouseBuiltinRewrite`, catalog-
+    // driven the same way `uniqExact` (ProjectASAP/ASAPPlanner#221) already was) clears the
     // "unknown function: countif" `Plan` failure for 13 queries: 12 now
     // lower end to end, and a 13th plans far enough to hit a second,
     // pre-existing gap (map/array index access, `NotImplemented`).
     //
     // Stub-`ScalarUDF` registration for `CLICKHOUSE_SCALAR_BUILTINS` (issue
-    // #230 -- `splitByChar`, `toDate`, `match`, the `toStartOf*` family,
+    // ProjectASAP/ASAPPlanner#230 -- `splitByChar`, `toDate`, `match`, the `toStartOf*` family,
     // `startsWith`, `positionCaseInsensitive`) clears the "unknown function"
     // `Plan` failure for the rest of the 92: most now lower end to end, but
     // not all -- as the issue itself flags, `splitByChar(...)[-1]`-style
@@ -171,13 +171,13 @@ async fn corpus_lowering_matches_the_pinned_aggregate_tally() {
     // to hit the same pre-existing map/array-index `NotImplemented` gap, and
     // the two `toStartOfInterval(...)` queries now lower end to end because
     // interval literal conversion is supported.
-    // `argMax` support (issue #232 -- `AggIntent::Extension`, catalog-driven
+    // `argMax` support (issue ProjectASAP/ASAPPlanner#232 -- `AggIntent::Extension`, catalog-driven
     // `RewriteKind::PassThrough`) clears the "unknown function: argmax" `Plan`
     // failure for all 3 corpus occurrences: every one has both arguments as
     // bare columns of the scanned table, so all 3 lower end to end with no
-    // companion gap (unlike `splitByChar`'s array-indexing gap, #230).
+    // companion gap (unlike `splitByChar`'s array-indexing gap, ProjectASAP/ASAPPlanner#230).
     //
-    // `lagInFrame` support (issue #267 -- a stub `WindowUDF` plus its own
+    // `lagInFrame` support (issue ProjectASAP/ASAPPlanner#267 -- a stub `WindowUDF` plus its own
     // `WindowFuncKind::LagInFrame` variant, not conflated with `Lag`) clears
     // the "unknown function: laginframe" `Plan` failure for 3 of the 6
     // corpus occurrences (q024, q025, q171). The other 3 (q056, q114, q170)
@@ -185,14 +185,14 @@ async fn corpus_lowering_matches_the_pinned_aggregate_tally() {
     // each: q056/q114 also call `dateDiff`, q170's outer query also calls
     // `toString` -- neither is a registered `CLICKHOUSE_SCALAR_BUILTINS`
     // entry, so the query still fails at the first unknown-function name it
-    // hits, just no longer `laginframe`. Out of scope for #267, same as
+    // hits, just no longer `laginframe`. Out of scope for ProjectASAP/ASAPPlanner#267, same as
     // `splitByChar`'s array-indexing companion gap above.
     // 152 -> 154: `ScalarValue::Interval` (this branch) converts the
     // `INTERVAL x unit` literal the two `toStartOfInterval(...)` queries
     // carry.
     // Previously admitted ClickHouse stubs used placeholder Float64 types.
     // Unregistered functions and incompatible operands now fail closed.
-    // DataFusion 54 (issue #611): q128's `greatest` is now provided by
+    // DataFusion 54 (issue ProjectASAP/ASAPPlanner#611): q128's `greatest` is now provided by
     // DataFusion (was `Plan`) and q129's subquery `ORDER BY count(*)` no
     // longer fails as `UnsupportedFeature`; one lowers, the other now fails
     // closed as `InvalidRepresentation`.
@@ -209,7 +209,7 @@ async fn corpus_lowering_matches_the_pinned_aggregate_tally() {
     // `COUNT(DISTINCT ...)` before `lower_plan` runs -- and plans far enough
     // to hit a second, pre-existing gap: map/array index access. Plus the
     // `splitByChar`/other array-index companion gap noted above (issue
-    // #230).
+    // ProjectASAP/ASAPPlanner#230).
     // Typed Map access lowers one prior gap; six array accesses now fail
     // during typed planning because the Map adapter rejects array inputs.
     expect(Category::NotImplemented, 0);

@@ -24,8 +24,8 @@ use axum::Router;
 use serde_json::{json, Value};
 
 use super::{
-    body, common, data_plane, metric, no_forward, outcome_line as outcome, post, query_time_ms,
-    reading_no_raw_metric, samples, State, JOBS, RANGE_MS,
+    body, common, data_plane, metric, outcome_line as outcome, post, query_time_ms,
+    reading_no_raw_metric, samples, stream_from, State, JOBS, RANGE_MS,
 };
 
 const QUERIES: [&str; 5] = [
@@ -148,7 +148,7 @@ fn collector_data_plane(
         },
         ingestion: reading_no_raw_metric(),
         clock: WallClock::manual(time_ms + 1_000),
-        ..no_forward(0)
+        ..stream_from(0)
     };
     data_plane(plan, options)
 }
@@ -156,7 +156,7 @@ fn collector_data_plane(
 /// Each query's answer at `time_ms` from a data plane that builds the
 /// views itself from the samples in `(time_ms − 5 m, time_ms]`.
 async fn built_here(plan: &InstallablePlan, time_ms: i64) -> Vec<Value> {
-    let (app, _state) = data_plane(plan, no_forward(time_ms - RANGE_MS));
+    let (app, _state) = data_plane(plan, stream_from(time_ms - RANGE_MS));
     let timeseries = JOBS
         .iter()
         .map(|job| TimeSeries {

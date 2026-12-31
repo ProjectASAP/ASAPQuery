@@ -13,12 +13,10 @@ use crate::ir::schema::Schema;
 use crate::ir::{
     ASAPOp, NonASAPOp, Operator, OperatorNode, OperatorResultKind, QueryRoot, ScalarExpr,
 };
-use crate::plan::physical_asap_dag::PhysicalASAPOperatorPayload as Payload;
-use crate::stages::ValueSign;
+use crate::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPOperatorPayload as Payload};
+use crate::plan::ValueSign;
 use crate::summary_type::SketchStatistic;
-use crate::workload::{
-    series_facts, DataWorkload, PrometheusMetricType, SourceFacts, ValueMagnitudeRange,
-};
+use crate::workload::{DataWorkload, PrometheusMetricType, SourceFacts, ValueMagnitudeRange};
 
 /// A scan source's name: its PromQL metric or SQL table.
 pub fn source_name(source: &Source) -> &str {
@@ -26,6 +24,19 @@ pub fn source_name(source: &Source) -> &str {
         Source::TimeSeries { metric } => metric,
         Source::Table { table_ref } => table_ref,
     }
+}
+
+/// The names of the sources the `Scan`s of `nodes` read.
+pub fn source_names<'a>(
+    nodes: impl IntoIterator<Item = &'a PhysicalASAPDAGNode>,
+) -> BTreeSet<&'a str> {
+    nodes
+        .into_iter()
+        .filter_map(|node| match &node.payload {
+            Payload::NonASAP(NonASAPOp::Scan { source, .. }) => Some(source_name(source)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// An upper bound on the rows one node and the operators below it see or
@@ -143,7 +154,7 @@ pub fn series_read(root: &QueryRoot, data: &DataWorkload) -> Option<u64> {
 /// How many values one evaluation of `root` returns at most (`G`, $n_q$):
 /// one for a scalar root and for a root of at most one row
 /// (`at_most_one_row`), provable from the query. Otherwise the smaller of
-/// two bounds, either alone when the other is unknown ([`smaller_known`]):
+/// two bounds, either alone when the other is unknown (`smaller_known`):
 /// - `values_by_keys`, the memo's bound for the root's group
 ///   (`Memo::max_values_per_evaluation`): the product, over the scans its
 ///   group keys come from, of each key set's declared distinct values,
@@ -259,7 +270,9 @@ pub fn declared_sign(data: &DataWorkload, source: &str, column: &str) -> ValueSi
 /// [`declared_sign`] from the facts and series type
 /// [`DataWorkload::series_facts`] finds for the source, for a caller that
 /// holds only the sources: `Unknown` when there are none.
-pub(crate) fn declared_column_sign(
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub fn declared_column_sign(
     series_facts: Option<(&SourceFacts, Option<PrometheusMetricType>)>,
     column: &str,
 ) -> ValueSign {
@@ -309,26 +322,6 @@ pub fn declared_value_magnitude_range<'a>(
             min_abs: union.min_abs.min(range.min_abs),
             max_abs: union.max_abs.max(range.max_abs),
         })
-    })
-}
-
-/// The most distinct items one distinct-count summary over the sources
-/// `scanned` counts per evaluation: the sum of the bound each declares
-/// ([`SourceFacts::max_distinct_per_evaluation`]), each looked up as a
-/// PromQL selector reads it ([`DataWorkload::series_facts`]: a histogram
-/// family `foo`'s bound covers `foo_bucket`, `foo_sum` and `foo_count`, as
-/// its `series_count` does). Unlike [`declared_value_magnitude_range`],
-/// whose ranges differ between a family's series, a bound on the distinct
-/// items counted holds for each series of the family. `None` when one of
-/// them declares none, or the sum overflows. E.g. `events` bounded at
-/// 9,636 and `clicks` at 1,000 give 10,636.
-pub(crate) fn declared_max_distinct_per_evaluation<'a>(
-    sources: &BTreeMap<String, SourceFacts>,
-    scanned: impl IntoIterator<Item = &'a str>,
-) -> Option<u64> {
-    scanned.into_iter().try_fold(0u64, |total, source| {
-        let (facts, _) = series_facts(sources, source)?;
-        total.checked_add(facts.max_distinct_per_evaluation?)
     })
 }
 

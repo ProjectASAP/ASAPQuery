@@ -1,5 +1,11 @@
 use super::*;
 use crate::NoMeasuredGuarantees;
+use asap_memo::test_support::memo_builders::{
+    estimate, group, own_candidate, quantile_over_time, quantile_over_time_readouts, query,
+    scan_group, QuantileReadout, QuantileReadouts,
+};
+use asap_memo::test_support::memo_fixtures::{arithmetic, compare, range};
+use asap_memo::{MemoQuery, RootPruneReason};
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
@@ -7,13 +13,8 @@ use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::{CompareOpKind, ScalarValue};
 use asap_types::ir::Slot;
 use asap_types::ir::{ExprSemantics, NonASAPOp, Operator, Predicate};
-use asap_types::stages::{MemoQuery, RootPruneReason, ValueSign};
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic};
-use asap_types::test_support::memo_builders::{
-    estimate, group, own_candidate, quantile_over_time, quantile_over_time_readouts, query,
-    scan_group, QuantileReadout, QuantileReadouts,
-};
-use asap_types::test_support::memo_fixtures::{arithmetic, compare, range};
 use asap_types::workload::{DataWorkload, SourceFacts};
 use std::collections::BTreeMap;
 

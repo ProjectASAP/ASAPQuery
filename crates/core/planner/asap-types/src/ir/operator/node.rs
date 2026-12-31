@@ -3,7 +3,7 @@
 //! every traversal needs (output category and schema).
 //! Physical properties (timing, lifetime, schedule) are not on the node:
 //! each physical candidate holds its own
-//! ([`crate::stages::PhysicalCandidate::properties`]).
+//! (`asap_memo::PhysicalCandidate::physical_properties`).
 
 // The questions answered here per operator (e.g. the window it covers)
 // list every operator: a wildcard arm would give a new operator a default
@@ -330,7 +330,7 @@ impl<I: OperatorInput> Operator<I> {
     /// The sources the `Scan`s at or below this operator read: a `Scan`'s
     /// own, else the union over its inputs'
     /// ([`OperatorInput::scanned_sources`]).
-    pub(crate) fn scanned_sources(&self) -> BTreeSet<Source> {
+    pub fn scanned_sources(&self) -> BTreeSet<Source> {
         if let Operator::NonASAP(NonASAPOp::Scan { source, .. }) = self {
             return BTreeSet::from([source.clone()]);
         }
@@ -340,34 +340,24 @@ impl<I: OperatorInput> Operator<I> {
             .collect()
     }
 
-    pub(crate) fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
+    pub fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
         match self {
             Operator::NonASAP(op) => op.output_schema(),
             Operator::ASAP(op) => op.output_schema(),
         }
     }
 
-    pub(crate) fn output_kind(&self) -> OperatorResultKind {
+    pub fn output_kind(&self) -> OperatorResultKind {
         match self {
             Operator::NonASAP(op) => op.output_kind(),
             Operator::ASAP(op) => op.output_kind(),
         }
     }
 
-    pub(crate) fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
+    pub fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
         match self {
             Operator::NonASAP(op) => op.validate_inputs(),
             Operator::ASAP(op) => op.validate_inputs(),
-        }
-    }
-
-    /// Whether two equal copies of this operator over the same inputs return
-    /// the same rows, so they may be one group: an ASAP operator, or a
-    /// non-ASAP one [`NonASAPOp::is_shareable_when_equal`].
-    pub(crate) fn is_shareable_when_equal(&self) -> bool {
-        match self {
-            Operator::NonASAP(op) => op.is_shareable_when_equal(),
-            Operator::ASAP(_) => true,
         }
     }
 }
@@ -566,7 +556,9 @@ impl OperatorNode {
 /// `Slot` holds, or the rows of a free variable relation of `schema`. A free variable's
 /// declared domain must be of this kind (`MemoGroupError::FreeVariableKindMismatch`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum FreeVariableUse<'a> {
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub enum FreeVariableUse<'a> {
     WindowRange,
     Reduction,
     Measure,
@@ -592,7 +584,9 @@ impl<C> Operator<C> {
     }
 
     /// Each free variable this operator's own arguments read, with what it fills.
-    pub(crate) fn free_variable_uses(&self) -> Vec<(&FreeVariableId, FreeVariableUse<'_>)> {
+    // Public only for the planner's memo (asap-memo); not part of the contract.
+    #[doc(hidden)]
+    pub fn free_variable_uses(&self) -> Vec<(&FreeVariableId, FreeVariableUse<'_>)> {
         use NonASAPOp::*;
         let Operator::NonASAP(op) = self else {
             return Vec::new();

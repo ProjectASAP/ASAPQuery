@@ -4,10 +4,10 @@
 
 use crate::rules::candidates::{add_candidates_per_input_parameters, add_group_computing_itself};
 use crate::Pass2RuleError;
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::operator::{AggIntent, Reduction};
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 
 use super::compensation::{compensation, conjunction, selecting_columns};
 use super::member::{column_of, Member};

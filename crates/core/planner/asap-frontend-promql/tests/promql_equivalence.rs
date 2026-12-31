@@ -133,7 +133,7 @@ fn rate_and_irate_are_distinct_functions() {
 
 #[test]
 fn set_op_default_match_is_ignoring_empty_not_on_empty() {
-    // Issue #68. A set op's *default* matching ("match on all shared labels") is
+    // Issue ProjectASAP/ASAPPlanner#68. A set op's *default* matching ("match on all shared labels") is
     // `ignoring([])`, NOT `on([])`. So:
     //   - default `a and b` must stay DISTINCT from explicit `a and on() b`
     //     (which matches on the empty label set), and
@@ -154,7 +154,7 @@ fn set_op_default_match_is_ignoring_empty_not_on_empty() {
 fn changes_and_resets_are_not_count_over_time() {
     // PromQL: count_over_time = #samples, changes = #value-changes,
     // resets = #counter-resets. They previously all collapsed to `Count`; now
-    // each lowers to its own intent (issue #44), so all three are pairwise
+    // each lowers to its own intent (issue ProjectASAP/ASAPPlanner#44), so all three are pairwise
     // distinct canonical DAGs rather than being rejected or merged.
     assert_distinct("changes(m[5m])", "count_over_time(m[5m])");
     assert_distinct("resets(m[5m])", "count_over_time(m[5m])");
@@ -165,7 +165,7 @@ fn changes_and_resets_are_not_count_over_time() {
 fn group_is_not_sum() {
     // PromQL `group` returns a constant 1 per group; it previously collapsed
     // onto `sum` (sum of values). It now lowers to its own `Group` intent
-    // (issue #49) — a distinct canonical DAG from `sum`, not merged.
+    // (issue ProjectASAP/ASAPPlanner#49) — a distinct canonical DAG from `sum`, not merged.
     assert_distinct("group(up)", "sum(up)");
     assert_distinct("group by (job) (up)", "sum by (job) (up)");
 }
@@ -173,7 +173,7 @@ fn group_is_not_sum() {
 #[test]
 fn offset_and_at_are_not_dropped() {
     // Time-shift modifiers change the query's meaning. They now lower to a
-    // `TimeShift` wrapper (issue #40) — the point is they stay DISTINCT from the
+    // `TimeShift` wrapper (issue ProjectASAP/ASAPPlanner#40) — the point is they stay DISTINCT from the
     // un-shifted query rather than collapsing onto it (the former silent loss).
     assert_distinct("http_requests_total offset 5m", "http_requests_total");
     assert_distinct("http_requests_total @ 1609746000", "http_requests_total");

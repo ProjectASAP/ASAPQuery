@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_executor::planner::workload::DataWorkload;
 use asap_ingest_engine::CollectorViewOptions;
 use asap_ingest_engine::{
     IngestEngine, IngestError, IngestOptions, InstalledPrecompute, SlowRefresh,
@@ -28,17 +27,19 @@ use asap_storage_engine::{
 use crate::installer::PlanInstaller;
 
 /// Whether the views of a closed refresh window may be built as samples
-/// arrive (docs/design/parallel-precompute.md): the server's
-/// `--precompute-mode`, an input of the parallelism plan
-/// ([`ParallelismInputs::build_as_samples_arrive`]). The `asapdb-server`
-/// binary defaults to `Push`, the faster for a running server. The library
+/// arrive (docs/design/parallel-precompute.md): the setting
+/// `precompute.mode`, an input of the parallelism plan
+/// ([`ParallelismInputs::build_as_samples_arrive`]). A server's settings
+/// default to `Push`, the faster for a running server. The library
 /// default stays `Window`: it is the reference every test of building as
 /// samples arrive compares against, so tests and other callers get it
 /// unless they ask for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
 pub enum PrecomputeMode {
     /// Every task is built when its window closes, from the raw samples the
-    /// shards buffered for it (`--precompute-mode=window`).
+    /// shards buffered for it.
     #[default]
     Window,
     /// A task the parallelism plan allows is built as samples arrive: each
@@ -49,17 +50,19 @@ pub enum PrecomputeMode {
 }
 
 /// The server's default thread pools on a host with `cores` cores, used
-/// when no thread flag is given (and by `asapdb-cli parallelism`): a quarter
-/// of the cores (at least 1) for ingest shards, a quarter (1 to 4) for
-/// close-time workers, one query worker per core. 16 cores: 4, 4 and 16.
+/// for the `threads` settings left out (and by `asapdb explain`): a quarter
+/// of the cores (at least 1) for ingest, a quarter (1 to 4) for precompute and
+/// for persistence, one query thread per core. 16 cores: 4, 4, 4 and 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServerThreads {
-    /// Ingest shard threads (`--ingest-threads`).
+    /// Ingest shard threads (`threads.ingest`).
     pub ingest: u32,
-    /// Threads building tasks when their window closes (`--precompute-threads`).
-    pub close_time: u32,
-    /// Query worker threads (`--query-threads`).
+    /// Threads building tasks when their window closes (`threads.precompute`).
+    pub precompute: u32,
+    /// Query worker threads (`threads.query`).
     pub query: u32,
+    /// Threads writing the view files (`threads.persist`).
+    pub persist: u32,
 }
 
 impl ServerThreads {
@@ -68,8 +71,9 @@ impl ServerThreads {
         let cores = cores.max(1);
         Self {
             ingest: (cores / 4).max(1),
-            close_time: (cores / 4).clamp(1, 4),
+            precompute: (cores / 4).clamp(1, 4),
             query: cores,
+            persist: (cores / 4).clamp(1, 4),
         }
     }
 }
@@ -116,10 +120,6 @@ pub struct EngineOptions {
     /// window, as a slow disk would.
     #[doc(hidden)]
     pub persist_delay_ms: u64,
-    /// Every answer must be computed from the plan: a plan with a query the
-    /// query engine cannot run is refused at install, and the data plane
-    /// never forwards a query to Prometheus (`--no-forward`).
-    pub no_forward: bool,
     /// The most bytes one ingestion or query run may hold
     /// (`asap_executor::runtime::Limits::max_bytes`).
     pub run_memory_limit_bytes: usize,
@@ -131,9 +131,11 @@ pub struct EngineOptions {
     /// once per evaluation time, as the plan says; `false` computes it in
     /// every query's run (for comparison).
     pub share_one_evaluation_results: bool,
-    /// How long a query-time result is kept after its evaluation time,
-    /// counted back from the newest evaluation time computed.
-    pub query_time_results_retention_ms: u64,
+    /// Raw reads of query and ingestion runs return only the series a
+    /// `Scan`'s label predicates select; `false` reads every series in the
+    /// time range (for comparison). The answers are the same: the executor
+    /// applies every predicate either way.
+    pub label_pushdown: bool,
     /// The most bytes of query-time results kept; the oldest are dropped
     /// first.
     pub query_time_results_max_bytes: usize,
@@ -157,12 +159,12 @@ pub struct EngineOptions {
     /// `memory.max`, or no budget without a limit.
     pub view_cache_max_bytes: Option<u64>,
     /// A cached window not read for this long leaves the cache. `None`:
-    /// a minute (`DEFAULT_VIEW_CACHE_IDLE_MS`), or for a view twice the newest
+    /// a minute (`DEFAULT_VIEW_CACHE_RETENTION_PERIOD_MS`), or for a view twice the newest
     /// interval between evaluations of the slowest query reading it, when
     /// that is longer and at most 30 min, so a window stays until that
     /// query's next read; `Some(0)`: never (every window stays decoded, as before
     /// tiering).
-    pub view_cache_idle_ms: Option<u64>,
+    pub view_cache_retention_period_ms: Option<u64>,
     /// Each refresh group's view file rolls to a new segment every this
     /// many milliseconds of windows.
     pub view_segment_ms: i64,
@@ -197,12 +199,6 @@ pub struct EngineOptions {
     /// The plan's views a collector builds: their states arrive on
     /// `/v1/metrics`, and the precompute engine does not build them.
     pub collector: CollectorViewOptions,
-    /// The data workload the plan was planned for
-    /// ([`asap_ingest_engine::data_workload_of_plan`]): a sample
-    /// of a metric the plan reads whose value breaks the sign it declares
-    /// is refused at ingest ([`asap_ingest_engine::SignViolations`]). `None`: no
-    /// sign is checked.
-    pub data_workload: Option<DataWorkload>,
 }
 
 /// What names the view files of `plan_json` installed with `collector`'s
@@ -227,14 +223,14 @@ fn views_plan_hash(
     plan_hash(named.as_bytes())
 }
 
-/// The default `view_cache_idle_ms` of a view no query has been seen to
+/// The default `view_cache_retention_period_ms` of a view no query has been seen to
 /// repeat for more slowly: a minute, four 15 s dashboard refreshes (the
 /// plan does not carry its queries' intervals).
-pub(crate) const DEFAULT_VIEW_CACHE_IDLE_MS: u64 = 60_000;
+pub(crate) const DEFAULT_VIEW_CACHE_RETENTION_PERIOD_MS: u64 = 60_000;
 
 impl Default for EngineOptions {
     fn default() -> Self {
-        // The pool sizes `asapdb-cli parallelism` assumes without thread flags.
+        // The pool sizes `asapdb explain` assumes without `threads` settings.
         let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
         let pools = ServerThreads::defaults_for_cores(u32::try_from(cores).unwrap_or(u32::MAX));
         Self {
@@ -244,18 +240,16 @@ impl Default for EngineOptions {
             max_precompute_backlog: 256,
             ingest_threads: pools.ingest as usize,
             shard_delay_ms: 0,
-            precompute_threads: pools.close_time as usize,
+            precompute_threads: pools.precompute as usize,
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
-            persist_threads: std::thread::available_parallelism()
-                .map_or(1, |cores| (usize::from(cores) / 4).clamp(1, 4)),
+            persist_threads: pools.persist as usize,
             max_persist_backlog_bytes: 256 << 20,
             persist_delay_ms: 0,
-            no_forward: false,
             run_memory_limit_bytes: 4 << 30,
             query_threads: pools.query as usize,
             share_one_evaluation_results: true,
-            query_time_results_retention_ms: 60_000,
+            label_pushdown: true,
             query_time_results_max_bytes: 1 << 30,
             result_cache: true,
             result_cache_max_bytes: 256 << 20,
@@ -263,7 +257,7 @@ impl Default for EngineOptions {
             // VictoriaMetrics' default -inmemoryDataFlushInterval (v1.155.0).
             view_sync_interval_ms: 5_000,
             view_cache_max_bytes: None,
-            view_cache_idle_ms: None,
+            view_cache_retention_period_ms: None,
             view_segment_ms: asap_storage_engine::DEFAULT_SEGMENT_MS,
             view_read: ViewRead::Mmap,
             cold_decode_delay_ms: 0,
@@ -274,7 +268,6 @@ impl Default for EngineOptions {
             panic_in_combine_of_window_end_ms: None,
             clock: WallClock::default(),
             collector: CollectorViewOptions::default(),
-            data_workload: None,
         }
     }
 }
@@ -302,8 +295,13 @@ impl EngineHandle {
 
     /// Starts the engine for the plan file `plan_json`, read, checked and
     /// compiled once, and returns the plan's queries. Fails if the plan is
-    /// invalid or the data plane cannot execute it.
-    pub fn spawn(plan_json: String, options: EngineOptions) -> anyhow::Result<(Self, Vec<String>)> {
+    /// invalid, or the engine cannot run one of its queries and no existing
+    /// database would answer it.
+    pub fn spawn(
+        plan_json: String,
+        options: EngineOptions,
+        has_existing_database: bool,
+    ) -> anyhow::Result<(Self, Vec<String>)> {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
         let plan_id = plan.dag.plan_id().to_string();
@@ -336,7 +334,10 @@ impl EngineHandle {
             persisted_views: persisted,
         });
         let precompute = Arc::new(IngestEngine::new(options.ingest(), raw_writer, view_writer));
-        let query_engine = Arc::new(QueryEngine::new(options.query(), snapshots));
+        let query_engine = Arc::new(QueryEngine::new(
+            options.query(has_existing_database),
+            snapshots,
+        ));
         PlanInstaller::new(
             precompute.clone(),
             query_engine.clone(),
@@ -453,6 +454,7 @@ impl EngineHandle {
                 view_bytes: self.precompute.view_bytes(),
                 now_ms: asap_storage_engine::wall_clock_ms(),
                 queries: compiled.metrics(),
+                query_raw_reads: compiled.raw_read_counts(),
                 query_time_results: QueryTimeResultCounts {
                     bytes: results.bytes(),
                     results: results.len() as u64,
@@ -562,12 +564,12 @@ impl EngineOptions {
             panic_in_combine_of_window_end_ms: self.panic_in_combine_of_window_end_ms,
             clock: self.clock.clone(),
             collector: self.collector.clone(),
-            data_workload: self.data_workload.clone(),
+            label_pushdown: self.label_pushdown,
         }
     }
 
     /// What the planner's parallelism phase decides the parallelism plan
-    /// for, from the flags and the collector-views file: the thread counts,
+    /// for, from the settings and the collector-views file: the thread counts,
     /// whether tasks may be built as samples arrive, the views the collector
     /// builds (the source's views), and whether query-time nodes are shared.
     pub(crate) fn parallelism_inputs(&self) -> ParallelismInputs {
@@ -582,16 +584,17 @@ impl EngineOptions {
         }
     }
 
-    /// The options of the query engine.
-    pub(crate) fn query(&self) -> QueryOptions {
+    /// The options of the query engine, with an existing database beside it
+    /// or not.
+    pub(crate) fn query(&self, has_existing_database: bool) -> QueryOptions {
         QueryOptions {
             run_memory_limit_bytes: self.run_memory_limit_bytes,
-            query_time_results_retention_ms: self.query_time_results_retention_ms,
             query_time_results_max_bytes: self.query_time_results_max_bytes,
             result_cache: self.result_cache,
             result_cache_max_bytes: self.result_cache_max_bytes,
             view_retention_margin_ms: self.ingestion.view_retention_margin_ms,
-            no_forward: self.no_forward,
+            has_existing_database,
+            label_pushdown: self.label_pushdown,
         }
     }
 }
@@ -610,16 +613,16 @@ fn view_tier(options: &EngineOptions) -> ViewTier {
             .as_ref()
             .and_then(|cgroup| asap_storage_engine::default_view_cache_budget(cgroup, other_pools))
     });
-    let idle_ms = options
-        .view_cache_idle_ms
-        .unwrap_or(DEFAULT_VIEW_CACHE_IDLE_MS);
-    tracing::info!(?budget, idle_ms, "view window cache");
+    let retention_period_ms = options
+        .view_cache_retention_period_ms
+        .unwrap_or(DEFAULT_VIEW_CACHE_RETENTION_PERIOD_MS);
+    tracing::info!(?budget, retention_period_ms, "view window cache");
     let cache = WindowCache::new(
         budget,
-        (idle_ms > 0).then(|| std::time::Duration::from_millis(idle_ms)),
+        (retention_period_ms > 0).then(|| std::time::Duration::from_millis(retention_period_ms)),
     );
     ViewTier::new(
-        match options.view_cache_idle_ms {
+        match options.view_cache_retention_period_ms {
             None => cache.idle_from_readers(),
             Some(_) => cache,
         },
@@ -632,21 +635,26 @@ fn view_tier(options: &EngineOptions) -> ViewTier {
 mod server_threads_tests {
     use super::ServerThreads;
 
-    /// The server's default pools on 1, 2, 4, 16 and 64 cores: (shards,
-    /// close-time workers, query workers). The only source of the
+    /// The server's default pools on 1, 2, 4, 16 and 64 cores: (ingest,
+    /// precompute, query, persist). The only source of the
     /// server's defaults, so pinned here.
     #[test]
     fn defaults_for_cores_are_the_servers_pool_sizes() {
         for (cores, pools) in [
-            (1, (1, 1, 1)),
-            (2, (1, 1, 2)),
-            (4, (1, 1, 4)),
-            (16, (4, 4, 16)),
-            (64, (16, 4, 64)),
+            (1, (1, 1, 1, 1)),
+            (2, (1, 1, 2, 1)),
+            (4, (1, 1, 4, 1)),
+            (16, (4, 4, 16, 4)),
+            (64, (16, 4, 64, 4)),
         ] {
             let threads = ServerThreads::defaults_for_cores(cores);
             assert_eq!(
-                (threads.ingest, threads.close_time, threads.query),
+                (
+                    threads.ingest,
+                    threads.precompute,
+                    threads.query,
+                    threads.persist
+                ),
                 pools,
                 "{cores} cores"
             );
@@ -671,7 +679,7 @@ mod query_engine_tests {
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
     ) -> EngineHandle {
         let plan_json = serde_json::to_string(plan).unwrap();
-        let (engine, _) = EngineHandle::spawn(plan_json, test_support::options()).unwrap();
+        let (engine, _) = EngineHandle::spawn(plan_json, test_support::options(), true).unwrap();
         engine
             .ingest()
             .try_ingest(test_support::samples(30_000, 1.0))
@@ -694,7 +702,7 @@ mod query_engine_tests {
         let unmatched = query_engine.instant("up", 30_000).await;
         assert_eq!(unmatched, Err(NotAnswered::Unmatched));
         assert_eq!(
-            query_engine.fallback(NotAnswered::Unmatched, "up", true),
+            Fallback::new(NotAnswered::Unmatched, "up", true),
             Fallback::Forward { reason: None }
         );
     }
@@ -713,7 +721,7 @@ mod query_engine_tests {
             unreachable!();
         };
         assert_eq!(
-            query_engine.fallback(reason, QUERY, true),
+            Fallback::new(reason, QUERY, true),
             Fallback::Forward { reason: Some(why) }
         );
         let range = query_engine
@@ -751,8 +759,7 @@ mod query_engine_tests {
         let Err(reason @ NotAnswered::EngineError(_)) = outcome else {
             panic!("expected an engine error, got {outcome:?}");
         };
-        let Fallback::Refuse { reason: message } = query_engine.fallback(reason, QUERY, false)
-        else {
+        let Fallback::Refuse { reason: message } = Fallback::new(reason, QUERY, false) else {
             panic!("not refused");
         };
         assert!(
@@ -761,7 +768,7 @@ mod query_engine_tests {
         );
     }
 
-    /// Under `--no-forward`, a plan with a query the engine cannot run is
+    /// Without an existing database, a plan with a query the engine cannot run is
     /// refused before the ingest engine starts: its view directory gets no
     /// start marker and no other plan's segment is set aside.
     #[test]
@@ -775,12 +782,11 @@ mod query_engine_tests {
         std::fs::create_dir_all(segment.parent().unwrap()).unwrap();
         std::fs::write(&segment, b"another plan").unwrap();
         let options = super::EngineOptions {
-            no_forward: true,
             view_dir: Some(dir.clone()),
             ..test_support::options()
         };
         let plan_json = serde_json::to_string(&unexecutable_plan()).unwrap();
-        let refused = EngineHandle::spawn(plan_json, options);
+        let refused = EngineHandle::spawn(plan_json, options, false);
         assert!(refused.is_err());
         assert!(!dir.join("started").exists());
         assert_eq!(std::fs::read(&segment).unwrap(), b"another plan");

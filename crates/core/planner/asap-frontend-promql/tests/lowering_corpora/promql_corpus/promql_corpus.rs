@@ -88,7 +88,7 @@ fn lowering_is_total_over_the_entire_corpus() {
     // / 29 without a metric name / 371 rejected / 233 parser gaps. The corpus
     // declares no metric types, so `histogram_quantile(s)` over any metric
     // lowers as classic buckets, as the PromQL spec reads float samples
-    // (issue #1165: 93 testdata queries more than when undeclared input
+    // (issue ProjectASAP/ASAPPlanner#1165: 93 testdata queries more than when undeclared input
     // needed a `_bucket` name, `by (le)` or `le` matcher). Native histogram
     // accessors (`histogram_count`, ...) stay rejected: accepting them
     // requires a native histogram sample representation.

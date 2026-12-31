@@ -438,9 +438,9 @@ pub mod planning {
     /// alone) candidates `keep` accepts; those of the topmost group (the
     /// fewest child edges below `q`'s root) first.
     pub fn own_choices(
-        memo: &asap_types::stages::Memo,
+        memo: &asap_memo::Memo,
         q: usize,
-        keep: impl Fn(&asap_types::stages::CandidateForMemoGroup) -> bool,
+        keep: impl Fn(&asap_memo::CandidateForMemoGroup) -> bool,
     ) -> Vec<(usize, usize)> {
         let mut found: Vec<_> = memo
             .groups()
@@ -468,7 +468,7 @@ pub mod planning {
                 memo.queries()[q]
                     .root
                     .operator_refs()
-                    .contains(&&asap_types::stages::MemoGroupId(*group as u32))
+                    .contains(&&asap_memo::MemoGroupId(*group as u32))
             })
             .map(|(group, _)| (group, 0))
             .collect();

@@ -12,7 +12,7 @@ use planner_types::plan::time_window::{
     shift_back_ms_below, windows_computed_from, windows_readers_need, InputRows, InputTimeAccess,
     TimeIndexedPlan,
 };
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 
 /// The nodes one compile reads, as the time walks see them: each node's
 /// inputs (`dependencies`), the compiled nodes reading it (`consumers`;
@@ -21,7 +21,7 @@ use planner_types::stages::Lifetime;
 /// `WhatItsReadersRead` reads `AllRows`. A current-time read of any node
 /// needs every row ([`TimeIndexedPlan::current_time_read_needs_every_row`]):
 /// today's executor store reads a slot only through the windows above it,
-/// and reads every slot whole otherwise (#1291).
+/// and reads every slot whole otherwise (ProjectASAP/ASAPPlanner#1291).
 pub(super) struct CompileGraph<'a> {
     pub(super) nodes: &'a BTreeMap<NodeId, &'a PhysicalASAPDAGNode>,
     pub(super) dependencies: &'a BTreeMap<NodeId, Vec<NodeId>>,

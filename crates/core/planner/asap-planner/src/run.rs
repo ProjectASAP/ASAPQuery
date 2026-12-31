@@ -3,11 +3,11 @@
 //! builds the selected plan. No stage calls another, and none has a
 //! deadline: each runs to completion.
 
-use asap_stage0_memo::memo_of_queries;
-
 use std::rc::Rc;
 use std::time::Instant;
 
+use asap_memo::SearchSpacePruning;
+use asap_memo::{LogicalASAPMemoCandidates, Memo, PhysicalASAPMemoCandidates};
 use asap_stage1_pass1_per_computation_candidates::{pass1_memo, PerComputationCandidateError};
 use asap_stage1_pass2_reuse_candidates::generate_logical_asap_memo_candidates;
 use asap_stage2_physical_optimization::generate_physical_asap_memo_candidates;
@@ -17,8 +17,6 @@ use asap_types::ir::operator::{AtModifier, TimeShift};
 use asap_types::ir::schema::series_identity::{with_promql_series_identity, SeriesIdentityError};
 use asap_types::ir::{NonASAPOp, OperatorNode, QueryRoot};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
-use asap_types::stages::SearchSpacePruning;
-use asap_types::stages::{LogicalASAPMemoCandidates, Memo, PhysicalASAPMemoCandidates};
 use asap_types::workload::{
     parsed_workload::ParsedWorkload, DataWorkload, FreeVariable, GroupLatencyBound,
     QueryWorkloadEntry,
@@ -287,7 +285,7 @@ fn run_stages(
             (!models.ignore_accuracy_guarantees).then(|| entry.requirements.accuracy.clone())
         })
         .collect();
-    let initial = memo_of_queries(roots, &accuracy_targets, data, free_variables)?;
+    let initial = Memo::from_queries(roots, &accuracy_targets, data, free_variables)?;
     let mut run = PlanningRun {
         stage0_memo: settings.inspect.then(|| initial.clone()),
         pass1_memo: None,
@@ -480,7 +478,7 @@ mod tests {
     /// A root holding a `TimeShift` at `@ start()` is refused before Stage
     /// 0: the stages read an anchored shift's offset back from the request's
     /// end, so front ends lower `@ start()` as `@ end() offset <span>`
-    /// (#1294).
+    /// (ProjectASAP/ASAPPlanner#1294).
     #[test]
     fn a_time_shift_at_start_is_refused() {
         let at_start = OperatorNode::new_shared(Operator::NonASAP(NonASAPOp::TimeShift {

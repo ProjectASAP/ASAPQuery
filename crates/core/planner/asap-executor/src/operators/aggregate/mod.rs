@@ -343,9 +343,9 @@ pub(super) fn execute<'a>(
                 )
                 .await?;
                 let (dtype, _) = plain(&output, output.fields.len() - 1)?;
-                arrays.push(crate::values::arrow_columns::encode(
+                arrays.push(crate::arrow_columns::encode(
                     dtype,
-                    crate::values::arrow_columns::ColumnDepth::BatchColumn,
+                    crate::arrow_columns::ColumnDepth::BatchColumn,
                     &results.iter().collect::<Vec<_>>(),
                 )?);
                 Batch::from_parts(
@@ -363,28 +363,7 @@ pub(super) fn execute<'a>(
 }
 
 mod columnar;
-pub(crate) mod running;
-// Matches Prometheus `quantile`: NaN for no values or a NaN q, ±Inf outside
-// [0, 1], and NaN samples ordered first.
-pub(in crate::operators) fn quantile(q: f64, mut values: Vec<f64>) -> f64 {
-    if values.is_empty() || q.is_nan() {
-        return f64::NAN;
-    }
-    if q < 0. {
-        return f64::NEG_INFINITY;
-    }
-    if q > 1. {
-        return f64::INFINITY;
-    }
-    values.sort_by(|a, b| match (a.is_nan(), b.is_nan()) {
-        (true, true) => std::cmp::Ordering::Equal,
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        _ => a.total_cmp(b),
-    });
-    interpolated(q, &values)
-}
-
+pub(crate) mod sum_and_extremum;
 /// SQL `percentile_cont` of a group's non-NULL `values` at `q` in [0, 1]:
 /// NaN ordered after every number (DataFusion's order), `None` when empty.
 pub(super) fn percentile_cont(q: f64, mut values: Vec<f64>) -> Option<f64> {
@@ -397,97 +376,11 @@ pub(super) fn percentile_cont(q: f64, mut values: Vec<f64>) -> Option<f64> {
         (false, true) => std::cmp::Ordering::Less,
         _ => a.total_cmp(b),
     });
-    Some(interpolated(q, &values))
-}
-
-/// Linear interpolation between the closest ranks of nonempty, sorted
-/// `values` at rank `q * (n - 1)`, as Prometheus `quantile` and SQL
-/// `percentile_cont` both define it.
-fn interpolated(q: f64, values: &[f64]) -> f64 {
-    let rank = q * (values.len() - 1) as f64;
-    let low = rank.floor() as usize;
-    let high = (low + 1).min(values.len() - 1);
-    let weight = rank - low as f64;
-    // A rank on a value reads it alone, as Prometheus does: weighing the
-    // next value by 0 would make an infinite neighbor NaN (1, 2, +Inf at
-    // q = 0.5 is 2).
-    if weight == 0. {
-        return values[low];
-    }
-    values[low] * (1. - weight) + values[high] * weight
-}
-
-/// Prometheus `kahansum.Inc`: Kahan-Neumaier compensated addition, with the
-/// compensation cleared once the sum is infinite.
-pub(crate) fn kahan_inc(inc: f64, sum: f64, c: f64) -> (f64, f64) {
-    let t = sum + inc;
-    let c = if t.is_infinite() {
-        0.
-    } else if sum.abs() >= inc.abs() {
-        c + ((sum - t) + inc)
-    } else {
-        c + ((inc - t) + sum)
-    };
-    (t, c)
-}
-
-/// Prometheus `sum` and `sum_over_time` from `start`.
-pub(in crate::operators) fn promql_sum(start: f64, values: &[f64]) -> f64 {
-    let (sum, c) = values
-        .iter()
-        .fold((start, 0.), |(sum, c), &v| kahan_inc(v, sum, c));
-    running::compensated_sum_value(sum, c)
-}
-
-/// Prometheus `avg` and `avg_over_time`: a compensated sum divided by the
-/// count until the running sum would overflow, then an incremental mean.
-/// NaN for no values.
-pub(crate) fn promql_avg(values: &[f64]) -> f64 {
-    let Some((&first, rest)) = values.split_first() else {
-        return f64::NAN;
-    };
-    let (mut sum, mut c, mut mean, mut incremental) = (first, 0., 0., false);
-    for (i, &v) in rest.iter().enumerate() {
-        let count = (i + 2) as f64;
-        if !incremental {
-            let (next, next_c) = kahan_inc(v, sum, c);
-            if !next.is_infinite() {
-                (sum, c) = (next, next_c);
-                continue;
-            }
-            incremental = true;
-            mean = sum / (count - 1.);
-            c /= count - 1.;
-        }
-        let q = (count - 1.) / count;
-        (mean, c) = kahan_inc(v / count, q * mean, q * c);
-    }
-    let count = values.len() as f64;
-    if incremental {
-        mean + c
-    } else {
-        sum / count + c / count
-    }
+    Some(crate::summaries::float_reductions::interpolated(q, &values))
 }
 
 #[cfg(test)]
 mod tests {
-    // Quantile follows Prometheus: interpolate ranks, NaN when empty, ±Inf outside [0, 1].
-    #[test]
-    fn quantile_matches_prometheus_edge_cases() {
-        assert!(super::quantile(0.5, vec![]).is_nan());
-        assert_eq!(super::quantile(0.5, vec![3.]), 3.);
-        assert_eq!(super::quantile(0.75, vec![4., 1., 2., 3.]), 3.25);
-        assert_eq!(super::quantile(-0.1, vec![1.]), f64::NEG_INFINITY);
-        assert_eq!(super::quantile(1.1, vec![1.]), f64::INFINITY);
-        assert_eq!(super::quantile(1., vec![2., f64::NAN, 1.]), 2.);
-        assert!(super::quantile(f64::NAN, vec![1., 2.]).is_nan());
-        // A rank on a value next to an infinity reads that value, not
-        // Inf * 0 = NaN; a single +Inf is +Inf at any q.
-        assert_eq!(super::quantile(0.5, vec![1., 2., f64::INFINITY]), 2.);
-        assert_eq!(super::quantile(0.9, vec![f64::INFINITY]), f64::INFINITY);
-    }
-
     // SQL `percentile_cont`: NaN after every number, interpolation between
     // closest ranks, no value for an empty group.
     #[test]
@@ -503,6 +396,9 @@ mod tests {
         assert!(super::percentile_cont(1., vec![f64::NAN, 2., 1.])
             .unwrap()
             .is_nan());
-        assert_eq!(super::quantile(0.5, vec![f64::NAN, 2., 1.]), 1.);
+        assert_eq!(
+            crate::summaries::float_reductions::quantile(0.5, vec![f64::NAN, 2., 1.]),
+            1.
+        );
     }
 }

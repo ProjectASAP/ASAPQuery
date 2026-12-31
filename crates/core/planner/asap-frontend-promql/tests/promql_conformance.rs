@@ -74,7 +74,7 @@ fn intents(e: &OperatorNode) -> Vec<AggIntent> {
 }
 
 /// `AggIntent` only ever lives in `Aggregate.measures`, never in a scalar
-/// position (issue #205); `children()` also descends into the operators a
+/// position (issue ProjectASAP/ASAPPlanner#205); `children()` also descends into the operators a
 /// scalar position reads (`scalar(v)`).
 fn collect(e: &OperatorNode, out: &mut Vec<AggIntent>) {
     if let Some(NonASAPOp::Aggregate { measures, .. }) = e.non_asap() {
@@ -114,7 +114,7 @@ fn has<F: Fn(&AggIntent) -> bool>(e: &OperatorNode, pred: F) -> bool {
 }
 
 /// Whether the tree contains a `ScalarExpr::Negative` anywhere — the shape unary
-/// negation lowers to (issue #36).
+/// negation lowers to (issue ProjectASAP/ASAPPlanner#36).
 fn negates_via_scalar(e: &OperatorNode) -> bool {
     fn negative(expr: &ScalarExpr) -> bool {
         matches!(expr, ScalarExpr::Negative { .. }) || expr.children().iter().any(|e| negative(e))
@@ -178,7 +178,7 @@ fn name_label_selects_the_metric() {
 fn name_regex_matcher_is_rejected__GAP() {
     // A `__name__=~` / `!~` / `!=` matcher selects *across* metric names, which
     // the single-metric `Source::TimeSeries { metric }` can't represent. It is
-    // rejected (issue #67) rather than silently mislowered to a literal metric
+    // rejected (issue ProjectASAP/ASAPPlanner#67) rather than silently mislowered to a literal metric
     // named after the pattern (`{__name__=~"node_.*"}` → `Source("node_.*")`).
     // Full support needs a wildcard/regex `Source` in the IR.
     let _ = rejected(r#"{__name__=~"node_.*"}"#);
@@ -317,7 +317,7 @@ fn avg_min_max_stddev_stdvar_quantile_aggregators() {
 
 #[test]
 fn sum_without_groups_by_the_complement() {
-    // SEMANTICS (issue #39): `without(instance)` = group by all labels EXCEPT
+    // SEMANTICS (issue ProjectASAP/ASAPPlanner#39): `without(instance)` = group by all labels EXCEPT
     // instance. The complement can't be enumerated under the open usage-derived
     // schema, so the excluded label is stored and the kept set is deferred to
     // the runtime: the grouping is the exclusion form and the output schema
@@ -584,7 +584,7 @@ fn comparison_bool_modifier_returns_zero_or_one() {
 
 #[test]
 fn unary_negation_lowers_as_a_negative_projection() {
-    // SEMANTICS (PromQL, issue #36): `-expr` flips the sign of every sample and
+    // SEMANTICS (PromQL, issue ProjectASAP/ASAPPlanner#36): `-expr` flips the sign of every sample and
     // drops the metric name. It lowers as a projection whose value column is
     // `ScalarExpr::Negative`. These are the five cases the old `__GAP` test
     // pinned as rejected.
@@ -748,7 +748,7 @@ fn outer_aggregate_over_nested_aggregate_nests() {
     // `max(sum by (job) (rate(m[5m])))` — an outer cross-series reduction over a
     // nested per-group reduction over a per-series rate: three stacked levels the
     // flat two-level template rejected. Each level survives into the
-    // canonical DAG (issue #27).
+    // canonical DAG (issue ProjectASAP/ASAPPlanner#27).
     let qe = ok("max(sum by (job) (rate(http_requests_total[5m])))");
     let NonASAPOp::Aggregate {
         measures, child, ..
@@ -782,7 +782,7 @@ fn outer_aggregate_over_nested_aggregate_nests() {
 
 #[test]
 fn outer_group_key_present_after_inner_aggregate_still_resolves() {
-    // The counterpart guard for #53: when the outer key IS in the inner
+    // The counterpart guard for ProjectASAP/ASAPPlanner#53: when the outer key IS in the inner
     // aggregate's output (`by (job)` over `sum by (job, group)`), it must keep
     // resolving positionally — the absent-key drop only fires on provable
     // absence, never on a resolvable key.
@@ -812,7 +812,7 @@ fn outer_group_key_present_after_inner_aggregate_still_resolves() {
 
 #[test]
 fn outer_group_key_over_binary_op_resolves_on_both_sides() {
-    // Issue #52: an outer aggregate's group key that appears in *neither* side of
+    // Issue ProjectASAP/ASAPPlanner#52: an outer aggregate's group key that appears in *neither* side of
     // a binary op — the metric-name label `__name__`, or a plain `job` — must
     // still resolve. Each `or` side is bound independently against its own
     // sub-DAG, so the key is seeded as an inherited column on both sides.
@@ -890,7 +890,7 @@ fn over_time_of_subquery_reduces_per_series() {
     // SEMANTICS (PromQL): `max_over_time(rate(...)[1h:])` chains a sub-query into
     // a range-vector function — the sub-query evaluates `rate` across a 1h range,
     // then `max_over_time` takes the max of those samples *per series*. It lowers
-    // to a per-series `Max` reduction over a `PromqlSubquery` (issue #27).
+    // to a per-series `Max` reduction over a `PromqlSubquery` (issue ProjectASAP/ASAPPlanner#27).
     let qe = ok("max_over_time(rate(demo_api_request_duration_seconds_count[5m])[1h:])");
     let NonASAPOp::Aggregate {
         reduction,
@@ -1088,7 +1088,7 @@ fn nested_subquery_from_prometheus_docs() {
 
 #[test]
 fn offset_modifier_lowers_to_a_time_shift() {
-    // SEMANTICS (PromQL, issue #40): `offset 5m` shifts the lookback 5m into the
+    // SEMANTICS (PromQL, issue ProjectASAP/ASAPPlanner#40): `offset 5m` shifts the lookback 5m into the
     // past — a `TimeShift` wrapper over the selector (signed ms; a negative
     // offset shifts forward). Schema is unchanged (the shift only moves *when*).
     let qe = ok("http_requests_total offset 5m");
@@ -1115,7 +1115,7 @@ fn offset_modifier_lowers_to_a_time_shift() {
 
 #[test]
 fn at_modifier_lowers_to_a_time_shift() {
-    // SEMANTICS (PromQL, issue #40): `@ <ts>` pins the evaluation to an absolute
+    // SEMANTICS (PromQL, issue ProjectASAP/ASAPPlanner#40): `@ <ts>` pins the evaluation to an absolute
     // instant (PromQL seconds → IR milliseconds); `@ start()` / `@ end()` anchor
     // to the query range bounds: a `TimeShift { at }` above the selector, which
     // is lowered without the `@`, so it is the selector of the same query
@@ -1159,7 +1159,7 @@ fn at_modifier_lowers_to_a_time_shift() {
 fn offset_on_a_ranged_selector_wraps_inside_the_time_range() {
     // `rate(m[5m] offset 1h)` — the offset is on the ranged selector, so the
     // `TimeShift` sits *under* the `TimeRange` (the 5m window is taken at the
-    // shifted time), and the whole thing under the per-series `Rate` (#40).
+    // shifted time), and the whole thing under the per-series `Rate` (ProjectASAP/ASAPPlanner#40).
     let qe = ok("rate(http_requests_total[5m] offset 1h)");
     let NonASAPOp::Aggregate {
         measures, child, ..
@@ -1193,23 +1193,23 @@ fn unsupported_functions_are_rejected() {
         "step()",
         "range()",
         r#"histogram_quantiles("le", 0.5, 0.9, x)"#,
-        // NOTE: counter-derivatives (#44), math/trig (#45, §O), presence (#47,
-        // §P), time/calendar (#46, §Q), vector/scalar (#48, §R),
-        // label_replace/label_join (#50, §T) and the extra range reducers +
-        // sort family (#51, §U) now lower — see those sections. `info` (#84),
-        // `min_of`/`max_of` (#89) are pinned in §R / §U.
+        // NOTE: counter-derivatives (ProjectASAP/ASAPPlanner#44), math/trig (ProjectASAP/ASAPPlanner#45, §O), presence (ProjectASAP/ASAPPlanner#47,
+        // §P), time/calendar (ProjectASAP/ASAPPlanner#46, §Q), vector/scalar (ProjectASAP/ASAPPlanner#48, §R),
+        // label_replace/label_join (ProjectASAP/ASAPPlanner#50, §T) and the extra range reducers +
+        // sort family (ProjectASAP/ASAPPlanner#51, §U) now lower — see those sections. `info` (ProjectASAP/ASAPPlanner#84),
+        // `min_of`/`max_of` (ProjectASAP/ASAPPlanner#89) are pinned in §R / §U.
     ] {
         let _ = rejected(q);
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// M. Counter-derivative range functions     (functions.test; issue #44)
+// M. Counter-derivative range functions     (functions.test; issue ProjectASAP/ASAPPlanner#44)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
 fn count_over_time_value_column_is_float64() {
-    // #69: a per-series range reduction produces a PromQL sample value, which is
+    // ProjectASAP/ASAPPlanner#69: a per-series range reduction produces a PromQL sample value, which is
     // always float64. `count_over_time`'s `Count` intent types `Int64`, but the
     // derived `value` column must be `Float64` like every other range reducer.
     let schema = ok("count_over_time(m[5m])").schema.clone();
@@ -1430,8 +1430,8 @@ fn counter_derivative_composes_in_binary_ops() {
 
 #[test]
 fn range_functions_over_a_subquery_reduce_per_series() {
-    // Issue #55 — the whole range-vector family accepts a sub-query argument
-    // (generalizing `*_over_time`, #42): `rate`/`increase`/`irate` and the
+    // Issue ProjectASAP/ASAPPlanner#55 — the whole range-vector family accepts a sub-query argument
+    // (generalizing `*_over_time`, ProjectASAP/ASAPPlanner#42): `rate`/`increase`/`irate` and the
     // counter-derivatives. Each lowers to a per-series `Aggregate{[f]}` directly
     // over the `PromqlSubquery` — the sub-query is the range context, so there is NO
     // separate `TimeRange` (that would double the range).
@@ -1487,12 +1487,12 @@ fn predict_linear_and_double_exp_over_a_subquery_carry_params() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// N. Native-histogram accessors            (functions.test; issue #43)
+// N. Native-histogram accessors            (functions.test; issue ProjectASAP/ASAPPlanner#43)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// `histogram_quantile` reads float samples as classic buckets, as the PromQL
 /// spec does, with or without a `_bucket` name, `by (le)` or `le` matcher;
-/// only a metric declared a native histogram is rejected (issue #1165).
+/// only a metric declared a native histogram is rejected (issue ProjectASAP/ASAPPlanner#1165).
 #[test]
 fn histogram_quantile_classic_bucket_vs_native() {
     for classic in [
@@ -1550,7 +1550,7 @@ fn histogram_fraction_is_an_explicit_gap() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// O. Math / trig scalar-transform functions (functions.test; issue #45)
+// O. Math / trig scalar-transform functions (functions.test; issue ProjectASAP/ASAPPlanner#45)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -1594,7 +1594,7 @@ fn pi_lowers_to_a_scalar_constant() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// P. Presence functions                     (functions.test; issue #47)
+// P. Presence functions                     (functions.test; issue ProjectASAP/ASAPPlanner#47)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -1679,7 +1679,7 @@ fn absent_takes_its_labels_from_the_selector_equality_matchers() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Q. Time / calendar functions            (functions.test; issue #46)
+// Q. Time / calendar functions            (functions.test; issue ProjectASAP/ASAPPlanner#46)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -1771,7 +1771,7 @@ fn timestamp_composes_under_an_outer_aggregation() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// R. Type-conversion functions: vector() / scalar()   (functions.test; issue #48)
+// R. Type-conversion functions: vector() / scalar()   (functions.test; issue ProjectASAP/ASAPPlanner#48)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -1836,7 +1836,7 @@ fn scalar_of_a_vector_feeds_a_threshold_comparison() {
 fn info_lowers_to_a_label_enrichment_join() {
     // `info(v, [selector])` is a label-enrichment *join* against the info
     // metric(s) — it lowers to an `PromqlInfoEnrich` over the (unchanged) input vector
-    // (issue #84). The value/time axis pass through; the enriched labels are
+    // (issue ProjectASAP/ASAPPlanner#84). The value/time axis pass through; the enriched labels are
     // runtime, so the schema stays the child's.
     let qe = ok("info(rate(http_requests_total[5m]))");
     let NonASAPOp::PromqlInfoEnrich { selector, child } = qe.expect_non_asap() else {
@@ -1877,7 +1877,7 @@ fn info_composes_under_an_aggregation_and_over_a_time_shift() {
         AggIntent::Sum { .. }
     )));
     // `offset` / `@` on the input now lower to a `TimeShift` under the info-join
-    // (issue #40) — the enrichment composes over the shifted selector.
+    // (issue ProjectASAP/ASAPPlanner#40) — the enrichment composes over the shifted selector.
     assert!(matches!(
         ok("info(metric @ 60)").expect_non_asap(),
         NonASAPOp::PromqlInfoEnrich { .. }
@@ -1889,7 +1889,7 @@ fn info_composes_under_an_aggregation_and_over_a_time_shift() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// S. Extended aggregation operators: group / count_values (aggregators.test; #49)
+// S. Extended aggregation operators: group / count_values (aggregators.test; ProjectASAP/ASAPPlanner#49)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -1977,7 +1977,7 @@ fn count_values_label_colliding_with_a_group_key_is_not_duplicated() {
 fn limitk_and_limit_ratio_lower_to_series_sampling() {
     // `limitk`/`limit_ratio` are series-*sampling* selection — a subset of whole
     // series kept unchanged (NOT a ranking), so they lower to the dedicated
-    // `PromqlSeriesSample` node, never `topk`'s `Sort → Limit` (issue #86).
+    // `PromqlSeriesSample` node, never `topk`'s `Sort → Limit` (issue ProjectASAP/ASAPPlanner#86).
     assert!(matches!(
         ok("limitk(2, http_requests)").expect_non_asap(),
         NonASAPOp::PromqlSeriesSample {
@@ -2035,7 +2035,7 @@ fn dynamic_and_non_finite_sample_params_are_rejected() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// T. Label-rewrite functions: label_replace / label_join   (functions.test; #50)
+// T. Label-rewrite functions: label_replace / label_join   (functions.test; ProjectASAP/ASAPPlanner#50)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Descend single-child nodes to the first `PromqlRelabel`.
@@ -2125,7 +2125,7 @@ fn label_replace_composes_under_an_aggregation() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// U. Long-tail: extra range reducers + the sort family     (functions.test; #51)
+// U. Long-tail: extra range reducers + the sort family     (functions.test; ProjectASAP/ASAPPlanner#51)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -2154,7 +2154,7 @@ fn extra_over_time_reducers_lower_to_per_series_intents() {
 #[test]
 fn last_over_time_composes_under_an_outer_aggregation() {
     // `sum by (job) (last_over_time(m[5m]))` — per-series last, THEN cross-series
-    // sum. Both intents survive (issue #27's arbitrary nesting).
+    // sum. Both intents survive (issue ProjectASAP/ASAPPlanner#27's arbitrary nesting).
     let qe = ok("sum by (job) (last_over_time(m[5m]))");
     assert!(has(&qe, |i| *i == AggIntent::LastOverTime));
     assert!(has(&qe, |i| matches!(i, AggIntent::Sum { .. })));
@@ -2211,7 +2211,7 @@ fn sort_by_label_desc_is_descending() {
 fn min_of_max_of_fold_constant_scalars() {
     // `min_of`/`max_of` are n-ary scalar reducers. When every argument is a
     // constant they constant-fold to a `ScalarExpr` leaf, just like scalar
-    // arithmetic (#35) — the only form the intent algebra can hold (#89).
+    // arithmetic (ProjectASAP/ASAPPlanner#35) — the only form the intent algebra can hold (ProjectASAP/ASAPPlanner#89).
     assert_eq!(
         promql_scalar(&support::scalar_root("min_of(3, 5)")),
         Some(3.0)
@@ -2252,7 +2252,7 @@ fn min_of_max_of_propagate_nan() {
 
 #[test]
 fn non_constant_min_of_max_of_is_rejected__GAP() {
-    // A dynamic argument (`step()` — itself unsupported, #89) can't be folded to
+    // A dynamic argument (`step()` — itself unsupported, ProjectASAP/ASAPPlanner#89) can't be folded to
     // a constant and there is no scalar min/max node, so it stays rejected
     // rather than mislowered. These forms also only appear inside unsupported
     // dynamic range / offset positions in the corpus.

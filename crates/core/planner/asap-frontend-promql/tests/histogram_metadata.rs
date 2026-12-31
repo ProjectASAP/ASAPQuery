@@ -1,5 +1,5 @@
 //! `histogram_quantile` and Prometheus summaries driven by the data
-//! workload's declared metric types (issues #79, #1165).
+//! workload's declared metric types (issues ProjectASAP/ASAPPlanner#79, ProjectASAP/ASAPPlanner#1165).
 //!
 //! Float input to `histogram_quantile` is classic buckets, as the PromQL spec
 //! reads it, whether declared a histogram or undeclared; no decision depends

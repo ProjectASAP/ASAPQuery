@@ -26,8 +26,7 @@ use crate::ir::scalar::ScalarExpr;
 use crate::ir::properties::execution_data_state::{ExecutionDataState, ExecutionTiming};
 use crate::ir::properties::selection::SelectionBox;
 use crate::ir::schema::Schema;
-use crate::stages::PhysicalCandidateId;
-use crate::stages::{Lifetime, PhysicalPropertiesError};
+use crate::plan::{Lifetime, PhysicalCandidateId, PhysicalPropertiesError};
 use crate::summary_type::SketchParams;
 
 /// A node's operator, with each child replaced by its node id.
@@ -126,7 +125,7 @@ impl PhysicalASAPDAGNode {
 }
 
 /// A view's aggregate coverage
-/// ([`AggregateCoverage`](crate::stages::AggregateCoverage), `docs/planner/design_docs/proposals/asap-primitive-schema.md`
+/// (`asap_memo::AggregateCoverage`, `docs/design/planner/proposals/asap-primitive-schema.md`
 /// §4.2): what it computes and which rows went in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,7 +134,7 @@ pub struct ViewCoverage {
     /// coverage's `AggregateDefinition` with every input group expanded
     /// recursively to its expression, down to the `Scan`s, holding no
     /// memo group or plan node ids, canonically serialized and hashed
-    /// (`plan::view_coverage`).
+    /// (`asap_memo::view_coverage`).
     /// Equal across plans and processes that compute the same thing,
     /// whatever the selection, and different when they do not (a rollup to
     /// a coarser grouping computes something else and has its own). Inside
@@ -148,9 +147,9 @@ pub struct ViewCoverage {
     pub(crate) selection: Vec<SelectionBox>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 impl ViewCoverage {
-    /// The coverage of definition `definition_id` over `selection`.
+    /// The coverage of definition `definition_id` over `selection`; the
+    /// memo builds it (`asap_memo::view_coverage`).
     pub fn new(definition_id: String, selection: Vec<SelectionBox>) -> Self {
         Self {
             definition_id,
@@ -772,7 +771,7 @@ pub(crate) fn physical_asap_dag_at_query_time_with_node_ids(
     }
     for node in &mut dag.nodes {
         if consumers[node.id] > 1 {
-            node.lifetime = Lifetime::OneEvaluation(crate::stages::StorageMedium::Memory);
+            node.lifetime = Lifetime::OneEvaluation(crate::plan::StorageMedium::Memory);
         }
     }
     Ok((dag, nodes_by_id))

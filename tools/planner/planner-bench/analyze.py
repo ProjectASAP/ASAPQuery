@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Analyze collected planner_bench results.
 
-usage: analyze.py <bench_dir>   (reads <bench_dir>/results/node*_results.jsonl)
+usage: analyze.py <bench_dir> [--pruning on|off]
+    (reads <bench_dir>/results/node*_results.jsonl)
 
-Writes <bench_dir>/analysis/: results.csv (one row per job), plots, and
+Writes <bench_dir>/analysis/ (with --pruning, <bench_dir>/analysis/pruning_<on|off>/
+and only the nodes that ran with that setting): results.csv (one row per job), plots, and
 summary.md with growth exponents per scaling series, one-factor effects and
 a log-log regression of stage time on workload and intermediate sizes.
 """
+import argparse
 import glob
 import json
 import os
 import re
-import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -44,13 +46,17 @@ def query_features(bench_dir, job_id):
             "filtered_queries": filtered}
 
 
-def load(bench_dir):
+def load(bench_dir, pruning=None):
     rows = []
     for f in sorted(glob.glob(f"{bench_dir}/results/node[0-9]_results.jsonl")):
         latest = {}
         for line in open(f):
             r = json.loads(line)
             latest[r["id"]] = r  # a tier-2 line supersedes tier 1
+        # A skipped job records no setting; every run in a file has its node's.
+        settings = {r["pruning"] for r in latest.values() if "pruning" in r}
+        if pruning is not None and settings != {pruning}:
+            continue
         for r in latest.values():
             row = {k: r.get(k) for k in ["id", "series", "rank", "seed", "outcome", "tier", "pruning",
                                          "wall_s", "watchdog_peak_rss_bytes", "generated_queries"]}
@@ -78,10 +84,15 @@ def fit_exponent(x, y):
 
 
 def main():
-    bench_dir = sys.argv[1]
-    out = f"{bench_dir}/analysis"
+    ap = argparse.ArgumentParser()
+    ap.add_argument("bench_dir")
+    ap.add_argument("--pruning", choices=["on", "off"],
+                    help="analyze only the nodes that ran with this pruning setting")
+    args = ap.parse_args()
+    bench_dir = args.bench_dir
+    out = f"{bench_dir}/analysis" + (f"/pruning_{args.pruning}" if args.pruning else "")
     os.makedirs(out, exist_ok=True)
-    df = load(bench_dir)
+    df = load(bench_dir, args.pruning)
     df.to_csv(f"{out}/results.csv", index=False)
     ok = df[df.outcome == "ok"].copy()
     md = ["# Planner bench (SQL)", "",

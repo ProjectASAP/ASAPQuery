@@ -1,6 +1,7 @@
 //! Each operator's error contract: the linear bound $g_c$ on a consumer's
 //! output error from its inputs' errors (concepts doc, section 4).
 
+use asap_memo::{ColumnLineage, Memo, MemoGroupId};
 use asap_types::accuracy::AccuracyMetric;
 use asap_types::ir::operator::arguments::{BinaryOpKind, PromQLVectorSetOpKind};
 use asap_types::ir::operator::{AggIntent, Reduction};
@@ -9,7 +10,6 @@ use asap_types::ir::scalar::{resolve_column_ref, ColumnRef, ScalarValue};
 use asap_types::ir::schema::{DataType, FieldDataType};
 use asap_types::ir::Slot;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator, ScalarExpr};
-use asap_types::stages::{ColumnLineage, Memo, MemoGroupId};
 use asap_types::summary_type::{ExactKind, SummaryInputExpr};
 use asap_types::workload::FreeVariableDomain;
 
@@ -56,7 +56,7 @@ fn rows_bounded_by_a_free_variable_relation(memo: &Memo, group: MemoGroupId) -> 
 ///   it reads its input whole and chooses its values by estimate
 ///   ([`crate::estimate_dependence::values_chosen_by_estimate`]). This
 ///   bounds the values of the rows it keeps only: the row set may differ
-///   from the exact top k, as a top-k readout's may (#743), and an exact
+///   from the exact top k, as a top-k readout's may (ProjectASAP/ASAPPlanner#743), and an exact
 ///   column read over those rows (`avg(other_col)` over them) can be off
 ///   by any amount; a
 ///   per-binding readout (`SummaryJoin`): 1 on its states, 0 on its

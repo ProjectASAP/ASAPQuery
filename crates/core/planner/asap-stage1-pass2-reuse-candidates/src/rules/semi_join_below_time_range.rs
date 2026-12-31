@@ -10,10 +10,10 @@
 
 use crate::rules::candidates::{add_candidates_per_input_parameters, add_group_computing_itself};
 use crate::Pass2RuleError;
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::operator::{free_variable_join_commutes_with_window, FreeVariableJoin};
 use asap_types::ir::{NonASAPOp, Operator};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 
 /// Adds to each group `Join { Semi, pred }(TimeRange(S), F)`, `S` a `Scan`
 /// group and `F` a free variable relation's, the candidate `TimeRange(Join { Semi,

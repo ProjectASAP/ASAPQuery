@@ -10,7 +10,7 @@ use crate::ir::operator::asap::ASAPOp;
 use crate::ir::operator::node::Operator;
 use crate::ir::operator::non_asap::NonASAPOp;
 use crate::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPNodeId, ViewCoverage};
-use crate::stages::LogicalProperties;
+use crate::plan::LogicalProperties;
 
 /// The format the executor writes stored states in: each family's view
 /// bytes and the JSON of its state objects. A [`ViewStateKey`] carries it,

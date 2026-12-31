@@ -2,7 +2,7 @@
 //! [`UnresolvedOp`](asap_frontend_common::UnresolvedOp) tree.
 //!
 //! - **Parsing** is delegated to `promql-parser` 0.8.
-//! - **Lowering** builds *directly in canonical shape* here (issue #179): the
+//! - **Lowering** builds *directly in canonical shape* here (issue ProjectASAP/ASAPPlanner#179): the
 //!   walk interprets PromQL semantics (range vectors, aggregate operators,
 //!   label matchers) and emits `UnresolvedOp` / `UnresolvedScalar` nodes with
 //!   unresolved `ColumnRef`s — the same tree shape
@@ -22,40 +22,40 @@
 //! |---|---|
 //! | `quantile_over_time(φ, m{f}[w])` | `Aggregate{[Quantile(φ)], TimeRange{w, Scan{predicates}}}` |
 //! | `histogram_quantile(φ, v)` | `Aggregate{without(le), [HistogramQuantile(φ, le)]}` — cumulative-bucket interpolation of float samples, as the PromQL spec reads them; `v` reading a metric declared a native histogram or a Prometheus summary is rejected |
-//! | `histogram_quantiles(v, "l", φ…)` | `Concat{PromqlRelabel{l=φᵢ, <the histogram_quantile(φᵢ, v) branch>}…}` — one branch per φ (issue #109) |
-//! | `histogram_count/sum/avg/stddev/stdvar(v)`, `histogram_fraction(l,u,v)` | **rejected** — native histogram samples have no IR representation, and `histogram_fraction` over classic `_bucket` series is not lowered (issue #43) |
+//! | `histogram_quantiles(v, "l", φ…)` | `Concat{PromqlRelabel{l=φᵢ, <the histogram_quantile(φᵢ, v) branch>}…}` — one branch per φ (issue ProjectASAP/ASAPPlanner#109) |
+//! | `histogram_count/sum/avg/stddev/stdvar(v)`, `histogram_fraction(l,u,v)` | **rejected** — native histogram samples have no IR representation, and `histogram_fraction` over classic `_bucket` series is not lowered (issue ProjectASAP/ASAPPlanner#43) |
 //! | `OUTER_op(inner_func(m[w]))` (e.g. `sum(rate(m[w]))`) | `Aggregate{[OUTER_op]}` over `Aggregate{[inner_func]}` — two levels |
-//! | `OUTER_op(<any expr>)` (e.g. `max(sum by (job) (rate(m[w])))`, `sum(rate(a[w]) + rate(b[w]))`) | `Aggregate{[OUTER_op]}` over the fully-lowered `<any expr>` — arbitrary function nesting (issue #27) |
+//! | `OUTER_op(<any expr>)` (e.g. `max(sum by (job) (rate(m[w])))`, `sum(rate(a[w]) + rate(b[w]))`) | `Aggregate{[OUTER_op]}` over the fully-lowered `<any expr>` — arbitrary function nesting (issue ProjectASAP/ASAPPlanner#27) |
 //! | `topk(k, <non-count expr>)` / `bottomk(k, <any expr>)` | `Sort{value} → Limit{k}` over the fully-lowered argument |
 //! | `avg/min/max/sum_over_time(m[w])` | `Aggregate{[Avg/Min/Max/Sum], TimeRange{w}}` |
 //! | `stddev/stdvar_over_time(m[w])` | `Aggregate{[StdDev/Variance], TimeRange{w}}` |
 //! | `count_over_time(m[w])` | `Aggregate{[Count], TimeRange{w}}` |
-//! | `last/first/mad/ts_of_min/ts_of_max/ts_of_first/ts_of_last_over_time(m[w])` | `Aggregate{[Last/First/Mad/TsOf…OverTime], TimeRange{w}}` — per-series range reducers (issue #51) |
-//! | `sort`/`sort_desc(v)`, `sort_by_label[_desc](v,"l"…)` | `Sort{value \| label…}` (no `Limit`) — row-preserving reorder (issue #51); `min_of`/`max_of` scalar reducers → #89 |
+//! | `last/first/mad/ts_of_min/ts_of_max/ts_of_first/ts_of_last_over_time(m[w])` | `Aggregate{[Last/First/Mad/TsOf…OverTime], TimeRange{w}}` — per-series range reducers (issue ProjectASAP/ASAPPlanner#51) |
+//! | `sort`/`sort_desc(v)`, `sort_by_label[_desc](v,"l"…)` | `Sort{value \| label…}` (no `Limit`) — row-preserving reorder (issue ProjectASAP/ASAPPlanner#51); `min_of`/`max_of` scalar reducers → ProjectASAP/ASAPPlanner#89 |
 //! | `rate(m[w])` / `irate(m[w])` | `Aggregate{[Rate/IRate], TimeRange{w}}` — distinct function identities; shared physical machinery is a later realization choice |
 //! | `increase(m[w])` | `Aggregate{[Increase], TimeRange{w}}` |
-//! | `changes`/`delta`/`idelta`/`deriv`/`resets`/`predict_linear`/`double_exponential_smoothing`(`m[w]`, …) | `Aggregate{[Changes/Delta/…], TimeRange{w}}` — per-series counter-derivative intents (issue #44) |
-//! | `absent(v)` | `Aggregate{by(), [Absent{labels}]}` — one sample of value 1 when `v` is empty, labelled with `v`'s equality matchers (issue #47) |
-//! | `absent_over_time(m[w])` / `present_over_time(m[w])` | `Aggregate{[AbsentOverTime/PresentOverTime]}` — per-series presence intents (issue #47) |
-//! | `abs`/`ceil`/`sqrt`/`ln`/`clamp*`/`round`/trig(`v`), `pi()` | typed scalar `Project` (issue #45); `pi()` → a `ScalarExpr::Literal` root |
-//! | `time()` / `timestamp`/`hour`/`day_of_week`/… (`v`) | `ScalarExpr::EvalTimestamp` root / `Aggregate{[TimeFn(f)]}` (issue #46) |
-//! | `vector(s)` / `scalar(v)` | `PromqlVectorFromScalar(s)` / `ScalarExpr::PromqlScalarFromVector(v)` — the scalar⇄vector bridges (issue #48) |
+//! | `changes`/`delta`/`idelta`/`deriv`/`resets`/`predict_linear`/`double_exponential_smoothing`(`m[w]`, …) | `Aggregate{[Changes/Delta/…], TimeRange{w}}` — per-series counter-derivative intents (issue ProjectASAP/ASAPPlanner#44) |
+//! | `absent(v)` | `Aggregate{by(), [Absent{labels}]}` — one sample of value 1 when `v` is empty, labelled with `v`'s equality matchers (issue ProjectASAP/ASAPPlanner#47) |
+//! | `absent_over_time(m[w])` / `present_over_time(m[w])` | `Aggregate{[AbsentOverTime/PresentOverTime]}` — per-series presence intents (issue ProjectASAP/ASAPPlanner#47) |
+//! | `abs`/`ceil`/`sqrt`/`ln`/`clamp*`/`round`/trig(`v`), `pi()` | typed scalar `Project` (issue ProjectASAP/ASAPPlanner#45); `pi()` → a `ScalarExpr::Literal` root |
+//! | `time()` / `timestamp`/`hour`/`day_of_week`/… (`v`) | `ScalarExpr::EvalTimestamp` root / `Aggregate{[TimeFn(f)]}` (issue ProjectASAP/ASAPPlanner#46) |
+//! | `vector(s)` / `scalar(v)` | `PromqlVectorFromScalar(s)` / `ScalarExpr::PromqlScalarFromVector(v)` — the scalar⇄vector bridges (issue ProjectASAP/ASAPPlanner#48) |
 //! | `<scalar> op <scalar>` (`time() - 1`, `1 < bool 2`, `-time()`) | `ScalarExpr::{Arithmetic, Case, Negative}` — a scalar expression, never an operator |
 //! | `v op <scalar>`, `a op bool b`, `v > bool 0` | `Project`/`Filter` with owned scalar expressions; vector/vector uses `BinaryOp{return_bool}` |
-//! | `label_replace(v,…)` / `label_join(v,…)` | `PromqlRelabel{dst, value}` — per-series label rewrite; value unchanged (issue #50) |
-//! | `info(v, [selector])` | `PromqlInfoEnrich{selector}` — label-enrichment join against the info metric(s); join keys resolved during post-ASAP binding (issue #84) |
-//! | `group` / `offset` / `@` / `info` | **rejected** — distinct semantics with no intent-algebra representation yet (`info` label-join → #84) |
+//! | `label_replace(v,…)` / `label_join(v,…)` | `PromqlRelabel{dst, value}` — per-series label rewrite; value unchanged (issue ProjectASAP/ASAPPlanner#50) |
+//! | `info(v, [selector])` | `PromqlInfoEnrich{selector}` — label-enrichment join against the info metric(s); join keys resolved during post-ASAP binding (issue ProjectASAP/ASAPPlanner#84) |
+//! | `group` / `offset` / `@` / `info` | **rejected** — distinct semantics with no intent-algebra representation yet (`info` label-join → ProjectASAP/ASAPPlanner#84) |
 //! | `OUTER by (dims) (…)` | `Aggregate.reduction = Reduce(by = dims)` (generic `topk by`/`bottomk` grouping → `Sort.partition_by`) |
 //! | `count by (d) (…)` | `Aggregate{[Count], …}` |
-//! | `group(v)` / `count_values("l", v)` | `Aggregate{[Group]}` (constant 1) / `Aggregate{[CountValues{l}]}` (group-by-value + count, new label `l`) — issue #49 |
-//! | `limitk(k, v)` / `limit_ratio(r, v)` | `PromqlSeriesSample{LimitK(k) \| LimitRatio(r)}` — series-sampling selection, whole series kept unchanged (issue #86) |
+//! | `group(v)` / `count_values("l", v)` | `Aggregate{[Group]}` (constant 1) / `Aggregate{[CountValues{l}]}` (group-by-value + count, new label `l`) — issue ProjectASAP/ASAPPlanner#49 |
+//! | `limitk(k, v)` / `limit_ratio(r, v)` | `PromqlSeriesSample{LimitK(k) \| LimitRatio(r)}` — series-sampling selection, whole series kept unchanged (issue ProjectASAP/ASAPPlanner#86) |
 //! | `topk(k, count_over_time(…))` / `topk(k, sum_over_time(…))` | `Aggregate{[TopK{k}]}` (heavy-hitter intent) over the explicit inner `Aggregate{[Count/Sum]}` |
 //! | `topk(k, sum by (G) (count_over_time\|sum_over_time\|rate\|increase\|irate(…)))` | `Aggregate{[TopK{k}]}` over the explicit grouped `Aggregate{[Sum]}` and per-series aggregate |
 //! | `topk(k, <other>)` / `bottomk(k, …)` | `Sort{value} → Limit{k}` |
 //! | `m{f}` / `m{f}[w]` | `TimeRange{ingestion, Instant, Scan{predicates}}` / `TimeRange{w, Range, Scan}` |
 //! | `a OP b` | `BinaryOp{vector_match}` |
 //! | `expr[r:res]` | `PromqlSubquery{r, res}` |
-//! | `<selector> offset <d>` / `<selector> @ <ts>` | `TimeShift{shift}` over the selector's `Scan` — pass-through schema; a ranged selector shifts under its `TimeRange` (issue #40) |
+//! | `<selector> offset <d>` / `<selector> @ <ts>` | `TimeShift{shift}` over the selector's `Scan` — pass-through schema; a ranged selector shifts under its `TimeRange` (issue ProjectASAP/ASAPPlanner#40) |
 //! | `<selector> @ start()`/`end()` (also a subquery's) | `TimeShift{at: Start \| End}` above the selector `X`, lowered without the `@` (its offset stays in `X`), so `X` is the group of the same selector without `@` |
 
 use asap_types::ir::Slot;
@@ -110,7 +110,7 @@ enum Outer {
         k: u64,
         descending: bool,
     },
-    /// `limitk`/`limit_ratio` — series-sampling selection (issue #86).
+    /// `limitk`/`limit_ratio` — series-sampling selection (issue ProjectASAP/ASAPPlanner#86).
     Sample {
         kind: SampleKind,
     },
@@ -121,7 +121,7 @@ struct Inner {
     matchers: Vec<Scalar>,
     window: Option<Duration>,
     func: Option<AggIntent<ColumnRef>>,
-    /// `offset` / `@` on the selector, carried to the `Source` (issue #40).
+    /// `offset` / `@` on the selector, carried to the `Source` (issue ProjectASAP/ASAPPlanner#40).
     shift: TimeShift,
 }
 
@@ -201,27 +201,27 @@ impl PromqlLowerer<'_> {
             Expr::Aggregate(agg) => self.walk_aggregate(agg),
             Expr::Call(call) => match call.func.name {
                 name if name.starts_with("histogram_") => self.walk_histogram(call),
-                // Element-wise math / trig (issue #45).
+                // Element-wise math / trig (issue ProjectASAP/ASAPPlanner#45).
                 "abs" | "ceil" | "floor" | "exp" | "ln" | "log2" | "log10" | "sqrt" | "sgn"
                 | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh"
                 | "asinh" | "acosh" | "atanh" | "deg" | "rad" | "round" | "clamp" | "clamp_min"
                 | "clamp_max" => self.walk_math(call),
-                // Presence (issue #47).
+                // Presence (issue ProjectASAP/ASAPPlanner#47).
                 "absent" | "absent_over_time" | "present_over_time" => self.walk_presence(call),
-                // Calendar functions (issue #46); `time()` is scalar-typed and
+                // Calendar functions (issue ProjectASAP/ASAPPlanner#46); `time()` is scalar-typed and
                 // lowers in `lower_scalar`.
                 "timestamp" | "minute" | "hour" | "day_of_week" | "day_of_month"
                 | "day_of_year" | "month" | "year" | "days_in_month" => self.walk_time(call),
-                // Scalar→vector conversion (issue #48); `scalar(v)` is
+                // Scalar→vector conversion (issue ProjectASAP/ASAPPlanner#48); `scalar(v)` is
                 // scalar-typed and lowers in `lower_scalar`.
                 "vector" => self.walk_typeconv(call),
-                // Label rewrites (issue #50).
+                // Label rewrites (issue ProjectASAP/ASAPPlanner#50).
                 "label_replace" | "label_join" => self.walk_label(call),
-                // Instant-vector reordering (issue #51).
+                // Instant-vector reordering (issue ProjectASAP/ASAPPlanner#51).
                 "sort" | "sort_desc" | "sort_by_label" | "sort_by_label_desc" => {
                     self.walk_sort(call)
                 }
-                // A label-enrichment join, not a type conversion (#84).
+                // A label-enrichment join, not a type conversion (ProjectASAP/ASAPPlanner#84).
                 "info" => self.walk_info(call),
                 _ => self.walk_call(call),
             },
@@ -269,7 +269,7 @@ impl PromqlLowerer<'_> {
             }
             // Scalar-typed, dispatched above; kept for exhaustiveness. String
             // literals only appear as function args (`label_replace`, …), so a
-            // bare one is rejected (issue #35).
+            // bare one is rejected (issue ProjectASAP/ASAPPlanner#35).
             Expr::NumberLiteral(_) => unreachable!("scalar handled above"),
             Expr::StringLiteral(_) => Err(LoweringError::UnsupportedFeature(
                 "bare string literal".into(),
@@ -302,7 +302,7 @@ impl PromqlLowerer<'_> {
                 "scalar" => Ok(Scalar::PromqlScalarFromVector(Rc::new(
                     self.walk(arg(call, 0)?)?,
                 ))),
-                // `min_of`/`max_of` fold only over constants (#89); the fold above
+                // `min_of`/`max_of` fold only over constants (ProjectASAP/ASAPPlanner#89); the fold above
                 // failed, so surface its error for the non-constant argument.
                 name if is_scalar_reducer_fn(name) => Err(num_expr(expr).unwrap_err()),
                 other => Err(LoweringError::UnsupportedFunction(other.to_string())),
@@ -358,7 +358,7 @@ impl PromqlLowerer<'_> {
     /// **sub-query** (`max_over_time(rate(m[5m])[1h:])`): its argument is a
     /// `PromQLSubquery`, not a matrix selector, so the flat template's
     /// `extract_matrix` can't accept it. Lower the sub-query recursively and reduce
-    /// it per series (issue #27).
+    /// it per series (issue ProjectASAP/ASAPPlanner#27).
     fn walk_call(&self, call: &Call) -> Result<Unresolved> {
         if let Some(dag) = self.range_fn_over_subquery(call)? {
             return Ok(dag);
@@ -376,7 +376,7 @@ impl PromqlLowerer<'_> {
     /// there is no separate `Window`/`TimeRange` (this walk treats the `PromqlSubquery`
     /// node itself as the range marker). Returns `None` when `call` isn't a range
     /// function or its argument isn't a sub-query, so the flat matrix-selector
-    /// template still handles `f(m[w])` (issues #42, #55).
+    /// template still handles `f(m[w])` (issues ProjectASAP/ASAPPlanner#42, ProjectASAP/ASAPPlanner#55).
     fn range_fn_over_subquery(&self, call: &Call) -> Result<Option<Unresolved>> {
         let Some((intent, matrix_idx)) = self.range_fn(call)? else {
             return Ok(None);
@@ -426,7 +426,7 @@ impl PromqlLowerer<'_> {
             "distinct_over_time" => at0(AggIntent::Cardinality { cols: vec![] }),
             "entropy_over_time" => at0(AggIntent::FrequencyEntropy { col: None }),
             "l2_over_time" => at0(AggIntent::FrequencyL2 { col: None }),
-            // Counter-derivative range functions (issue #44). Each has its own
+            // Counter-derivative range functions (issue ProjectASAP/ASAPPlanner#44). Each has its own
             // intent — `changes` (value-change count) and `resets` (counter-reset
             // count) are NOT sample counts, so they are not aliased to
             // `count_over_time`.
@@ -442,7 +442,7 @@ impl PromqlLowerer<'_> {
                 smoothing: num_arg(call, 1)?,
                 trend: num_arg(call, 2)?,
             }),
-            // Additional range-vector reducers (issue #51) — same windowed
+            // Additional range-vector reducers (issue ProjectASAP/ASAPPlanner#51) — same windowed
             // per-series shape as the `*_over_time` family above.
             "last_over_time" => at0(AggIntent::LastOverTime),
             "first_over_time" => at0(AggIntent::FirstOverTime),
@@ -511,8 +511,8 @@ impl PromqlLowerer<'_> {
         // General nesting — the argument is itself a composite expression: another
         // aggregate (`max(sum by (job) (rate(m[5m])))`), a binary op, a sub-query, or
         // a function lowered elsewhere. Lower it recursively with the same `walk`
-        // used at the top level, then wrap it in the outer aggregation (issue #27; a
-        // negated argument `sum(-m)` lowers here too, #36). A genuinely unsupported
+        // used at the top level, then wrap it in the outer aggregation (issue ProjectASAP/ASAPPlanner#27; a
+        // negated argument `sum(-m)` lowers here too, ProjectASAP/ASAPPlanner#36). A genuinely unsupported
         // inner expression surfaces its own error rather than being mislowered.
         //
         // Either way, `mark_without` flips the resulting outer `Aggregate` to the
@@ -547,21 +547,21 @@ impl PromqlLowerer<'_> {
             Outer::Reduce(AggIntent::Sum { col: None })
         } else if op == token::T_GROUP {
             // `group(v)` yields a constant 1 per group (presence), not a sum of
-            // values — a distinct intent, never folded onto `Sum` (issue #49).
+            // values — a distinct intent, never folded onto `Sum` (issue ProjectASAP/ASAPPlanner#49).
             Outer::Reduce(AggIntent::Group)
         } else if op == token::T_COUNT_VALUES {
             // `count_values("l", v)` groups by sample value and counts, emitting the
-            // value as a new label `l` (the string parameter) — issue #49.
+            // value as a new label `l` (the string parameter) — issue ProjectASAP/ASAPPlanner#49.
             Outer::Reduce(AggIntent::CountValues {
                 label: str_param(agg)?,
             })
         } else if op == token::T_LIMITK {
-            // `limitk(k, v)` — up to k series per group (issue #86).
+            // `limitk(k, v)` — up to k series per group (issue ProjectASAP/ASAPPlanner#86).
             Outer::Sample {
                 kind: SampleKind::LimitK(count_param(agg)? as usize),
             }
         } else if op == token::T_LIMIT_RATIO {
-            // `limit_ratio(r, v)` — an r-fraction of series per group (issue #86).
+            // `limit_ratio(r, v)` — an r-fraction of series per group (issue ProjectASAP/ASAPPlanner#86).
             Outer::Sample {
                 kind: SampleKind::LimitRatio(ratio_param(agg)?),
             }
@@ -658,7 +658,7 @@ impl PromqlLowerer<'_> {
         })
     }
 
-    /// The `histogram_*` function family (issues #43, histogram_quantile).
+    /// The `histogram_*` function family (issues ProjectASAP/ASAPPlanner#43, histogram_quantile).
     ///
     /// `histogram_quantile(φ, <expr>)` lowers `<expr>` in full — preserving any
     /// `sum by (le)` / `rate` structure inside it — under
@@ -690,7 +690,7 @@ impl PromqlLowerer<'_> {
     }
 
     /// `histogram_quantiles(v, "label", φ₀, φ₁, …)` — the experimental multi-quantile
-    /// form (issue #109). It is `histogram_quantile(φᵢ, v)` fanned out over the
+    /// form (issue ProjectASAP/ASAPPlanner#109). It is `histogram_quantile(φᵢ, v)` fanned out over the
     /// quantiles, each branch's output series tagged with `label = φᵢ`.
     ///
     /// Lowers to a `Concat` of one `PromqlRelabel`-wrapped classic-bucket quantile
@@ -730,7 +730,7 @@ impl PromqlLowerer<'_> {
             })
             .collect::<Result<Vec<_>>>()?;
         // `Concat` claims no unique key, although each branch's φ would make
-        // `(φ, key)` one; see `docs/planner/design_docs/decisions/concat-unique-keys.md`.
+        // `(φ, key)` one; see `docs/design/planner/decisions/concat-unique-keys.md`.
         Ok(Unresolved::concat(branches))
     }
 
@@ -738,7 +738,7 @@ impl PromqlLowerer<'_> {
     /// any other expression → `PromqlMap{EvalTimestamp}`. The calendar accessors →
     /// `PromqlMap` over the argument vector, or over
     /// `PromqlVectorFromScalar(EvalTimestamp)` for the no-argument forms (`hour()`,
-    /// `day_of_week()`, …). Issue #46.
+    /// `day_of_week()`, …). Issue ProjectASAP/ASAPPlanner#46.
     fn walk_time(&self, call: &Call) -> Result<Unresolved> {
         // timestamp() reads the selected sample's timestamp only for a plain
         // (parenthesised) vector selector; any other argument yields new samples
@@ -778,7 +778,7 @@ impl PromqlLowerer<'_> {
 
     /// `absent(v)` / `absent_over_time(m[w])` / `present_over_time(m[w])` — lowered
     /// to an `Aggregate{[Absent/…]}` over the (instant or range) argument (issue
-    /// #47). `absent` reduces across every series of `v` to at most one sample
+    /// ProjectASAP/ASAPPlanner#47). `absent` reduces across every series of `v` to at most one sample
     /// (no grouping keys), carrying the labels it synthesizes
     /// ([`absent_labels`]).
     fn walk_presence(&self, call: &Call) -> Result<Unresolved> {
@@ -796,7 +796,7 @@ impl PromqlLowerer<'_> {
     }
 
     /// `vector(s)` — promote a scalar to a label-less instant vector carrying the
-    /// scalar expression `s` (issue #48).
+    /// scalar expression `s` (issue ProjectASAP/ASAPPlanner#48).
     fn walk_typeconv(&self, call: &Call) -> Result<Unresolved> {
         Ok(Unresolved::PromqlVectorFromScalar(
             self.lower_scalar(arg(call, 0)?)?,
@@ -806,7 +806,7 @@ impl PromqlLowerer<'_> {
     /// `sort`/`sort_desc(v)` reorder an instant vector by sample value;
     /// `sort_by_label`/`sort_by_label_desc(v, "l"…)` reorder by label values. All
     /// lower to a bare `Sort` (no `Limit`) over the vector argument — a faithful,
-    /// row-preserving reordering (issue #51).
+    /// row-preserving reordering (issue ProjectASAP/ASAPPlanner#51).
     fn walk_sort(&self, call: &Call) -> Result<Unresolved> {
         let child = Rc::new(self.walk(arg(call, 0)?)?);
         let (by_value, ascending) = match call.func.name {
@@ -848,7 +848,7 @@ impl PromqlLowerer<'_> {
     /// `info(v, [selector])` — a label-enrichment join. Lowers the input vector and
     /// wraps it in an `PromqlInfoEnrich` carrying the (optional) data-label selector's
     /// matchers; the actual join against the info metric — on shared identifying
-    /// labels — is resolved during post-ASAP binding (issue #84).
+    /// labels — is resolved during post-ASAP binding (issue ProjectASAP/ASAPPlanner#84).
     fn walk_info(&self, call: &Call) -> Result<Unresolved> {
         let child = Rc::new(self.walk(arg(call, 0)?)?);
         let selector = match call.args.args.get(1) {
@@ -864,7 +864,7 @@ impl PromqlLowerer<'_> {
     /// expression that computes the destination label: `label_replace` a regex
     /// capture-expansion, `label_join` a separator-joined concatenation. Sample
     /// values are untouched; the regex-match-or-passthrough and capture-expansion
-    /// are post-ASAP/runtime concerns (issue #50).
+    /// are post-ASAP/runtime concerns (issue ProjectASAP/ASAPPlanner#50).
     fn walk_label(&self, call: &Call) -> Result<Unresolved> {
         let child = Rc::new(self.walk(arg(call, 0)?)?);
         match call.func.name {
@@ -904,7 +904,7 @@ impl PromqlLowerer<'_> {
 
     /// A math / trig function — a per-series element-wise value transform, lowered
     /// to a typed scalar projection over the instant-vector argument.
-    /// `pi()` is scalar-typed and lowers in `lower_scalar` (issue #45).
+    /// `pi()` is scalar-typed and lowers in `lower_scalar` (issue ProjectASAP/ASAPPlanner#45).
     fn walk_math(&self, call: &Call) -> Result<Unresolved> {
         let mut args = vec![Scalar::Column(ColumnRef::SampleValue)];
         for index in 1..call.args.args.len() {
@@ -969,7 +969,7 @@ impl PromqlLowerer<'_> {
                 // (ignore no labels). Representing it as `Ignoring([])` — not
                 // `On([])` — keeps it distinct from an explicit `on()` (match on the
                 // empty label set) while making it correctly equal to an explicit
-                // `ignoring()` (issue #68).
+                // `ignoring()` (issue ProjectASAP/ASAPPlanner#68).
                 None => (VectorMatchKind::Ignoring, vec![]),
             };
             let grouping = match &m.card {
@@ -1069,7 +1069,7 @@ impl PromqlLowerer<'_> {
                 // Series sampling selects whole series unchanged — like generic
                 // `topk`, a range-vector argument reduces per series first (label-
                 // preserving), a bare selector is sampled directly; neither is
-                // wrapped in a reducing aggregate (issue #86).
+                // wrapped in a reducing aggregate (issue ProjectASAP/ASAPPlanner#86).
                 let base = match func {
                     Some(intent) => self.windowed_aggregate(inner, vec![], intent)?,
                     None => self.instant_source(inner.metric, inner.matchers, inner.shift)?,
@@ -1095,7 +1095,7 @@ impl PromqlLowerer<'_> {
                 // over avg/quantile, a bare selector's raw value, all bottomk)
                 // is a generic order-by-value + limit and stays as the `Sort + Limit`
                 // operator pair. The descending-plus-measure rule is shared with the
-                // canonicalize-pass promotion so the two cannot drift (issue #38).
+                // canonicalize-pass promotion so the two cannot drift (issue ProjectASAP/ASAPPlanner#38).
                 let measure = match func {
                     Some(AggIntent::Count) => topk::Ranking::Frequency,
                     Some(AggIntent::Sum { .. }) => topk::Ranking::WeightedSum,
@@ -1110,8 +1110,8 @@ impl PromqlLowerer<'_> {
                 // (PromQL `topk` ranks the raw data samples, it does not sum them) and
                 // destructive — the cross-series `Sum` collapses every label,
                 // including the `by (…)` partition keys, so they no longer
-                // resolve (issue #30). Keep the selector label-preserving so
-                // `Sort.partition_by` can rank within each group (issue #12).
+                // resolve (issue ProjectASAP/ASAPPlanner#30). Keep the selector label-preserving so
+                // `Sort.partition_by` can rank within each group (issue ProjectASAP/ASAPPlanner#12).
                 let base = match func {
                     Some(intent) => self.windowed_aggregate(inner, vec![], intent)?,
                     None => self.instant_source(inner.metric, inner.matchers, inner.shift)?,
@@ -1416,7 +1416,7 @@ fn subquery_range(expr: &Expr) -> Option<Duration> {
 /// exclusion form. The reducing-aggregation `build` paths place that aggregate
 /// at the root; `walk_aggregate` has already rejected the non-aggregate outers
 /// (topk/bottomk/limitk/limit_ratio), so a `without` grouping always has an
-/// `Aggregate` here (issue #39). A no-op when the modifier was `by`.
+/// `Aggregate` here (issue ProjectASAP/ASAPPlanner#39). A no-op when the modifier was `by`.
 ///
 /// `reduction_for` (used by [`windowed_aggregate`]/[`outer_aggregate`] to
 /// build this node) decides `PerEntity` vs `Reduce(by)` *without* knowing
@@ -1739,7 +1739,7 @@ fn str_arg(call: &Call, idx: usize) -> Result<String> {
 /// `by(labels)` → the kept labels, `without = false`. `without(labels)` → the
 /// **excluded** labels, `without = true`: the kept set (the complement) can't be
 /// enumerated under an open usage-derived schema, so it is deferred to the
-/// runtime and only the excluded positions are carried (issue #39). Both forms
+/// runtime and only the excluded positions are carried (issue ProjectASAP/ASAPPlanner#39). Both forms
 /// canonicalise their label set (sort + dedup) so equivalent groupings lower
 /// identically. PromQL labels have no table qualifier → `ColumnRef::Named`.
 fn resolve_group(agg: &AggregateExpr) -> Result<(Vec<ColumnRef>, bool)> {
@@ -1763,7 +1763,7 @@ fn vs_parts(vs: &VectorSelector) -> Result<(String, Vec<Scalar>, TimeShift)> {
     // metric names. `Source::TimeSeries { metric }` carries a single concrete
     // metric name, so there is no representation for a regex/negated name
     // match — reject rather than mislower it to a literal metric named after
-    // the pattern (issue #67). An equality `__name__` (`{__name__="up"}`)
+    // the pattern (issue ProjectASAP/ASAPPlanner#67). An equality `__name__` (`{__name__="up"}`)
     // still names the metric below.
     if let Some(m) = vs
         .matchers
@@ -1810,7 +1810,7 @@ fn vs_parts(vs: &VectorSelector) -> Result<(String, Vec<Scalar>, TimeShift)> {
 }
 
 /// Convert the parser's `offset` / `@` modifiers into a [`TimeShift`] (issue
-/// #40). Offset is signed milliseconds; `@ <ts>` (parser seconds → ms) becomes
+/// ProjectASAP/ASAPPlanner#40). Offset is signed milliseconds; `@ <ts>` (parser seconds → ms) becomes
 /// an absolute anchor, `@ start()`/`@ end()` the range bounds.
 fn time_shift(offset: Option<&Offset>, at: Option<&ParserAtModifier>) -> Result<TimeShift> {
     let offset_ms = match offset {
@@ -1932,7 +1932,7 @@ fn num_expr(expr: &Expr) -> Result<f64> {
                 ))
             }
         }
-        // `min_of`/`max_of` are n-ary *scalar* reducers (issue #89). Fold them
+        // `min_of`/`max_of` are n-ary *scalar* reducers (issue ProjectASAP/ASAPPlanner#89). Fold them
         // when every argument is itself a constant scalar — this is the only
         // form the intent algebra can hold (there is no scalar min/max node). A
         // non-constant argument (`min_of(step(), 1s)`) fails the recursive fold
@@ -1966,7 +1966,7 @@ fn num_expr(expr: &Expr) -> Result<f64> {
 }
 
 /// The n-ary scalar min/max reducers, foldable when all arguments are constant
-/// scalars (issue #89).
+/// scalars (issue ProjectASAP/ASAPPlanner#89).
 fn is_scalar_reducer_fn(name: &str) -> bool {
     matches!(name, "min_of" | "max_of")
 }
@@ -1992,7 +1992,7 @@ fn count_param(agg: &AggregateExpr) -> Result<u64> {
 /// `limit_ratio` ratio parameter — a finite value; Prometheus clamps it to
 /// `[-1, 1]` (a negative ratio selects the complementary fraction). A non-finite
 /// ratio (`limit_ratio(NaN, …)`) or a dynamic one (`time() % 17/17`, which
-/// `num_param` can't fold) is rejected (issue #86).
+/// `num_param` can't fold) is rejected (issue ProjectASAP/ASAPPlanner#86).
 fn ratio_param(agg: &AggregateExpr) -> Result<f64> {
     let r = num_param(agg)?;
     if !r.is_finite() {

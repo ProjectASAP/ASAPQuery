@@ -18,6 +18,7 @@ use crate::rules::candidates::{
     add_group_computing_itself,
 };
 use crate::Pass2RuleError;
+use asap_memo::{listed_build_parameters, Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::operator::{AggIntent, FreeVariableJoin, Reduction};
 use asap_types::ir::scalar::expr_ir::CompareOpKind;
@@ -26,9 +27,6 @@ use asap_types::ir::schema::{ColumnId, FieldDataType};
 use asap_types::ir::{
     ASAPOp, ExprSemantics, FreeVariableId, NonASAPOp, Operator, Predicate, ProjectItem, ScalarExpr,
     Slot,
-};
-use asap_types::stages::{
-    listed_build_parameters, Memo, MemoGroupId, OriginOfCandidateForMemoGroup,
 };
 use asap_types::summary_type::{
     absorbed_free_variables, FreeVariableRead, FreeVariableShape, SketchAlgorithm, StateAtCut,

@@ -4,12 +4,12 @@ use std::time::Duration;
 use super::{memo_printout, quantile, selector};
 use crate::pass1_memo;
 use crate::test_fixtures::aggregate_group;
+use asap_memo::test_support::memo_builders::{candidates_of, group, query};
+use asap_memo::test_support::memo_fixtures::scan;
+use asap_memo::Memo;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::schema::{DataType, PROMQL_SERIES_IDENTITY};
 use asap_types::ir::{NonASAPOp, Operator, ScalarExpr, TimeRangeKind};
-use asap_types::stages::Memo;
-use asap_types::test_support::memo_builders::{candidates_of, group, query};
-use asap_types::test_support::memo_fixtures::scan;
 use asap_types::workload::DataWorkload;
 
 /// `quantile_over_time(0.9, latency[5m])` over series whose identity is

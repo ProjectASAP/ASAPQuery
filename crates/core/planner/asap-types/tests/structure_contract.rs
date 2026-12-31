@@ -41,7 +41,7 @@ fn retained_result_kind_is_checked() {
 }
 /// An aggregate names each measure (an empty name keeps the default), so a
 /// plan whose names and measures differ is refused before installation
-/// (issue #1303).
+/// (issue ProjectASAP/ASAPPlanner#1303).
 #[test]
 fn aggregate_output_names_match_measures() {
     use asap_types::ir::operator::{AggIntent, Reduction};

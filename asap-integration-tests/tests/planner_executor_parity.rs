@@ -1,16 +1,16 @@
 //! The data plane answers exactly what the Planner's executor answers for
 //! the same installed plan and the same raw samples, on public PromQL
-//! workloads: the #509 examples (`docs/examples/`) and ASAPPlanner's mixed and
+//! workloads: the ProjectASAP/ASAPPlanner#509 examples (`docs/examples/`) and the planner's mixed and
 //! sketch-plan workloads (`tests/workloads/`, copied unchanged from
-//! ASAPPlanner's `tools/dag-viewer/workloads/random-mixed-seed-862/`,
-//! `crates/devtools/tests/sketch_plan_snapshots/workloads/` (as
-//! `sketch-plan-*.json`) and `tools/dag-viewer/memo-examples/promql/`
+//! `tools/planner/dag-viewer/workloads/random-mixed-seed-862/`,
+//! `crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/`
+//! (as `sketch-plan-*.json`) and `tools/planner/dag-viewer/memo-examples/promql/`
 //! (`rangeheavy-t5-q05-q09-1h.json`)), plus the demo's dashboard workload
 //! (`dashboard.json`).
 //!
 //! Each workload is planned by the control plane twice, for a deployment
 //! that keeps raw samples and for one that does not. The data plane
-//! installs the plan with `--no-forward`, takes the samples by Remote
+//! installs the plan without an existing database, takes the samples by Remote
 //! Write, closes the windows with the event-time barrier and answers each
 //! query over HTTP. The reference runs the same plan in process as the
 //! Planner's runtime tests do: every raw sample in an `InMemoryDataStore`,
@@ -30,6 +30,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use asap_data_plane_server::engine::EngineOptions;
@@ -40,14 +41,15 @@ use asap_executor::physical_planner::compile;
 use asap_executor::planner::ir::operator::Source;
 use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
+use asap_executor::planner::workload::bounds::source_name;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use asap_planner::{InstallablePlan, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
-use asap_storage_engine::stored_metric;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
@@ -120,7 +122,8 @@ fn reach_back_ms(plan: &InstallablePlan) -> i64 {
 
 /// `SERIES` series of each scanned metric, every 10 s from `start_ms`
 /// (exclusive) through the evaluation: a counter (`*_total`) grows, any
-/// other metric takes pseudo-random values, some negative.
+/// other metric takes pseudo-random values, some negative unless the plan
+/// relies on none being.
 fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
     let mut points = Vec::new();
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -131,8 +134,10 @@ fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
         (state >> 11) as f64 / (1u64 << 53) as f64
     };
     for source in scanned_schemas(plan).keys() {
-        let metric = stored_metric(source);
+        let metric = source_name(source);
         let counter = metric.ends_with("_total");
+        let one_sign = plan.metric_signs.iter().any(|m| m.metric == metric);
+        let lowest = if one_sign { 0.0 } else { -100.0 };
         for series in 0..SERIES {
             let mut labels: Labels = [
                 ("__name__", metric.to_string()),
@@ -155,7 +160,7 @@ fn points(plan: &InstallablePlan, start_ms: i64) -> Vec<Point> {
                     total += (next() * 10.0).floor();
                     total
                 } else {
-                    (next() * 1000.0).round() - 100.0
+                    (next() * 1000.0).round() + lowest
                 };
                 points.push(Point {
                     labels: labels.clone(),
@@ -183,19 +188,83 @@ enum Views {
     EveryReadCold,
 }
 
-/// A fresh directory for the view files of one data plane under test.
-fn fresh_view_dir() -> std::path::PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "asap-parity-views-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+/// A fresh directory for the view files of one data plane under test,
+/// removed when dropped.
+fn fresh_view_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("asap-parity-views-")
+        .tempdir()
+        .unwrap()
 }
 
-/// The data plane running `plan` with `--no-forward`, fed `points` by
+/// The most files this test binary keeps open: 1024, the default soft
+/// limit on many hosts. CI runners allow 65536, which hides a data plane
+/// under test that leaves its files open after its case.
+const OPEN_FILE_LIMIT: libc::rlim_t = 1024;
+
+/// Lowers this process's open-file limit to [`OPEN_FILE_LIMIT`], once.
+fn limit_open_files() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` and `setrlimit` read and write only `limit`.
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+            limit.rlim_cur = limit.rlim_cur.min(OPEN_FILE_LIMIT);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+        }
+    });
+}
+
+/// A data plane under test: its routes, its state and its view directory.
+/// Dropped at the end of its case, it stops the engine, whose threads
+/// would otherwise keep running with the view files open, drops the routes
+/// and the state, and then removes the view directory.
+struct DataPlaneUnderTest {
+    app: ManuallyDrop<Router>,
+    state: ManuallyDrop<Arc<DataPlane>>,
+    view_dir: Option<tempfile::TempDir>,
+}
+
+impl std::ops::Deref for DataPlaneUnderTest {
+    type Target = Router;
+    fn deref(&self) -> &Router {
+        &self.app
+    }
+}
+
+impl Drop for DataPlaneUnderTest {
+    fn drop(&mut self) {
+        // `wait_stopped` waits only for an engine told to stop.
+        self.state.engine.stop();
+        let stopped = self
+            .state
+            .engine
+            .wait_stopped(std::time::Duration::from_secs(60));
+        // SAFETY: dropped once, here, and not used after.
+        unsafe {
+            ManuallyDrop::drop(&mut self.app);
+            ManuallyDrop::drop(&mut self.state);
+        }
+        let view_dir = self.view_dir.take().map(|dir| {
+            let path = dir.path().to_path_buf();
+            (dir.close(), path)
+        });
+        if std::thread::panicking() {
+            return;
+        }
+        assert!(stopped, "the data plane under test did not stop");
+        if let Some((removed, path)) = view_dir {
+            removed.unwrap();
+            assert!(!path.exists(), "{} left behind", path.display());
+        }
+    }
+}
+
+/// The data plane running `plan` without an existing database, fed `points` by
 /// Remote Write (one request per minute of event time) from `start_ms`,
 /// with the barrier at the evaluation time, its result cache on or off,
 /// and its view windows kept as `views` says.
@@ -205,7 +274,7 @@ async fn data_plane(
     start_ms: i64,
     result_cache: bool,
     views: Views,
-) -> Router {
+) -> DataPlaneUnderTest {
     // `PARITY_INGEST_THREADS=n` runs the data plane over `n` ingest shards.
     let ingest_threads = std::env::var("PARITY_INGEST_THREADS")
         .map_or(EngineOptions::default().ingest_threads, |n| {
@@ -215,9 +284,7 @@ async fn data_plane(
         ingest_threads,
         precompute_mode: PrecomputeMode::Window,
     };
-    data_plane_over(plan, points, start_ms, result_cache, shards, views)
-        .await
-        .0
+    data_plane_over(plan, points, start_ms, result_cache, shards, views).await
 }
 
 /// How the data plane under test ingests: shard count and precompute mode.
@@ -228,7 +295,7 @@ struct Shards {
 }
 
 /// As [`data_plane`], over `shards`, with view windows kept as `views`
-/// says; also returns the data plane, whose stored views T2 compares.
+/// says.
 async fn data_plane_over(
     plan: &InstallablePlan,
     points: &[Point],
@@ -236,16 +303,18 @@ async fn data_plane_over(
     result_cache: bool,
     shards: Shards,
     views: Views,
-) -> (Router, Arc<DataPlane>) {
+) -> DataPlaneUnderTest {
+    limit_open_files();
     let (view_dir, view_cache_max_bytes) = match views {
         Views::InMemory => (None, None),
         Views::EveryReadCold => (Some(fresh_view_dir()), Some(0)),
     };
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        view_dir,
+        view_dir: view_dir.as_ref().map(|dir| dir.path().to_path_buf()),
         view_cache_max_bytes,
-        no_forward: true,
+        // Two persist threads, not one per core, for each data plane.
+        persist_threads: 2,
         result_cache,
         ingest_threads: shards.ingest_threads,
         precompute_mode: shards.precompute_mode,
@@ -262,14 +331,8 @@ async fn data_plane_over(
         },
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let mut by_minute: BTreeMap<i64, BTreeMap<&Labels, Vec<Sample>>> = BTreeMap::new();
     for point in points {
@@ -305,7 +368,11 @@ async fn data_plane_over(
         common::barrier_status(app.clone(), EVALUATION_MS).await,
         StatusCode::OK
     );
-    (app, state)
+    DataPlaneUnderTest {
+        app: ManuallyDrop::new(app),
+        state: ManuallyDrop::new(state),
+        view_dir,
+    }
 }
 
 /// The data plane's answer to `query` at the evaluation time, or its error.
@@ -415,7 +482,7 @@ fn raw_tables(plan: &InstallablePlan, points: &[Point]) -> InMemoryDataStore {
         let schema = Arc::new(schema);
         let rows = points
             .iter()
-            .filter(|p| p.labels["__name__"] == stored_metric(&source))
+            .filter(|p| p.labels["__name__"] == source_name(&source))
             .map(|point| {
                 schema
                     .fields
@@ -977,7 +1044,7 @@ async fn push_precompute_answers_what_the_planner_executor_answers() {
                 let start_ms = EVALUATION_MS - reach_back_ms(&plan);
                 let points = points(&plan, start_ms);
                 let expected = reference_answers(&plan, &points, start_ms);
-                let (app, _state) = data_plane_over(
+                let app = data_plane_over(
                     &plan,
                     &points,
                     start_ms,
@@ -1159,12 +1226,12 @@ async fn push_precompute_stores_the_window_paths_view_rows() {
             };
             let start_ms = EVALUATION_MS - reach_back_ms(&plan);
             let points = points(&plan, start_ms);
-            let (_, by_window) =
+            let by_window =
                 data_plane_over(&plan, &points, start_ms, false, window, Views::InMemory).await;
-            let (_, by_push) =
+            let by_push =
                 data_plane_over(&plan, &points, start_ms, false, push, Views::InMemory).await;
-            let expected = within_retention(stored_views(&by_window), &plan);
-            let served = within_retention(stored_views(&by_push), &plan);
+            let expected = within_retention(stored_views(&by_window.state), &plan);
+            let served = within_retention(stored_views(&by_push.state), &plan);
             compared_views += expected.len();
             let equal = if tolerance(&plan) > 1e-9 {
                 shapes(&expected) == shapes(&served)
@@ -1175,8 +1242,8 @@ async fn push_precompute_stores_the_window_paths_view_rows() {
                 mismatches.push(format!(
                     "{label}: stored views differ: {}; stats: window path {:?}, push {:?}",
                     first_difference(&expected, &served),
-                    by_window.engine.stats(),
-                    by_push.engine.stats()
+                    by_window.state.engine.stats(),
+                    by_push.state.engine.stats()
                 ));
             }
         }
@@ -1484,7 +1551,7 @@ async fn a_planned_window_is_open_at_its_start_and_closed_at_its_end() {
 /// absolute bound on the time column next to a trailing window does not
 /// plan yet, ProjectASAP/ASAPPlanner#1648) matches only a request with
 /// that time; a request for a format other than TabSeparated is not
-/// answered from the plan. The data plane runs with `--no-forward`, so
+/// answered from the plan. The data plane runs without an existing database, so
 /// either is refused (501, the reason as text).
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_planned_absolute_bound_and_tab_separated_are_the_plans() {

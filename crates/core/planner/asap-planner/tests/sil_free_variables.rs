@@ -23,6 +23,10 @@ use asap_frontend_promql::lower_promql_query_workload;
 use asap_frontend_sil::parse_intents;
 use asap_frontend_sil::Intent;
 use asap_frontend_sql::lower_sql;
+use asap_memo::{
+    BindingTime, CandidateForMemoGroupId, FreeVariableServing, LogicalASAPMemoCandidates, Memo,
+    MemoGroup, MemoGroupError, MemoGroupId, RootPruneReason, SearchSpacePruning,
+};
 use asap_planner::intent::{
     lower_intents_with_free_variables, plan_intents, IntentError, IntentPlan, IntentPlanningMode,
     IntentPlanningOptions, IntentsWithFreeVariables,
@@ -30,7 +34,6 @@ use asap_planner::intent::{
 use asap_planner::{
     optimize, OptimizationInput, PlanningModels, SelectedPlanReport, SqlCatalog, Stage1ToStage3Pass,
 };
-use asap_stage0_memo::memo_of_queries;
 use asap_stage1_pass1_per_computation_candidates::pass1_memo;
 use asap_stage1_pass2_reuse_candidates::generate_logical_asap_memo_candidates;
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
@@ -43,10 +46,6 @@ use asap_types::ir::{
     Predicate, QueryRoot, ScalarExpr, TimeRangeKind,
 };
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
-use asap_types::stages::{
-    BindingTime, CandidateForMemoGroupId, FreeVariableServing, LogicalASAPMemoCandidates, Memo,
-    MemoGroup, MemoGroupError, MemoGroupId, RootPruneReason, SearchSpacePruning,
-};
 use asap_types::summary_type::{SketchParams, SketchStatistic};
 use asap_types::test_support::free_variables::{
     free_variable_relation, free_variable_relation_id, free_variable_relations_in, pointer_to,
@@ -346,7 +345,7 @@ pub(super) fn free_variables_of(lowered: &Lowered, query: &LoweredQuery) -> Vec<
 
 fn memo_of(roots: Vec<QueryRoot>, free_variables: &[FreeVariable]) -> Memo {
     let targets = vec![None; roots.len()];
-    let memo = memo_of_queries(&roots, &targets, &data(), free_variables).expect("a valid memo");
+    let memo = Memo::from_queries(&roots, &targets, &data(), free_variables).expect("a valid memo");
     assert_properties_are_monotone(&memo);
     memo
 }
@@ -565,7 +564,7 @@ async fn an_in_list_free_variable_lowers_to_a_semi_join() {
 #[tokio::test]
 async fn no_sentinel_or_query_parameter_reaches_any_plan() {
     // `max(host)` (q0 of `H_Q0`) has no update the executor runs over Utf8,
-    // so that fixture does not install (#1622); its free variables plan as `THR_GT`'s
+    // so that fixture does not install (ProjectASAP/ASAPPlanner#1622); its free variables plan as `THR_GT`'s
     // do.
     for (name, text) in lowering_fixtures()
         .into_iter()
@@ -1349,7 +1348,7 @@ async fn undeclared_or_mistyped_free_variables_are_refused() {
     let with_free_variable =
         QueryRoot::Operator(free_variable_at(&root, "TimeRange/range", "w.c0"));
     let memo = |free_variables: &[FreeVariable]| {
-        memo_of_queries(
+        Memo::from_queries(
             std::slice::from_ref(&with_free_variable),
             &[None],
             &data(),
@@ -1370,7 +1369,7 @@ async fn undeclared_or_mistyped_free_variables_are_refused() {
         &Schema::new(vec![Field::plain("host", DataType::Int64, false)]),
     );
     assert!(matches!(
-        memo_of_queries(
+        Memo::from_queries(
             &[QueryRoot::Operator(auth_semi_join_y("triage.Y"))],
             &[None],
             &data(),
@@ -1430,7 +1429,7 @@ async fn memos_without_free_variables_are_unchanged() {
     let mut dump = serde_json::Map::new();
     for (name, roots) in roots_without_free_variables().await {
         let targets = vec![None; roots.len()];
-        let memo = memo_of_queries(&roots, &targets, &data(), &[]).expect("a valid memo");
+        let memo = Memo::from_queries(&roots, &targets, &data(), &[]).expect("a valid memo");
         dump.insert(name.to_string(), Value::Array(expressions(&memo)));
         memos.push((name, memo));
     }
@@ -1676,7 +1675,7 @@ pub(super) fn passes_1_and_2_serving(
     evidence: &dyn AccuracyEvidence,
     free_variable_serving: FreeVariableServing,
 ) -> LogicalASAPMemoCandidates {
-    let memo = memo_of_queries(roots, targets, data, free_variables).expect("a valid memo");
+    let memo = Memo::from_queries(roots, targets, data, free_variables).expect("a valid memo");
     let memo = pass1_memo(memo, &[]).expect("Pass 1 runs");
     let entry = QueryWorkloadEntry::from(&RepeatingEntry {
         query: Query("q".into()),

@@ -9,7 +9,6 @@ publish = false
 asap-frontend-promql = { path = "../asap-frontend-promql" }
 asap-frontend-metricsql = { path = "../asap-frontend-metricsql" }
 asap-frontend-sql = { path = "../asap-frontend-sql" }
-asap-stage0-memo = { path = "../asap-stage0-memo" }
 asap-stage1-pass1-per-computation-candidates = { path = "../asap-stage1-pass1-per-computation-candidates" }
 asap-stage1-pass2-reuse-candidates = { path = "../asap-stage1-pass2-reuse-candidates" }
 asap-stage2-physical-optimization = { path = "../asap-stage2-physical-optimization" }
@@ -36,6 +35,7 @@ futures = "0.3"
 # async SQL path, JSON output) and by the topk_ir / canonical_examples
 # examples. Regular deps, not dev-deps: `[[bin]]` targets can't see dev-deps.
 asap-types = { path = "../asap-types" }
+asap-memo = { path = "../asap-memo" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 serde_yaml = "0.9"

@@ -12,7 +12,7 @@ arrives, which summaries to keep so that exactly these queries are fast.
 
 ## Example workload
 
-The bundled [Example 1](https://github.com/ProjectASAP/ASAPQuery/blob/main/docs/examples/planner-layering-example1.json) (a `PlanningWorkload` in JSON), trimmed:
+The bundled [Example 1](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/planner-layering-example1.json) (a [workload file](../../api-reference/formats/workload-file.md)), trimmed:
 
 ```json
 {
@@ -75,6 +75,6 @@ metric types Remote Write metadata or OTLP points carry are never read:
 
 ## How the workload changes over time
 
-In v1 the workload is a fixed batch: it is planned once with `asapdb-cli`,
+In v1 the workload is a fixed batch: it is planned once, by `asapdb plan` or at the server's start,
 and the server installs that one plan at startup. To change the workload,
-plan it again and restart the server with the new plan.
+change the file and restart the server: a server started with `--workload` plans again.

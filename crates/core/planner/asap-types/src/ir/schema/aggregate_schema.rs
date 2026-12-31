@@ -22,7 +22,9 @@ use crate::ir::SchemaDerivationError;
 /// `[InputColumn(job), Measure { index: 0, input_column: Some(value) }]`. The one layout the output schema
 /// ([`aggregate_output_schema`]) and the group properties read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OutputColumnSource {
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub enum OutputColumnSource {
     InputColumn(ColumnId),
     Measure {
         index: usize,
@@ -67,7 +69,7 @@ fn per_series_reduction_schema(
         // A per-series range reduction produces a PromQL sample value, which is
         // always `float64` — override the reducer's own output dtype so
         // `count_over_time` (whose `Count` intent types `Int64`) matches every
-        // other range reducer instead of leaking an `Int64` value column (#69).
+        // other range reducer instead of leaking an `Int64` value column (ProjectASAP/ASAPPlanner#69).
         out.dtype = FieldDataType::Plain(DataType::Float64);
         columns[vi] = out;
     }
@@ -88,7 +90,7 @@ fn per_series_reduction_schema(
 /// the **single** canonical derivation shared by
 /// `NonASAPOp::output_schema`'s
 /// `Aggregate` arm and the HAVING-resolution path (`asap_frontend_common::resolve`),
-/// so the two can never drift (issue #41).
+/// so the two can never drift (issue ProjectASAP/ASAPPlanner#41).
 ///
 /// `Reduction::PerEntity` selects the label-preserving
 /// `per_series_reduction_schema` (`rate`/`increase`/`*_over_time`) instead
@@ -106,7 +108,9 @@ pub fn aggregate_output_schema(
 
 /// [`aggregate_output_schema`] and where each of its columns comes from
 /// ([`OutputColumnSource`]), in one pass.
-pub(crate) fn aggregate_output(
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub fn aggregate_output(
     in_schema: &Schema,
     reduction: &Reduction,
     measures: &[AggIntent],
@@ -128,7 +132,7 @@ pub(crate) fn aggregate_output(
     // labels are the input's label columns minus the excluded positions (and the
     // ts / sample-value columns), and the schema stays **open** because the full
     // runtime label set isn't known. The `by(...)` path instead enumerates its
-    // kept columns and freezes to closed (issue #39).
+    // kept columns and freezes to closed (issue ProjectASAP/ASAPPlanner#39).
     if by.is_without() {
         return without_output_schema(in_schema, by.keys(), measures, output_names);
     }
@@ -315,7 +319,7 @@ fn removed_by_without(in_schema: &Schema, excluded: &[ColumnId], label: &str) ->
 /// with the excluded labels. Unlike the
 /// `by` path this stays **open** — the excluded set is enumerable but the kept
 /// set is not (the runtime carries labels the usage-derived schema never saw),
-/// so the schema can't freeze to closed and claims no unique key (issue #39).
+/// so the schema can't freeze to closed and claims no unique key (issue ProjectASAP/ASAPPlanner#39).
 fn without_output_schema(
     in_schema: &Schema,
     excluded: &[ColumnId],

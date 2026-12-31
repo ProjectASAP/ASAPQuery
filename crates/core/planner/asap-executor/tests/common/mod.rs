@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 
 use asap_executor::runtime::{RunContext, Scope};
-use asap_executor::values::{Batch, SchemaRef};
+use asap_executor::values::SchemaRef;
+use asap_executor::Batch;
 use futures::TryStreamExt;
 use planner_types::ir::{OperatorNode, QueryRoot};
 use std::rc::Rc;
@@ -101,7 +102,7 @@ pub fn run_over_sources_within(
 ) -> Result<Vec<Vec<asap_executor::values::Value>>, asap_executor::Error> {
     use asap_executor::operators::Operator;
     use asap_executor::plan::PhysicalDAG;
-    use planner_types::stages::Lifetime;
+    use planner_types::plan::Lifetime;
     let mut dag = PhysicalDAG::default();
     let count = inputs.len() as u64;
     for (id, (schema, rows)) in inputs.into_iter().enumerate() {

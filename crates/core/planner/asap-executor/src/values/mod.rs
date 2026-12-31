@@ -1,20 +1,14 @@
-//! Runtime values preserve Planner schemas; summary states are typed values too.
-use crate::AggregateCore;
-use crate::Error;
+//! Runtime values: the data that flows through a run, typed by Planner
+//! schemas. A summary state is a typed value too, held behind the
+//! [`AggregateCore`] interface its kernel implements.
 use planner_types::ir::schema::{
     DataType, Field as SummaryField, FieldDataType as SummaryFamilyType, Schema,
 };
 use std::{cmp::Ordering, sync::Arc};
-pub(crate) mod arrow_columns;
-mod batch;
-mod mapped_states;
-mod state_column;
-pub use batch::{Batch, BatchColumn};
-pub use mapped_states::family_has_view_layout;
-#[cfg(test)]
-pub(crate) use mapped_states::{state_view_bytes, MappedSketchKernel};
-pub use state_column::StateColumn;
-pub(crate) use state_column::StateStorage;
+pub(crate) mod aggregate_core;
+pub(crate) mod error;
+pub(crate) use aggregate_core::{AggregateCore, KernelError};
+pub(crate) use error::Error;
 /// Shared ownership of schema metadata; the field model is identical at planning
 /// and execution time.
 pub type SchemaRef = Arc<Schema>;
@@ -219,80 +213,6 @@ impl Value {
     }
 }
 
-pub(crate) use crate::capability::validate_native_family as validate_family;
-
-/// Whether `state` is a state of `family`: the kernel's state type of the
-/// family's algorithm. θ is not part of a family, so a state's shape is its
-/// own; a merge refuses states of different shapes.
-pub(super) fn validate_state(
-    family: &SummaryFamilyType,
-    state: &dyn AggregateCore,
-) -> Result<(), Error> {
-    use crate::summary_kernels::weighted_frequency::{FrequencyAlgorithm, WeightedFrequency};
-    use crate::summary_kernels::{
-        count_min_sketch::CountMinSketchAccumulator, datasketches_kll::DatasketchesKLLAccumulator,
-        dd_sketch::DDSketchAccumulator, exact::ExactAccumulator, hll_sketch::HllSketchAccumulator,
-        kmv::KmvAccumulator, univmon::UnivMonAccumulator, HydraCmsGroup,
-    };
-    use planner_types::summary_type::SketchAlgorithm as A;
-    validate_family(family)?;
-    let state = state.as_any();
-    let frequency = |algorithm| {
-        state
-            .downcast_ref::<WeightedFrequency>()
-            .is_some_and(|s| s.algorithm() == algorithm && s.shape().2 > 0)
-    };
-    let valid = match family {
-        SummaryFamilyType::ExactAggregate(..) => state
-            .downcast_ref::<ExactAccumulator>()
-            .is_some_and(|s| s.family() == family && !s.is_keyed()),
-        SummaryFamilyType::Sketch(algorithm) => match algorithm {
-            A::HydraCountMinSketch => state.is::<HydraCmsGroup>(),
-            A::CountMinSketchWithHeap => frequency(FrequencyAlgorithm::Cms),
-            A::CountSketchWithHeap => frequency(FrequencyAlgorithm::CountSketch),
-            A::KLL => state.is::<DatasketchesKLLAccumulator>(),
-            A::DDSketch => state.is::<DDSketchAccumulator>(),
-            A::HLL => state.is::<HllSketchAccumulator>(),
-            A::KMV => state.is::<KmvAccumulator>(),
-            A::UnivMon => state.is::<UnivMonAccumulator>(),
-            A::CountMinSketch => state.is::<CountMinSketchAccumulator>(),
-            _ => false,
-        },
-        _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(Error::Invalid(
-            "state payload differs from declared family".into(),
-        ))
-    }
-}
-
-pub(crate) fn validate_schema(schema: &SchemaRef) -> Result<(), Error> {
-    if schema.time_index.is_some_and(|index| {
-        schema
-            .fields
-            .get(index)
-            .is_none_or(|field| field.dtype != SummaryFamilyType::Plain(DataType::Timestamp))
-    }) {
-        return Err(Error::Invalid(
-            "time index must name a Timestamp column".into(),
-        ));
-    }
-    for field in &schema.fields {
-        if !matches!(field.dtype, SummaryFamilyType::Plain(_)) {
-            validate_family(&field.dtype)?;
-            if field.nullable {
-                return Err(Error::Invalid(
-                    "nullable summary states are not supported".into(),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn field(schema: &SchemaRef, column: usize) -> Result<&SummaryField, Error> {
     schema
         .fields
@@ -306,6 +226,3 @@ pub(crate) fn plain(schema: &SchemaRef, column: usize) -> Result<(&DataType, boo
     };
     Ok((dtype, f.nullable))
 }
-
-#[cfg(test)]
-mod tests;

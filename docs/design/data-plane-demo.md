@@ -128,7 +128,7 @@ Remote Write ─► HTTP threads: decode, intern series
                 windows over the union of the shards' raw data
                      ▼
                 precompute task pool: one ingestion run per closed refresh
-                window over the panes it covers, on --precompute-threads
+                window over the panes it covers, on threads.precompute
                 workers; the committer stores each group's windows in
                 window order and publishes a new snapshot of the
                 ingestion-time views (Arc swap)
@@ -148,11 +148,11 @@ HTTP queries ─► query workers: one query run per worker thread over
 ### Ingestion
 
 - Remote Write is decoded and its series interned on the HTTP threads,
-  which send each series' samples to one of `--ingest-threads` ingest
+  which send each series' samples to one of `threads.ingest` ingest
   shards (`ingest-N`, by series id; default a quarter of the cores, at
   least 1), as VictoriaMetrics spreads ingestion over its cores. Each shard
   owns its raw data: it routes and appends its samples with no lock shared
-  on the hot path. Each shard's queue is bounded (`--max-queued-samples`);
+  on the hot path. Each shard's queue is bounded (`ingest.max_queued_samples_per_thread`);
   a request is admitted whole or, if any shard it reaches is full, refused
   with 503. A series' identity and label text
   are computed once, when the series is interned; rows hold an index into
@@ -261,13 +261,13 @@ HTTP queries ─► query workers: one query run per worker thread over
     level) needs those chains' windows back 21 min. A reader of a group
     that still skipped further skips as far, to its own next boundary, so
     it never builds a window from windows never built.
-- Push precompute is the default (`--precompute-mode push`): each ingest
+- Push precompute is the default (`precompute.mode: push`): each ingest
   shard folds its samples into the open windows' pipelines as they arrive,
   and a window's shard partials are combined and committed at its close
   ([parallel-precompute.md](parallel-precompute.md)). Groups that cannot
-  be pushed, and every group under `--precompute-mode window`, run on the
+  be pushed, and every group under `precompute.mode: window`, run on the
   precompute task pool below.
-- Precompute task pool (`--precompute-threads`, default a quarter of the
+- Precompute task pool (`threads.precompute`, default a quarter of the
   cores, 1 to 4). Each closed refresh window is a task. Windows of
   different refresh groups compute in parallel, and so do consecutive
   windows of one group; a group's windows are committed in window order
@@ -331,11 +331,11 @@ HTTP queries ─► query workers: one query run per worker thread over
   whose raw shards or views change while it runs. No public workload's
   plan has a group reading another group's views at ingestion today, so
   that order is covered by the scheduler's unit tests.
-- At most `--max-precompute-backlog` (default 256) windows wait for their
+- At most `ingest.max_queued_windows` (default 256) windows wait for their
   refresh, plus at most two per precompute thread taken by the committer
   (one with a single thread) and one held by the thread that hands them
   over (`precompute-queue`); when the backlog is full the coordinator
-  waits, the shards' queues fill up to `--max-queued-samples`, and Remote
+  waits, the shards' queues fill up to `ingest.max_queued_samples_per_thread`, and Remote
   Write gets 503 so senders retry. A shard's samples count as queued until
   the coordinator applies the shard's report, not only until the shard has
   run them, so the queues fill while the coordinator waits even though the
@@ -345,7 +345,7 @@ HTTP queries ─► query workers: one query run per worker thread over
 
 ### Queries
 
-- Pull model. A fixed set of worker threads (`query-N`, `--query-threads`,
+- Pull model. A fixed set of worker threads (`query-N`, `threads.query`,
   default one per core); each runs one query run to completion
   (`block_on`). Runs are not `Send` (the executor's runtime uses
   `Rc`), and that is not needed: what crosses threads (compiled plans, store
@@ -354,7 +354,7 @@ HTTP queries ─► query workers: one query run per worker thread over
 - Concurrency is bounded by the worker count; further requests queue. Each
   run has its own memory limit, so runs in progress hold at most workers ×
   run limit. On top of that come the queued requests (unbounded), the
-  query-time results (up to `--query-time-results-max-bytes`), and a range
+  query-time results (up to `query.shared_results_max_bytes`), and a range
   query's step answers until its matrix is sent; peak query memory is the
   sum, not the run limit alone.
 - A panic in a run answers that query with an error and the worker keeps
@@ -385,12 +385,12 @@ and is not kept. A run holds the results it reads, so dropping one cannot
 fail a run. A result is kept only for a time T the watermark has passed,
 whose inputs are complete; at a later T (for example a client's
 far-future `time=`) each run computes the node itself. Results are dropped
-once T is more than `--query-time-results-retention-ms` (default 60 s)
+once T is more than 60 s (`QUERY_TIME_RESULTS_RETENTION_MS`)
 behind the watermark, or, oldest first, while more than
-`--query-time-results-max-bytes` (default 1 GiB) are held; an entry being
+`query.shared_results_max_bytes` (default 1 GiB) are held; an entry being
 computed is never dropped. Install fails if
 the plan and the runtime disagree: any other node (for example a computed
-`None` node) that several queries' runs would compute. `--no-shared-results`
+`None` node) that several queries' runs would compute. `EngineOptions::share_one_evaluation_results: false`
 computes the node in every query's run instead, for comparison. Stage 3
 charges a `OneEvaluation` node once per evaluation; this is what makes the
 runtime match it.
@@ -605,7 +605,7 @@ query worker in flight, so a long range neither floods the queue nor
 starves instant queries, and answered as a Prometheus matrix. The first
 step that is not answered, or the client going away, drops the remaining
 steps unrun; the query is then not answered (forwarded with the reason, or
-refused under `--no-forward`). Steps are measured as
+refused without an `existing_database`). Steps are measured as
 `phase="query_range_step"` and the request as
 `asap_range_query_latency_seconds`, apart from instant queries. Each step is an ordinary
 evaluation at its time, so `OneEvaluation` sharing applies per step. The
@@ -641,10 +641,10 @@ keeps a rollup result cache for this; the data plane keeps one too
   through the bounded worker fan-out (and `OneEvaluation` single flight).
 - Eviction: an answer whose T is more than the plan's longest retention
   (the largest `retention_ms` of any view or `Scan`, which counts back from
-  the newest evaluation time) plus `--view-retention-margin-ms` behind the
+  the newest evaluation time) plus `storage.extra_retention_ms` behind the
   watermark is dropped (no planned evaluation reaches it; none when a `Scan`
-  is unbounded); beyond `--result-cache-bytes` (default 256 MiB, estimated
-  from labels and samples) the least recently used go. `--no-result-cache`
+  is unbounded); beyond `query.result_cache_max_bytes` (default 256 MiB, estimated
+  from labels and samples) the least recently used go. `query.result_cache: false`
   turns it off.
 - Metrics: `asap_result_cache_{hits,misses,evictions}_total`,
   `asap_result_cache_{entries,bytes}`, and per query
@@ -688,10 +688,10 @@ metric, a sample every 15 s, four panels each a 1 h range at 15 s steps,
 
 ### Persisting views
 
-Views are written to `--view-dir` (default `asap-views`;
-`--no-view-persistence` keeps views in memory only), per refresh group and
+Views are written to `storage.data_dir` (default `asapdb-data`, the views in `views/`;
+`storage.persist_views: false` keeps views in memory only), per refresh group and
 per retention of its views, as a directory `group-<index>/retention-<ms>/`
-of time segments (`<first window end ms>.seg`, `--view-segment-ms` of
+of time segments (`<first window end ms>.seg`, `EngineOptions::view_segment_ms` of
 windows each). A segment starts with a header naming the plan (a hash of
 the plan file), the group, the format version and the executor's state
 format, then holds one record per
@@ -701,17 +701,17 @@ window evicted from memory is read back from its fragment
 ([tiered view storage](tiered-view-storage.md) describes the format, the
 read path and the memory policy). Persisting runs in
 the background: the precompute committer publishes a refreshed window first
-and then queues its rows for a pool of `--persist-threads` threads
+and then queues its rows for a pool of `threads.persist` threads
 (`persist-N`; default a quarter of the cores, 1 to 4), which encode, write
 and sync. Refresh group `g` goes to thread `g % n`, so each file has
 exactly one writer and its records stay in window order. The committer
 never waits for the disk (see [tiered view storage](tiered-view-storage.md));
-windows queued past `--max-persist-backlog-bytes` (default 256 MiB) are
+windows queued past 256 MiB are
 counted (`asap_view_persist_over_bound_total`; the queue is
 `asap_persist_backlog_bytes`, `asap_persist_backlog_windows`). An event-time barrier answers
 once the windows before it are written, without the committer
 waiting. Each persist thread syncs its files (`fdatasync`) every
-`--view-sync-interval-ms` on its own timer, also when no window arrives,
+`storage.view_sync_interval_ms` on its own timer, also when no window arrives,
 and writes and syncs everything queued when the engine stops (the binary
 stops it on SIGTERM or SIGINT and waits for that before exiting);
 the default, 5 s, is VictoriaMetrics' own default
@@ -771,6 +771,12 @@ deleted once every window in it is past its views' retention.
   - Bytes held: `asap_raw_data_bytes` (with `asap_raw_data_samples`,
     `asap_raw_data_panes`), `asap_view_bytes`,
     `asap_query_time_result_bytes`; `process_resident_memory_bytes`.
+  - Raw reads, for the query runs (`asap_query_`) and the ingestion runs
+    (`asap_ingestion_`): `raw_reads_total`,
+    `raw_read_rows_in_time_range_total` (rows of the reads' time ranges)
+    and `raw_read_rows_returned_total` (rows returned after the store kept
+    only the series the `Scan`'s label predicates select;
+    `EngineOptions::label_pushdown: false` returns every row).
   - Query-time results: `asap_query_time_results`,
     `asap_query_time_result_computes_total` (misses),
     `asap_query_time_result_hits_total`.
@@ -824,7 +830,7 @@ senders.
 
 | Arm | What runs | Notes |
 | --- | --- | --- |
-| ASAP | `asapdb-server --no-forward` executing the Planner's plan | Every query is planned; nothing is forwarded, so no Prometheus runs beside it. Planning time and memory are reported once, separately |
+| ASAP | `asapdb serve` without an `existing_database`, executing the Planner's plan | Every query is planned; nothing is forwarded, so no Prometheus runs beside it. Planning time and memory are reported once, separately |
 | VictoriaMetrics | single-node, pinned release, no `-streamAggr.config`, default caches on | Flags recorded in the report |
 | Prometheus 3.5 | exact reference | Accuracy only. MetricsQL `rate`/`increase` do not extrapolate, so VictoriaMetrics' difference from Prometheus is recorded but not counted as error |
 

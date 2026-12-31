@@ -46,7 +46,7 @@ use crate::ir::operator::node::Operator;
 use crate::ir::operator::non_asap::NonASAPOp;
 use crate::ir::properties::execution_data_state::ExecutionTiming;
 use crate::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use crate::stages::Lifetime;
+use crate::plan::Lifetime;
 
 /// The rows `(t - ends_before_evaluation_ms - length_ms, t -
 /// ends_before_evaluation_ms]` at evaluation time t.
@@ -718,7 +718,7 @@ mod tests {
         use crate::ir::scalar::ColumnRef;
         use crate::ir::schema::FieldDataType;
         use crate::ir::TimeRangeKind;
-        use crate::stages::StorageMedium;
+        use crate::plan::StorageMedium;
         use crate::summary_type::{SketchAlgorithm, SummaryUpdate};
         use std::time::Duration;
         use ExecutionTiming::{IngestionTime, QueryTime};
@@ -1012,7 +1012,7 @@ mod tests {
         let stored_shift = InputTimeAccess::of(
             &shift,
             ExecutionTiming::IngestionTime,
-            Lifetime::AcrossEvaluations(crate::stages::StorageMedium::Memory),
+            Lifetime::AcrossEvaluations(crate::plan::StorageMedium::Memory),
         );
         assert_eq!(
             stored_shift,

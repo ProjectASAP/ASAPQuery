@@ -4,13 +4,13 @@
 //! stops after a chosen stage (`asap_planner`).
 
 use asap_frontend_sql::SqlCatalog;
+use asap_memo::SearchSpacePruning;
 pub use asap_planner::RunUntil;
 use asap_planner::{run_planning_until, PlanSearchSettings, PlanningModels, PlanningRun};
 use asap_stage1_pass1_per_computation_candidates::PerComputationCandidateError;
 use asap_types::ir::schema::series_identity::with_promql_series_identity;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::QueryRoot;
-use asap_types::stages::SearchSpacePruning;
 use asap_types::workload::{DataWorkload, PlanningWorkload, QueryWorkloadEntry};
 use serde_json::Value;
 
@@ -86,7 +86,7 @@ pub fn lower_sql_queries(
 /// Why a planning run produced no result.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlanningStagesError {
-    /// Stage 0 (`memo_of_queries`) or Pass 1 failed: there are no
+    /// Stage 0 (`Memo::from_queries`) or Pass 1 failed: there are no
     /// candidates, only the frontends' roots.
     Pass1(String),
     /// The frontends' roots or a composed candidate failed validation.

@@ -117,14 +117,27 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("benchmark_root", type=Path)
     parser.add_argument("output", type=Path)
+    # Two sources sit in subfolders whose names the dump chose; give them here.
+    parser.add_argument(
+        "--cluster-monitoring-dir",
+        help="subfolder of <benchmark_root>/queries with one cluster's query logs, "
+        "its Grafana dashboards (grafana_dashboards/dashboards/) and its rule files",
+    )
+    parser.add_argument(
+        "--generated-logs-dir",
+        help="subfolder of <benchmark_root>/queries with generated query logs",
+    )
     args = parser.parse_args()
     root = args.benchmark_root / "queries"
     args.output.mkdir(parents=True, exist_ok=True)
 
-    write_fixture(args.output, "cmu_chad_logs", sorted((root / "cmu_chad").glob("*.log")))
-    write_fixture(args.output, "cmu_chad_dashboards", sorted((root / "cmu_chad/grafana_dashboards/dashboards").glob("*.json")))
-    write_fixture(args.output, "cmu_chad_rules", sorted((root / "cmu_chad").rglob("*.yaml")))
-    write_fixture(args.output, "from_claude_logs", sorted((root / "from-claude").glob("*.log")))
+    if args.cluster_monitoring_dir:
+        cluster = root / args.cluster_monitoring_dir
+        write_fixture(args.output, "cluster_monitoring_logs", sorted(cluster.glob("*.log")))
+        write_fixture(args.output, "cluster_monitoring_dashboards", sorted((cluster / "grafana_dashboards/dashboards").glob("*.json")))
+        write_fixture(args.output, "cluster_monitoring_rules", sorted(cluster.rglob("*.yaml")))
+    if args.generated_logs_dir:
+        write_fixture(args.output, "generated_query_logs", sorted((root / args.generated_logs_dir).glob("*.log")))
     write_fixture(args.output, "grafana_dashboards", sorted((root / "grafana_dashboards").glob("*.json")))
     write_fixture(args.output, "kubernetes_mixin_dashboards", sorted((root / "kubernetes-mixin/dashboards_out").glob("*.json")))
     write_fixture(args.output, "kubernetes_mixin_alerts", [root / "kubernetes-mixin/prometheus_alerts.yaml"])

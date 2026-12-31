@@ -19,7 +19,7 @@ use asap_types::plan::materialized_view::{
     MaterializedView, MaterializedViewRefresh, ViewStateKey, STATE_FORMAT_VERSION,
 };
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode, ViewCoverage};
-use asap_types::stages::{Lifetime, StorageMedium};
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::{SketchAlgorithm, SketchParams, SketchStatistic, SummaryUpdate};
 
 const MINUTE_MS: u64 = 60_000;
@@ -351,7 +351,7 @@ async fn planned_views_of_one_coverage_get_distinct_view_state_keys() {
 /// a deployment has stored. The JSON reads back as the same key. The
 /// chain's KLL is k = 1,404 or k = 2,863: its states, and the merges that
 /// read them, hold fewer rows than either `k`, so both cost the same and
-/// which one is selected depends on the machine (#1541). The key pins the
+/// which one is selected depends on the machine (ProjectASAP/ASAPPlanner#1541). The key pins the
 /// selected one.
 #[tokio::test]
 async fn the_view_state_key_of_a_planned_chain_is_pinned_and_round_trips_through_json() {

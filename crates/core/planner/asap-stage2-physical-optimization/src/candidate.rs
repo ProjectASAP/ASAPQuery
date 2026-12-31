@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use asap_memo::{CandidateForMemoGroupId, Memo, PruneReason};
 use asap_types::deployment_capabilities::{CandidateDescription, DeploymentExclusion};
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::properties::ExecutionTiming;
@@ -15,9 +16,7 @@ use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId,
 };
-use asap_types::stages::{
-    CandidateForMemoGroupId, Lifetime, Memo, PhysicalProperties, PruneReason, StorageMedium,
-};
+use asap_types::plan::{Lifetime, PhysicalProperties, StorageMedium};
 use asap_types::workload::bounds::source_name;
 use asap_types::workload::{AssumedDataFact, DataFactAssumption, DataWorkload};
 
@@ -80,11 +79,12 @@ pub(super) fn offered_physical_properties(
     let operator = &logical_candidate.expression.operator;
     // For a readout, the summary type of the state it reads.
     let read_summary_type = match operator {
-        Operator::ASAP(ASAPOp::SummaryEstimate { summary_input, .. }) => memo.groups()
-            [summary_input.0 as usize]
-            .group_properties
-            .schema
-            .summary_state_type(),
+        Operator::ASAP(operator) => operator.read_state_and_statistic().and_then(|(state, _)| {
+            memo.groups()[state.0 as usize]
+                .group_properties
+                .schema
+                .summary_state_type()
+        }),
         _ => None,
     };
     let build = summary_build(operator);

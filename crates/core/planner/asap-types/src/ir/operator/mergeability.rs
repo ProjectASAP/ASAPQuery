@@ -23,9 +23,15 @@
 //! a FINAL step at the merge point ([`FinalStep`]); row-at-a-time operators
 //! and per-series functions under a by-series partition are embarrassingly
 //! parallel: their outputs concatenate, like `UNION ALL`. Time series add one
-//! case: an order-sensitive state (a counter, an instant rate) needs a
-//! series' samples consecutive in time, so it merges across series but not
-//! across a time partition.
+//! case: a counter state needs a series' samples consecutive in time. Its
+//! merge joins time ranges of one series in time order, so a per-series
+//! counter state merges across a by-time partition, but not across series
+//! ([`PartitionKey::ByTime`] says which splits are not by-time partitions).
+//! A grouped counter build (one state over several series' rows) is not
+//! classified mergeable by time: whether its single copy answers at all
+//! depends on the order its series' rows arrive in. Grouped counter states
+//! already built do merge by time, like per-series ones: the row-order
+//! problem is in the build only.
 //!
 //! The answer assumes each input row lies whole in one copy (the operators
 //! below concatenate). Above a merge point the rows are no longer
@@ -59,11 +65,21 @@ pub enum PartitionKey {
     /// Each copy holds every row of some series, and no row of another
     /// copy's series.
     BySeries,
-    /// Each copy holds the rows of one contiguous time range, of every
-    /// series; a range boundary may fall inside the operator's window. A
-    /// split into whole windows (a range query's steps, each copy reading
-    /// its own windows) concatenates every operator that computes each
-    /// evaluation time alone, whatever this key's answer.
+    /// Each copy holds the rows of one contiguous, half-open time range
+    /// `[start, end)`, of every series; the copies' ranges do not overlap,
+    /// and a range boundary may fall inside the operator's window. Rows at
+    /// one timestamp therefore lie in one copy: a cut between two samples
+    /// of a series at one time is not a by-time split, and neither is a
+    /// split whose copies interleave in time (samples dealt by arrival, or
+    /// late samples merged into their window). A per-series counter state
+    /// merges under this key and does not under those. So late samples are
+    /// guarded by the kind of state a view holds
+    /// ([`needs_consecutive_samples`](crate::ir::schema::needs_consecutive_samples)),
+    /// not by this classification: such a view's windows are computed again
+    /// from raw samples when late samples come. A split into whole windows
+    /// (a range query's steps, each copy reading its own windows)
+    /// concatenates every operator that computes each evaluation time
+    /// alone, whatever this key's answer.
     ByTime,
 }
 
@@ -189,8 +205,14 @@ pub enum NotMergeableReason {
     /// distinct count or frequency moment. A mergeable summary of the same
     /// statistic does merge.
     Holistic,
-    /// Needs a series' samples consecutive in time: a counter or instant
-    /// rate, `changes`, `resets`; two time ranges' results do not combine.
+    /// Two time ranges' results do not combine, because the result needs a
+    /// series' samples consecutive in time and keeps too few of them: a
+    /// per-series `rate`, `increase`, `changes` or `resets`, or an
+    /// instant-rate state (its last two samples, with no merge), or a
+    /// grouped counter build (one state over several series' rows, whose
+    /// answer depends on the order the series' rows arrive in). Counter
+    /// states already built, per series or grouped, are not: their merge
+    /// joins consecutive time ranges.
     OrderSensitive,
     /// The state merges only time ranges of one series (the capability
     /// table's `DisjointInTime`), and the copies hold different series.
@@ -328,9 +350,24 @@ pub fn mergeability<C>(
             } => match (reduction, key) {
                 (Reduction::PerEntity, BySeries) => Concatenate,
                 (Reduction::Reduce(_), BySeries) => states_across_series(summary_type),
-                (Reduction::PerEntity | Reduction::Reduce(_), ByTime) => {
-                    states_across_time(summary_type)
+                (Reduction::PerEntity, ByTime) => states_across_time(summary_type),
+                // One state over several series' rows: the build needs the
+                // group's rows in strictly increasing time, so whether the
+                // single copy answers at all depends on the order the series'
+                // rows arrive in. Group of A@10 = 100, A@60 = 150, B@20 = 5,
+                // cut at 50: with A's rows before B's the single copy refuses
+                // B@20 while both copies build and merge; with time-major
+                // rows the two agree. No merge has been shown to agree with
+                // the single copy for every order, so it is kept refused.
+                // Merging grouped states already built (`SummaryMergeWindows`,
+                // `SummaryMerge`) is not refused: the row order matters only
+                // here, in the build.
+                (Reduction::Reduce(_), ByTime)
+                    if SummaryTypeCapability::needs_inputs_consecutive_in_time(summary_type) =>
+                {
+                    not(Why::OrderSensitive)
                 }
+                (Reduction::Reduce(_), ByTime) => states_across_time(summary_type),
             },
             // A wider window from the narrower windows of the same key.
             ASAPOp::SummaryMergeWindows { .. } => match (key, output_schema.summary_state_type()) {
@@ -414,7 +451,7 @@ fn state_class(summary_type: &FieldDataType) -> MergeClass {
             | ExactKind::Last
             | ExactKind::LastOrStaleMarker => MergeClass::Distributive,
             // A mean from (sum, count); a counter or instant rate from its
-            // first and last samples (merged only where order allows).
+            // first and last samples (a counter's merged in time order).
             ExactKind::Avg | ExactKind::Counter | ExactKind::IRate => MergeClass::Algebraic,
         },
         FieldDataType::Plain(_)
@@ -441,19 +478,24 @@ fn states_across_series(summary_type: &FieldDataType) -> Mergeability {
     }
 }
 
-/// How one group's states of disjoint time ranges merge: any merge takes
-/// them, unless the state needs its inputs consecutive in time.
+/// How one key's states of a by-time partition's copies merge: any merge
+/// takes them, since the copies' time ranges are disjoint and consecutive
+/// ([`PartitionKey::ByTime`]). That includes a counter's (`DisjointInTime`),
+/// which joins them in time order with the reset between neighbours; a
+/// grouped counter build is refused before this (see `mergeability`). A
+/// state without a merge does not merge; one that needs its inputs
+/// consecutive in time (an instant rate) is order-sensitive.
 fn states_across_time(summary_type: &FieldDataType) -> Mergeability {
-    if SummaryTypeCapability::needs_inputs_consecutive_in_time(summary_type) {
-        return Mergeability::NotMergeable {
-            reason: NotMergeableReason::OrderSensitive,
-        };
-    }
     match SummaryTypeCapability::of(summary_type).merge_inputs {
         Some(_) => Mergeability::Merge {
             class: state_class(summary_type),
             final_step: FinalStep::SummaryMerge,
         },
+        None if SummaryTypeCapability::needs_inputs_consecutive_in_time(summary_type) => {
+            Mergeability::NotMergeable {
+                reason: NotMergeableReason::OrderSensitive,
+            }
+        }
         None => Mergeability::NotMergeable {
             reason: NotMergeableReason::NoMergeDefined,
         },
@@ -1336,11 +1378,11 @@ mod tests {
             },
             Row {
                 example: "counter state per series (`rate`, `increase`)",
-                why: "order-sensitive: needs consecutive samples",
+                why: "one state per series; consecutive time ranges join in time order",
                 operator: summary_agg(counter.clone(), Reduction::PerEntity),
                 output_schema: state_schema(counter.clone()),
                 by_series: C,
-                by_time: N(Why::OrderSensitive),
+                by_time: M(Class::Algebraic, F::SummaryMerge),
             },
             Row {
                 example: "irate state per series",
@@ -1366,7 +1408,7 @@ mod tests {
             },
             Row {
                 example: "counter state by (job)",
-                why: "merges only one series' time ranges",
+                why: "one state over several series; whether its build answers depends on row order",
                 operator: summary_agg(counter.clone(), by_job()),
                 output_schema: state_schema(counter.clone()),
                 by_series: N(Why::OneSeriesOnly),
@@ -1481,14 +1523,33 @@ mod tests {
             },
             Row {
                 example: "5m counter windows from 1m windows",
-                why: "order-sensitive across a time partition",
+                why: "consecutive time ranges join in time order",
                 operator: Operator::ASAP(ASAPOp::SummaryMergeWindows {
                     child: 0,
                     tumbling_window_width_ms: 300_000,
                 }),
                 output_schema: state_schema(counter.clone()),
                 by_series: C,
-                by_time: N(Why::OrderSensitive),
+                by_time: M(Class::Algebraic, F::SummaryMerge),
+            },
+            Row {
+                example: "5m counter windows by (job) from 1m windows",
+                why: "grouped states already built: the row order matters only in the build",
+                operator: Operator::ASAP(ASAPOp::SummaryMergeWindows {
+                    child: 0,
+                    tumbling_window_width_ms: 300_000,
+                }),
+                output_schema: state_schema(counter.clone()),
+                by_series: C,
+                by_time: M(Class::Algebraic, F::SummaryMerge),
+            },
+            Row {
+                example: "counter states by (job) of one input merged per group",
+                why: "grouped states already built: the row order matters only in the build",
+                operator: summary_merge_by(vec![0], None),
+                output_schema: state_schema(counter.clone()),
+                by_series: C,
+                by_time: M(Class::Algebraic, F::SummaryMerge),
             },
             Row {
                 example: "state difference (reserved)",

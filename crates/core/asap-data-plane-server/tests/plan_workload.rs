@@ -21,7 +21,7 @@ fn temp_path(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("planner-{}-{name}", std::process::id()))
 }
 
-/// The Planner selects one physical DAG for #509 Example 1, with one root per
+/// The Planner selects one physical DAG for ProjectASAP/ASAPPlanner#509 Example 1, with one root per
 /// query, and the plan survives the file the data plane loads.
 #[test]
 fn plans_example1_and_round_trips_the_plan() {
@@ -103,7 +103,7 @@ fn load_rejects_a_plan_without_a_query_per_root() {
 }
 
 /// The data plane refreshes no view on first read, so the backend keeps
-/// no query-time result across evaluations: #509 Example 4's B3 workload
+/// no query-time result across evaluations: ProjectASAP/ASAPPlanner#509 Example 4's B3 workload
 /// gets no view refreshed on first read.
 #[test]
 fn plans_no_view_refreshed_on_first_read() {

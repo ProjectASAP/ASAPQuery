@@ -3,7 +3,7 @@
 An independent Rust physical operator DAG runtime shared by ingestion time and
 query time execution. The library requires no deployment runtime, server,
 storage implementation or DataFusion. Batches are Arrow columns
-(`values::Batch`); DataFusion informed the design, it is not the execution
+(`Batch`); DataFusion informed the design, it is not the execution
 framework.
 
 `plan::PhysicalDAG` binds typed operator inputs to node IDs, each node with the
@@ -66,7 +66,7 @@ use asap_executor::{
     plan::PhysicalDAG,
     runtime::{Limits, RunContext, Scope},
 };
-use asap_executor::planner::stages::Lifetime;
+use asap_executor::planner::plan::Lifetime;
 use asap_executor::planner::ir::schema::DataType;
 use futures::{executor::block_on, StreamExt};
 
@@ -110,21 +110,33 @@ Deployments supply storage/ingestion sources and adapt output protocols. The
 library depends on no deployment runtime. A runtime's raw `Scan` remains a separate
 deployment capability.
 
-See [the design](../../../../docs/planner/design_docs/physical-planning-and-deployment.md).
+See [the design](../../../../docs/design/planner/physical-planning-and-deployment.md).
 
 ## Module boundaries
 
-- `plan`: immutable DAG, operator interface, schemas and execution properties.
-- `runtime`: per-run streams, how each node runs by its `Lifetime`, memory reservations and cancellation.
-- `expressions`: scalar evaluation; typed builders and the Planner expression adapter.
-- `operators`: projection, filter, joins, aggregate/window, sort, limit and summary implementations.
-- `sources`: the `DataStore` data interface, `Scan` and the in-memory store.
-- `physical_planner`: native operator lowering, typed input slots and checked instantiation.
-- `summary_kernels`: in-memory summary state over `asap_sketchlib` and exact Planner state: merge, typed evaluation and update adapters.
-- `evaluation`: evaluations over merged exact summary states.
-- `capability`: explicit kernel, native-batch and typed evaluation validation.
+The modules form three layers; each reads only the layers below it, as the
+crates they will be split into will (checked by `tests/layering.rs`):
 
-The `dag`, `factory`, `traits` and `arithmetic` paths are re-exports. They contain no alternative
+1. `values` (`src/values/`): the data that flows at run time: `Value`,
+   errors, and the `AggregateCore` interface a summary value holds.
+2. `summaries` (`src/summaries/`, re-exported at the crate root):
+   - `summary_kernels`: in-memory summary state over `asap_sketchlib` and exact Planner state: merge, typed evaluation and update adapters.
+   - `factory` and `StateColumnUpdater`: build a kernel for a summary type, and a column of states sample by sample.
+   - `StateColumn`: the summary states of one batch column.
+   - `capability`: explicit kernel, native-batch and typed evaluation validation.
+   - `evaluation`: evaluations over merged exact summary states.
+   - `supported_summary_families`: the summaries this executor declares.
+3. execution:
+   - `Batch` (`src/batch/`): equal-length Arrow columns, in the layout of
+     their Planner types, with their state columns.
+   - `plan`: immutable DAG, operator interface, schemas and execution properties, and how each node runs by its `Lifetime`.
+   - `runtime`: per-run streams, memory reservations and cancellation.
+   - `expressions`: scalar evaluation; typed builders and the Planner expression adapter.
+   - `operators`: projection, filter, joins, aggregate/window, sort, limit and summary implementations.
+   - `sources`: the `DataStore` data interface, `Scan` and the in-memory store.
+   - `physical_planner`: native operator lowering, typed input slots and checked instantiation.
+
+The `factory`, `traits` and `arithmetic` paths are re-exports. They contain no alternative
 execution implementations.
 
 Sketch algorithms and their state encodings belong to `asap_sketchlib`. Wire decoding, delta

@@ -40,11 +40,10 @@ use asap_executor::planner::plan::parallelism_plan::{
     BuildTiming, DataParallelism, IngestParallelism,
 };
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_executor::planner::workload::DataWorkload;
 use asap_executor::runtime::Limits;
-use asap_executor::values::Batch;
+use asap_executor::Batch;
 use asap_installed_plan::{InstallError, InstalledPlan};
-use asap_self_instrumentation::{Metrics, PushMetrics, Timer};
+use asap_self_instrumentation::{Metrics, PushMetrics, RawReadCounts, Timer};
 use asap_storage_engine::{
     CompressedPanes, PanesToCompress, PersistBacklog, PersistPool, RawData, RawSample, RawShards,
     RawWriter, Series, SeriesPartition, ViewStore, ViewWriter, WindowSlot,
@@ -371,12 +370,10 @@ pub struct IngestOptions {
     /// The views a collector builds, whose states arrive by
     /// [`InstalledPrecompute::ingest_collector_states`].
     pub collector: CollectorViewOptions,
-    /// The data workload the plan was planned for
-    /// ([`crate::data_workload_of_plan`]): a sample of a
-    /// metric the plan reads whose value breaks the sign it declares is
-    /// refused by [`InstalledPrecompute::try_ingest`]
-    /// ([`crate::SignViolations`]). `None`: no sign is checked.
-    pub data_workload: Option<DataWorkload>,
+    /// The ingestion runs' raw reads return only the series a `Scan`'s
+    /// label predicates select; `false` reads every series in the time
+    /// range (for comparison).
+    pub label_pushdown: bool,
 }
 
 /// The precompute engine: created before any plan; its install compiles
@@ -448,10 +445,7 @@ impl IngestEngine {
             self.options.ingestion.max_future_ms,
             &self.options.collector.previous_plan_match_keys,
         )?;
-        let declared_signs = match &self.options.data_workload {
-            Some(data) => DeclaredSigns::new(plan, data),
-            None => DeclaredSigns::default(),
-        };
+        let declared_signs = DeclaredSigns::new(plan);
         InstalledPrecompute::start(
             ingestion,
             precompute,
@@ -546,7 +540,11 @@ impl InstalledPrecompute {
         raw_writer: RawWriter,
         view_writer: ViewWriter,
     ) -> anyhow::Result<Self> {
-        let precompute = Arc::new(precompute);
+        // The ingestion runs' raw reads, counted for `/metrics`.
+        let ingestion_raw_reads = Arc::new(RawReadCounts::default());
+        let precompute = Arc::new(
+            precompute.with_raw_reads(options.label_pushdown, ingestion_raw_reads.clone()),
+        );
         // The tasks the shards build as samples arrive. A dry run checks
         // each: the plan is refused if one would not get exactly its
         // window's samples.
@@ -606,6 +604,7 @@ impl InstalledPrecompute {
             .map(|(width_ms, views)| (width_ms, views.iter().map(ToString::to_string).collect()))
             .collect();
         let mut metrics = Metrics::new(&groups);
+        metrics.ingestion_raw_reads = ingestion_raw_reads;
         if any_as_samples_arrive {
             metrics.push = Some(PushMetrics::new(groups.len(), shard_count));
         }
@@ -3211,7 +3210,7 @@ mod tests {
             panic_in_combine_of_window_end_ms: None,
             clock: WallClock::stopped(),
             collector: CollectorViewOptions::default(),
-            data_workload: None,
+            label_pushdown: true,
         };
         let (raw_writer, view_writer, _) = asap_storage_engine::open(StorageConfig::default());
         IngestEngine::new(options, raw_writer, view_writer)
@@ -3407,7 +3406,7 @@ mod tests {
                 panic_in_combine_of_window_end_ms: None,
                 clock: WallClock::stopped(),
                 collector: CollectorViewOptions::default(),
-                data_workload: None,
+                label_pushdown: true,
             },
             raw_writer,
             view_writer,

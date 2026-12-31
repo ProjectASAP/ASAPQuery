@@ -71,7 +71,7 @@
 //     written (a file already at the path is left as it is) and the run
 //     exits 1 after writing the stage output.
 //   - `--search-space-pruning <rule>=on|off` (repeatable): switches one
-//     exact search-space pruning rule (`asap_types::stages::SearchSpacePruning`),
+//     exact search-space pruning rule (`asap_memo::SearchSpacePruning`),
 //     or `all` of them; every rule is on by default. A plan selected with
 //     a rule off costs what it costs with it on; the switch is for
 //     verifying that and measuring what the rule saves.
@@ -169,6 +169,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use asap_cost::{CostInputs, PlanCost};
 use asap_frontend_promql::{metric_type_warnings, promql_metric_names};
 use asap_frontend_sql::SqlCatalog;
+use asap_memo::{
+    CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
+    PhysicalASAPMemoCandidates, PhysicalCandidate, PrunedCandidate, SearchSpacePruning,
+};
 use asap_planner::{assumed_data_facts, InstallablePlan, PlanningModels, SelectionError};
 use asap_planner_cli::candidate_labels::operator_label;
 use asap_planner_cli::planning_stages::{
@@ -190,11 +194,7 @@ use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::materialized_view::MaterializedView;
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_types::stages::{
-    CandidateForMemoGroup, CandidateForMemoGroupId, LogicalASAPMemoCandidates, Memo, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalCandidateId, PrunedCandidate,
-    SearchSpacePruning,
-};
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::workload::{
     DataArrival, DataWorkload, FreeVariable, PlanningWorkload, QueryLanguage, QueryWorkloadEntry,
 };
@@ -443,7 +443,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         .and_then(|run| run.run.selection.as_ref().ok())
         .map(|(plan, _)| {
             let query_texts = entries.iter().map(|entry| entry.query.0.clone()).collect();
-            InstallablePlan::of_dag(plan.clone(), query_texts, &free_variables)
+            InstallablePlan::of_dag(plan.clone(), query_texts, &free_variables, &data)
                 .map_err(|e| e.to_string())
         });
     // Whether the Planner's executor compiles it: reported, never blocking.

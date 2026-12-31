@@ -159,7 +159,7 @@ async fn metricsql_queries_select_the_promql_plan() {
 /// `(index + 1) * 20`. `max_over_time` over 5 m sees steps 13..=32, whose
 /// largest `step % 7` is 6. `sum(latency{job="j1"})` reads each `j1`
 /// series' sample at T (step 32, `32 % 7` = 4): 4 + 14 = 18. The grouped
-/// counter query answers no rows in either language today (issue #1338),
+/// counter query answers no rows in either language today (issue ProjectASAP/ASAPPlanner#1338),
 /// so it checks only that the two languages agree.
 #[tokio::test]
 async fn metricsql_queries_answer_as_promql_does() {

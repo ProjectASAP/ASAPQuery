@@ -1,6 +1,6 @@
 //! Window bounds are typed input data; aggregation and histogram semantics stay native.
 use super::*;
-use crate::values::arrow_columns::timestamp_array;
+use crate::arrow_columns::timestamp_array;
 use planner_types::ir::operator::AggIntent;
 
 pub(crate) fn matrix_schema() -> SchemaRef {
@@ -81,9 +81,9 @@ pub(super) fn execute<'a>(
                         Expression::ExactFloat64(0).evaluate(std::slice::from_ref(result))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                arrays.push(crate::values::arrow_columns::encode(
+                arrays.push(crate::arrow_columns::encode(
                     &DataType::Float64,
-                    crate::values::arrow_columns::ColumnDepth::BatchColumn,
+                    crate::arrow_columns::ColumnDepth::BatchColumn,
                     &values.iter().collect::<Vec<_>>(),
                 )?);
                 Batch::from_parts(operator.output.clone(), arrays, vec![None; 2], values.len())
@@ -154,18 +154,18 @@ pub(super) fn execute<'a>(
                 let projected = Batch::from_parts(
                     projected_schema.clone(),
                     vec![
-                        crate::values::arrow_columns::encode(
+                        crate::arrow_columns::encode(
                             &projected_schema.fields[0]
                                 .plain_dtype()
                                 .cloned()
                                 .expect("plain"),
-                            crate::values::arrow_columns::ColumnDepth::BatchColumn,
+                            crate::arrow_columns::ColumnDepth::BatchColumn,
                             &labels_out.iter().collect::<Vec<_>>(),
                         )?,
                         Arc::new(arrow::array::Float64Array::from(bounds_out)),
-                        crate::values::arrow_columns::encode(
+                        crate::arrow_columns::encode(
                             &DataType::Float64,
-                            crate::values::arrow_columns::ColumnDepth::BatchColumn,
+                            crate::arrow_columns::ColumnDepth::BatchColumn,
                             &counts_out.iter().collect::<Vec<_>>(),
                         )?,
                     ],
@@ -188,9 +188,9 @@ pub(super) fn execute<'a>(
                     &context,
                 )
                 .await?;
-                arrays.push(crate::values::arrow_columns::encode(
+                arrays.push(crate::arrow_columns::encode(
                     &DataType::Float64,
-                    crate::values::arrow_columns::ColumnDepth::BatchColumn,
+                    crate::arrow_columns::ColumnDepth::BatchColumn,
                     &results.iter().collect::<Vec<_>>(),
                 )?);
                 Batch::from_parts(

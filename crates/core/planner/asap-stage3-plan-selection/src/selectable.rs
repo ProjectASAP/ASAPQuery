@@ -1,5 +1,5 @@
 //! What the selection may select
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! section 5, "Execution contexts, by example"): the distinct execution
 //! contexts $\kappa$ of a workload, every execution of a candidate in a
 //! context, the edges $y_{\kappa,u,c,i}$ between executions, and per query
@@ -26,7 +26,7 @@
 //!   evaluation are different times, so their results are not shared. An
 //!   `@ end()` with no offset read by an instant query is anchored at its
 //!   evaluation time, so its input runs in the evaluation context
-//!   (`asap_types::stages::anchor_is_evaluation_time`).
+//!   (`asap_memo::anchor_is_evaluation_time`).
 //! - An input of a consumer in $\kappa$ reads a producer, over an admissible
 //!   edge, only where the producer delivers on $\kappa$
 //!   (`PhysicalASAPMemoCandidates::delivers_on`).
@@ -75,15 +75,16 @@ use asap_cost::plan::execution_demand::refreshed_once_window_ms;
 
 use asap_types::deployment_capabilities::FinalResultsCache;
 
+use asap_memo::{
+    anchor_is_evaluation_time, producer_satisfies_physical_requirements, queries_of_context,
+    query_reads, ExecutionContext, ExecutionContextId, MemoGroupId, PhysicalASAPMemoCandidates,
+    PhysicalEdgeId,
+};
 use asap_types::ir::operator::TimeShift;
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::materialized_view::RefreshWindow;
 use asap_types::plan::time_window::{InputRows, TimeIndexedPlan};
-use asap_types::stages::{
-    anchor_is_evaluation_time, producer_satisfies_physical_requirements, queries_of_context,
-    query_reads, EvaluationGrid, ExecutionContext, ExecutionContextId, Lifetime, MemoGroupId,
-    PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId,
-};
+use asap_types::plan::{EvaluationGrid, Lifetime, PhysicalCandidateId};
 use asap_types::workload::{
     greatest_common_divisor, QueryRecurrence, QueryWorkloadEntry, RepeatedDemand,
 };

@@ -1,13 +1,13 @@
 use super::{memo_printout, selector, sum};
 use crate::pass1_memo;
 use crate::test_fixtures::aggregate_group;
+use asap_memo::test_support::memo_builders::{candidates_of, groups_where, query};
+use asap_memo::Memo;
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::Memo;
 use asap_types::summary_type::ExactKind;
-use asap_types::test_support::memo_builders::{candidates_of, groups_where, query};
 use asap_types::workload::DataWorkload;
 
 /// `sum by (job) (sum_over_time(m[5m]))`, and likewise `min` of `min` and

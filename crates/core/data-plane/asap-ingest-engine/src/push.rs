@@ -43,7 +43,8 @@ use asap_executor::planner::ir::operator::Source;
 use asap_executor::planner::plan::materialized_view::MaterializedView;
 use asap_executor::runtime::{Limits, OutputStream, RunContext, Scope};
 use asap_executor::sources::{DataStore, MaterializedViewRequest, RawDataRequest};
-use asap_executor::values::{Batch, SchemaRef};
+use asap_executor::values::SchemaRef;
+use asap_executor::Batch;
 use asap_executor::Error;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 use futures::executor::LocalPool;
@@ -167,7 +168,7 @@ impl DataStore for PushStore {
         request: &RawDataRequest,
         _context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
-        let metric = asap_storage_engine::stored_metric(source);
+        let metric = asap_executor::planner::workload::bounds::source_name(source);
         let (sender, receiver) = unbounded();
         let reader = Reader {
             metric: metric.to_string(),

@@ -4,8 +4,8 @@
 //! labels and an instant or range `TimeRange` (and a per-series function)
 //! sits between each scan and its aggregate.
 use crate::planning_common::promql_pass2;
+use asap_memo::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use asap_types::ir::{NonASAPOp, Operator, QueryRoot};
-use asap_types::stages::{Memo, MemoGroupId, OriginOfCandidateForMemoGroup};
 use serde_json::json;
 
 /// Pass 2's memo of `queries`, each at a 1% error target.

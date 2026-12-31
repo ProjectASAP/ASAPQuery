@@ -1,14 +1,14 @@
 //! Step 6: the groups each query may read only exactly.
+use asap_memo::{ColumnLineage, Memo};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::{CompareOpKind, ScalarValue};
 use asap_types::ir::{ExprSemantics, NonASAPOp, Operator, Predicate, ScalarExpr};
-use asap_types::stages::{ColumnLineage, Memo};
 use asap_types::summary_type::SketchAlgorithm;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::{arithmetic, range};
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::{arithmetic, range};
 
 /// The metric rule is per query, not per group: Q0 =
 /// `quantile_over_time(0.99, latency[5m]) / quantile_over_time(0.5,

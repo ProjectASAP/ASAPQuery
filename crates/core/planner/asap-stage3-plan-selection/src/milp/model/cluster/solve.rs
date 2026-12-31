@@ -88,7 +88,7 @@ pub(super) struct Solution {
 
 /// The memory and disk limits a plan of `memory_bytes` and `disk_bytes` is
 /// over, by more than the solver's relative tolerance (1e-9): the rows a
-/// selection solved without them needs (#1460). Those rows enter the MILP
+/// selection solved without them needs (ProjectASAP/ASAPPlanner#1460). Those rows enter the MILP
 /// only then, because a bound no plan reaches (10^15 bytes for "no limit")
 /// beside the model's small coefficients can keep HiGHS at the root node,
 /// where neither the node limit nor a time limit stops it.
@@ -111,7 +111,7 @@ pub(super) fn memory_and_disk_limits_over(
 /// Whether a tie-break's plan replaces the plan so far: it is at least a
 /// byte smaller in the quantity minimized (`found` against `current`), and
 /// its `memory_bytes` and `disk_bytes` are within the limits. A tie-break
-/// solved without the memory and disk rows (#1460) holds only the weighted
+/// solved without the memory and disk rows (ProjectASAP/ASAPPlanner#1460) holds only the weighted
 /// latency (and, for disk, the memory so far), so its plan may be over a
 /// limit; kept, the final pinned solve under every limit would fail.
 pub(super) fn tie_break_improves(
@@ -738,7 +738,7 @@ mod tests {
         RefreshWindow { width_ms, phase_ms }
     }
 
-    /// #1460 review: a tie-break's plan replaces the plan so far only when
+    /// ProjectASAP/ASAPPlanner#1460 review: a tie-break's plan replaces the plan so far only when
     /// it is at least a byte smaller in the quantity minimized and within
     /// the memory and disk limits. Solved without those rows (the plan so far
     /// was within them), a memory tie-break holds only the weighted latency,
@@ -784,7 +784,7 @@ mod tests {
         ));
     }
 
-    /// #1460: a selection solved without memory and disk rows needs the
+    /// ProjectASAP/ASAPPlanner#1460: a selection solved without memory and disk rows needs the
     /// rows of exactly the limits its plan is over: none at or under both
     /// limits (to 1e-9 relative, the solver's tolerance), memory or disk or
     /// both when over them. A wrong rule adds rows no plan reaches, whose

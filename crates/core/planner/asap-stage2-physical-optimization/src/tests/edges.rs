@@ -1,7 +1,7 @@
 //! Physical edges: each logical edge expanded between the two candidates'
 //! alternatives.
 use asap_types::ir::properties::ExecutionTiming::IngestionTime;
-use asap_types::stages::{Lifetime, PhysicalCandidateId};
+use asap_types::plan::{Lifetime, PhysicalCandidateId};
 
 use super::generate;
 use crate::test_fixtures::{example, ingesting, retaining_everything};

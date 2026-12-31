@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use asap_types::ir::properties::ExecutionTiming;
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use asap_types::workload::{
     DataWorkload, GroupLatencyBound, QueryDependency, QueryRecurrence, QueryWorkloadEntry,
     RepeatedDemand,

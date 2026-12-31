@@ -1,5 +1,5 @@
 //! `asap_planner` writes valid stage documents: each stage's output over
-//! #509's examples and ad-hoc workloads, the deployment and cost inputs it
+//! ProjectASAP/ASAPPlanner#509's examples and ad-hoc workloads, the deployment and cost inputs it
 //! plans with, and the inputs it refuses.
 use std::collections::BTreeSet;
 use std::collections::HashSet;
@@ -93,7 +93,7 @@ fn refused(args: &[&str]) -> String {
     stderr
 }
 
-/// The committed workload file of #509's `example` (`example1`, `example2`,
+/// The committed workload file of ProjectASAP/ASAPPlanner#509's `example` (`example1`, `example2`,
 /// `example3a`, `example3b`).
 fn example(example: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1685,7 +1685,7 @@ fn workload_files_that_disagree_on_the_data_are_refused() {
     assert!(stderr.contains("http_requests_total"), "{stderr}");
 }
 
-/// Issue #890: a classic-bucket `histogram_quantile` with exact accuracy
+/// Issue ProjectASAP/ASAPPlanner#890: a classic-bucket `histogram_quantile` with exact accuracy
 /// enforced gets a selected plan the executor compiles, as its bucket rates
 /// alone (the control) already did.
 #[test]
@@ -1708,7 +1708,7 @@ fn a_classic_histogram_quantile_gets_a_selected_plan() {
     }
 }
 
-/// The issue's example workload (#1003): one ratio of per-series quantiles,
+/// The issue's example workload (ProjectASAP/ASAPPlanner#1003): one ratio of per-series quantiles,
 /// every minute, ε = 0.01, δ = 0.001.
 const MEMO_RATIO_OF_QUANTILES: &str =
     "../../../../tools/planner/dag-viewer/memo-examples/promql/ratio-of-quantiles-5m.json";
@@ -2031,7 +2031,7 @@ fn raw_data_retained() -> TempFile {
     TempFile::json(&json!({"raw_data_retained": true, "query_time_results_retained": false}))
 }
 
-/// #1095 C5: example 1 and the RangeHeavy T5 q0.5 + q0.9 workload select a
+/// ProjectASAP/ASAPPlanner#1095 C5: example 1 and the RangeHeavy T5 q0.5 + q0.9 workload select a
 /// plan through the selection MILP, with an accepted accuracy per query.
 #[test]
 fn milp_search_selects_a_plan_on_example1_and_rangeheavy() {
@@ -2057,7 +2057,7 @@ fn milp_search_selects_a_plan_on_example1_and_rangeheavy() {
     }
 }
 
-/// #1127 regressions: with guarantees enforced, ratio-of-quantiles (KLL
+/// ProjectASAP/ASAPPlanner#1127 regressions: with guarantees enforced, ratio-of-quantiles (KLL
 /// rank errors compose no guarantee through the quotient) and
 /// rollupheavy-t11 (HLL's failure probability over 10^6 distinct users is
 /// above its contract's) select a plan that passes every query's accuracy
@@ -2098,7 +2098,7 @@ fn milp_search_selects_checked_plans_on_ratio_and_rollupheavy() {
     }
 }
 
-/// #1095 C5: on RangeHeavy T8+T5 (`q0.9 / q0.5` with both operands also
+/// ProjectASAP/ASAPPlanner#1095 C5: on RangeHeavy T8+T5 (`q0.9 / q0.5` with both operands also
 /// queried alone), Stage 3 selects a DDSketch plan that passes every
 /// query's accuracy check (KLL fails the check there).
 #[test]

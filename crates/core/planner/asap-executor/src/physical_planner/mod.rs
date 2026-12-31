@@ -2,15 +2,17 @@
 //! Compilation needs no readers; deployment resolves inputs after selection.
 //! A node without a native lowering fails compilation; the deployment runtime
 //! must execute it.
-use crate::operators::{RowWeight, SummaryEvaluation};
+use crate::operators::RowWeight;
+use crate::series_identity::SERIES_IDENTITY_COLUMN;
 use crate::summary_kernels::exact::ExactEvaluation;
 use crate::{
     operators::{Expression, Operator, Reduction, SortKey},
     plan::{Boundedness, Emission, NodeId, PhysicalDAG, PhysicalOperator, PlanProperties},
-    values::{Batch, SchemaRef},
-    Error,
+    values::SchemaRef,
+    Batch, Error,
 };
 use planner_types::ir::operator::asap::evaluated_rows_kind;
+use planner_types::ir::operator::input::OperatorInput;
 use planner_types::ir::operator::tumbling_window_chain::CoverLevel;
 use planner_types::ir::operator::{AggIntent, GroupKeys, Reduction as PlannerReduction};
 use planner_types::ir::scalar::{ColumnRef, CompareOpKind};
@@ -29,7 +31,7 @@ use planner_types::plan::time_window::{
 };
 use planner_types::plan::TimeWindow;
 use planner_types::summary_type::{
-    ExactKind, SketchParams, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
+    ExactKind, ReadoutValue, SketchParams, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
 };
 mod logical;
 use std::{
@@ -56,6 +58,7 @@ mod lowering;
 mod promql_series;
 mod relational;
 mod scalar_refs;
+mod several_operators;
 mod time_window;
 use time_window::{
     anchored_range_window, below_time_shifts, counter_window, first_input, node_below_shifts,
@@ -213,7 +216,7 @@ fn compile_internal(
         let node = nodes[&id];
         let auxiliary = helper_id(id, 0)?;
         let output = Arc::new(node.output_schema.clone());
-        crate::values::validate_schema(&output)?;
+        crate::summaries::capability::validate_schema(&output)?;
         if let Some(view) = views_by_node.get(&id) {
             // A chain's rows are read through the `TimeRange`s above it,
             // which select its windows; any other view's state is read for
@@ -222,7 +225,7 @@ fn compile_internal(
             // A store keeps each window with the span of data it
             // summarizes, so a chain over `TimeShift(s)` is read `s`
             // further back than its readers read it: its windows are
-            // stamped `s` later (#1704).
+            // stamped `s` later (ProjectASAP/ASAPPlanner#1704).
             let (read_window, read_at_ms) = match node.payload.chain_tumbling_window_width_ms() {
                 Some(_) => (stored_chain_read_window(id, &graph)?, None),
                 None => match window_below(id, &graph) {
@@ -312,7 +315,7 @@ fn compile_internal(
                 .iter()
                 .map(|id| Arc::new(nodes[id].output_schema.clone()))
                 .collect::<Vec<_>>();
-            if lowering::lower_to_several_operators(
+            if several_operators::lower_to_several_operators(
                 id,
                 node,
                 &inputs,
@@ -453,10 +456,8 @@ fn compile_internal(
                         "dynamic without grouping requires label-set projection",
                     ));
                 }
-                let identity = named_column(
-                    input,
-                    &ColumnRef::Named(promql_rows::SERIES_IDENTITY_COLUMN.into()),
-                )?;
+                let identity =
+                    named_column(input, &ColumnRef::Named(SERIES_IDENTITY_COLUMN.into()))?;
                 let coordinate = input
                     .time_index
                     .ok_or_else(|| invalid("current-series input lacks timestamp"))?;
@@ -664,7 +665,7 @@ fn compile_internal(
                 if output
                     .fields
                     .iter()
-                    .any(|field| field.name == promql_rows::SERIES_IDENTITY_COLUMN)
+                    .any(|field| field.name == SERIES_IDENTITY_COLUMN)
                     && !measure.expect_value().keeps_metric_name()
                 {
                     // Range functions drop the metric name, as their
@@ -844,14 +845,14 @@ fn compile_internal(
                 };
                 // Refreshed: its newest window, `(T - length_ms, T]`. Built
                 // for its readers: the windows they read, whole tumbling
-                // windows, read through the shifts below the chain (#1336).
+                // windows, read through the shifts below the chain (ProjectASAP/ASAPPlanner#1336).
                 // A shift passes its rows through with their own times, so
                 // over `TimeShift(s)` the chain keeps the rows in `(T - o -
                 // s - length_ms, T - o - s]` and stamps each window `s`
                 // later, at an end in `(T - o - length_ms, T - o]`, where the
                 // `TimeRange`s above select it. Refreshed, the ingestion
                 // run's window is the one it builds, whatever the shifts,
-                // stamped `s` later too (#1704).
+                // stamped `s` later too (ProjectASAP/ASAPPlanner#1704).
                 let (read_end_offset_ms, length_ms, built_for_readers) =
                     chain_input_window(id, &graph, "a tumbling-window chain", Some(width_ms))?;
                 let shift_ms = shift_ms_below_chain(&graph, id)
@@ -1170,8 +1171,17 @@ fn compile_internal(
                 physical_dag.add(id, inputs, operator.with_output_schema(output)?)?;
                 continue;
             }
-            let mut operator = compile_node(node, &schemas, over_relation)
-                .map_err(|error| invalid(format!("node {id}: {error}")))?;
+            // A sketch readout's type depends on the build it reads.
+            let mut operator = match restored[&id].asap() {
+                Some(ASAPOp::SummaryEstimate {
+                    summary_input,
+                    query,
+                }) if !matches!(query, SketchStatistic::TopK { .. }) => {
+                    compile_estimate(node, &schemas, summary_input.readout_value())
+                }
+                _ => compile_node(node, &schemas, over_relation),
+            }
+            .map_err(|error| invalid(format!("node {id}: {error}")))?;
             if operator.is_counter_evaluation() {
                 if let Some((offset, lookback, anchored_at_ms)) =
                     counter_window(id, &nodes, &dependencies)?
@@ -1309,7 +1319,7 @@ fn temporal_evaluation_drops_name(node: &PhysicalASAPDAGNode, inputs: &[SchemaRe
     node.output_schema
         .fields
         .iter()
-        .any(|field| field.name == promql_rows::SERIES_IDENTITY_COLUMN)
+        .any(|field| field.name == SERIES_IDENTITY_COLUMN)
         && match &node.payload {
             Payload::ASAP(ASAPOp::FinalizeExactAccumulator { .. }) => !reads_latest_sample,
             payload => matches!(
@@ -1362,10 +1372,40 @@ pub fn compile_node(
     over_relation: bool,
 ) -> Result<Operator, Error> {
     for schema in inputs {
-        crate::values::validate_schema(schema)?;
+        crate::summaries::capability::validate_schema(schema)?;
     }
     bind_operation(node, inputs, over_relation)?
         .with_output_schema(Arc::new(node.output_schema.clone()))
+}
+
+/// Compile a `SummaryEstimate` of a sketch statistic other than top-k
+/// whose states are read as `read_as` (`OperatorInput::readout_value` of
+/// the IR node's summary input): its value is typed by the statistic's one
+/// definition (`SketchStatistic::output_type`), the type the Planner gave
+/// it.
+fn compile_estimate(
+    node: &PhysicalASAPDAGNode,
+    inputs: &[SchemaRef],
+    read_as: ReadoutValue,
+) -> Result<Operator, Error> {
+    let (Payload::ASAP(ASAPOp::SummaryEstimate { query, .. }), [input]) = (&node.payload, inputs)
+    else {
+        return Err(invalid(
+            "compile_estimate compiles a SummaryEstimate of one input",
+        ));
+    };
+    if matches!(query, SketchStatistic::TopK { .. }) {
+        return Err(invalid("a top-k estimate is compiled by compile_node"));
+    }
+    crate::summaries::capability::validate_schema(input)?;
+    // The evaluation's value replaces the state column in place.
+    Operator::sketch_evaluation(
+        input.clone(),
+        summary_column(input)?,
+        query.clone(),
+        read_as,
+    )?
+    .with_output_schema(Arc::new(node.output_schema.clone()))
 }
 
 /// `over_relation`: whether the node reads a SQL relation's rows (or
@@ -1494,10 +1534,7 @@ fn bind_operation(
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let schema = Arc::new(schema.clone());
-        return Operator::source(
-            schema.clone(),
-            vec![crate::values::Batch::try_new(schema, rows)?],
-        );
+        return Operator::source(schema.clone(), vec![crate::Batch::try_new(schema, rows)?]);
     }
     let [input] = inputs else {
         return Err(invalid(
@@ -1513,16 +1550,16 @@ fn bind_operation(
                 FieldDataType::ExactAggregate(kind, _) => *kind,
                 _ => return Err(invalid("exact finalization requires exact state")),
             };
-            let evaluation = Operator::evaluation(
+            let evaluation = Operator::exact_evaluation(
                 input.clone(),
                 state,
-                SummaryEvaluation::Exact(ExactEvaluation {
+                ExactEvaluation {
                     statistic,
                     counter_readout: *counter_readout,
                     lookback_ms: None,
                     offset_ms: 0,
                     anchored_at_ms: None,
-                }),
+                },
             )?;
             // A sum, min or max is Int64 where the Planner types it so (SQL
             // over an Int64 column), Float64 otherwise; the value replaces
@@ -1819,24 +1856,23 @@ fn bind_operation(
                     Arc::new(node.output_schema.clone()),
                 );
             }
-            let state = summary_column(input)?;
-            let evaluation = Operator::evaluation(
-                input.clone(),
-                state,
-                SummaryEvaluation::Sketch(query.clone()),
-            )?;
-            // A distinct count is Int64 where the Planner types it so (SQL
-            // `COUNT(DISTINCT)`), Float64 as a PromQL sample value. The
-            // evaluation's value replaces the state column in place, so the
-            // declared value is at the state's index.
-            let declared_whole = node.output_schema.fields.get(state).map(|f| &f.dtype)
-                == Some(&FieldDataType::Plain(DataType::Int64));
-            match query {
-                SketchStatistic::Cardinality if declared_whole => {
-                    evaluation.with_whole_distinct_count()
-                }
-                _ => Ok(evaluation),
+            // A readout typed alike whichever build it reads (a quantile, a
+            // norm, an entropy) needs no build; it is recorded as read into
+            // a column. A count's type depends on the build, which only
+            // `compile` reads, from the IR.
+            if query.output_type(ReadoutValue::Column)
+                != query.output_type(ReadoutValue::SeriesSample)
+            {
+                return Err(invalid(
+                    "a count's type depends on the build it reads: compile its plan with `compile`",
+                ));
             }
+            Operator::sketch_evaluation(
+                input.clone(),
+                summary_column(input)?,
+                query.clone(),
+                ReadoutValue::Column,
+            )
         }
         _ => Err(invalid(
             "physical operation has no native binding; the deployment runtime must execute it",
@@ -2186,7 +2222,7 @@ fn resolve_without(
             let expression =
                 if !kept.contains(&i) || !planner_types::ir::schema::is_label_set_column(field) {
                     Expression::Column(i)
-                } else if field.name == promql_rows::SERIES_IDENTITY_COLUMN {
+                } else if field.name == SERIES_IDENTITY_COLUMN {
                     rewrites = true;
                     Expression::LabelIdentity {
                         column: i,
@@ -2496,7 +2532,7 @@ fn stored_chain_read_window(
 /// reads its input through `TimeShift`s ([`shift_ms_below_chain`]): its
 /// wider windows are refreshed at their own phase and grouped from the
 /// epoch, which the narrower windows' shifted stamps do not line up with,
-/// so it is refused rather than answered from the wrong windows (#1704).
+/// so it is refused rather than answered from the wrong windows (ProjectASAP/ASAPPlanner#1704).
 /// Example: 5-minute windows merged from a 1-minute chain over
 /// `TimeShift(5m)`.
 fn refuse_merged_windows_over_a_shift(id: NodeId, graph: &CompileGraph<'_>) -> Result<(), Error> {

@@ -4,7 +4,7 @@ A metamorphic fuzz tester for **missed reuse and sharing** in the planner.
 
 A missed-reuse bug is a plan that no candidate rule generates. The answers are
 still correct, and no search over the generated candidates can see the bug,
-because it only searches the generated candidates. Example (#903): Q1 is
+because it only searches the generated candidates. Example (ProjectASAP/ASAPPlanner#903): Q1 is
 `quantile_over_time(0.9, data[5m])` with an exact target, and Q2 is the same
 query at ε = 0.01. The planner builds a KLL for Q2 (0.166 per second) instead
 of reading Q1's exact result (0.144 per second).
@@ -187,7 +187,7 @@ Each distinct shrunk signature gets one draft.
 
 Each reuse pattern that the design docs say the planner supports (or plans to
 support) is listed below with the relation that checks it. Doc paths are under
-`docs/planner/design_docs/`, with line ranges on main at the time of writing.
+`docs/design/planner/`, with line ranges on main at the time of writing.
 `summary.md` repeats the table with each run's status. The status column here
 is from a one-hour run when the tool was added: 12 seeds, the default search
 and the memo search, 1,697 cases and 46,927 checks. The rows for g, h and l
@@ -198,16 +198,16 @@ status column, "conclusive" means the check either held or was violated.
 
 | Pattern | Doc reference | Relation | Status on main (one-hour run) |
 |---|---|---|---|
-| Looser accuracy target reads the tighter build (an exact result meets any ε) | accuracy-models.md "Sharing across consumers" L308–368; planner-layering.md L530–533, L640–641 | — | not checked: the fuzzer plans with accuracy not enforced (an earlier run with accuracy enforced found #903) |
-| Slice: a filter on a group key over a grouped result or summary | asap-primitive-schema.md "Other uses of coverage" L846–848, L118 | `b-filter-on-group-key` | implemented (Pass 2 `slice_from`); an exact grouped quantile is not a rollup member: #1358 (#689 for approximate inputs) |
+| Looser accuracy target reads the tighter build (an exact result meets any ε) | accuracy-models.md "Sharing across consumers" L308–368; planner-layering.md L530–533, L640–641 | — | not checked: the fuzzer plans with accuracy not enforced (an earlier run with accuracy enforced found ProjectASAP/ASAPPlanner#903) |
+| Slice: a filter on a group key over a grouped result or summary | asap-primitive-schema.md "Other uses of coverage" L846–848, L118 | `b-filter-on-group-key` | implemented (Pass 2 `slice_from`); an exact grouped quantile is not a rollup member: ProjectASAP/ASAPPlanner#1358 (ProjectASAP/ASAPPlanner#689 for approximate inputs) |
 | Rollup to a coarser grouping: exact, or sketch `SummaryMerge{group_by}` | planner-layering.md rule table L588; asap-primitive-schema.md §5.6 L670, L754–794, L830–844; joint-planning-search.md L324 | `c-coarser-grouping` | VIOLATED (167 of 389): new drafts (exact rollup; sketch rollup over an inner range function) |
 | Scan widening: scans of one metric with different labels share one scan | planner-layering.md Pass 2 L597–607 | `c-coarser-grouping` (sketch rollup witness) | covered by c; no separate violation |
-| Nested window: a shorter window merges the newest tumbling windows of a longer window's chain | planner-layering.md L790–807; asap-primitive-schema.md §5.6 L669 | `d-nested-shorter-window` | VIOLATED (73 of 250): new draft (exact sums); compare #873 (rate/increase) |
+| Nested window: a shorter window merges the newest tumbling windows of a longer window's chain | planner-layering.md L790–807; asap-primitive-schema.md §5.6 L669 | `d-nested-shorter-window` | VIOLATED (73 of 250): new draft (exact sums); compare ProjectASAP/ASAPPlanner#873 (rate/increase) |
 | Another quantile rank from the same sketch | planner-layering.md L631–634, L804–817 | `e-other-quantile-rank` | VIOLATED (39 of 465), exact percentiles only: new draft (unshared exact aggregates) |
 | Identical expressions (common-subexpression elimination) | planner-layering.md rule table L583–585, Algorithm 2 L655–658 | `f-exact-duplicate` | VIOLATED (92 of 2,915), exact query-time aggregates: new draft |
 | A query over another query's result (top-k over a shared sum) | joint-planning-search.md L177–187; planner-layering.md L583–585 | `g-outer-over-result` | holds (552 conclusive checks). With the operator following q's (ASAPWorkloads #4, #12, #17, #18): VIOLATED (6 of 49), `topk(3, …)` over an exact instant sum and `… > 0` over an approximate quantile |
 | Summary capability: another statistic the family answers (`SummaryTypeCapability::answers`) | planner-layering.md rule table L586, L611–617, Example 2 L1306–1370 | `h-other-statistic` | KLL and KMV answer one statistic, so h now checks SQL frequency statistics of a high-cardinality column (planner-layering Example 2; ASAPWorkloads #57, #107–#108): holds (5 conclusive checks) |
-| gcd tumbling-window grid across repeat intervals | planner-layering.md L791–809 | `i-other-repeat-interval` | VIOLATED (49 of 2,717): new draft; compare #731 |
+| gcd tumbling-window grid across repeat intervals | planner-layering.md L791–809 | `i-other-repeat-interval` | VIOLATED (49 of 2,717): new draft; compare ProjectASAP/ASAPPlanner#731 |
 | Exact top-k reuse (smaller k) | planner-layering.md rule table L589; joint-planning-search.md L325 | `j-smaller-topk` | holds (62 conclusive checks) |
 | Merge of disjoint selections | asap-primitive-schema.md §4.2 L194–232, §5.6 Example B L721–752 | `k-union-of-selections` | never conclusive: Stage 1 composes no guarantee for the merged estimate |
 | Tumbling windows materialized across evaluations when query-time results are retained | planner-layering.md Materialization L889–893 | `results-retained` | holds (1,442 conclusive checks) |
@@ -217,7 +217,7 @@ status column, "conclusive" means the check either held or was violated.
 | A ratio with a shared operand: a filtered share of a rate (5xx share), one rate over another | ASAPWorkloads #11, #12, #30, #126 | `l-binary-over-result` | holds (see above) |
 | Longer window over the same tumbling windows: one chain serves 5m and 1h windows | planner-layering.md L790–807; ASAPWorkloads #1–#2, #19, #122 | `m-longer-window` | VIOLATED (2 of 7): SQL count and percentile at a longer window build new state |
 | Longer window rolled up to a coarser grouping | ASAPWorkloads #1–#2, #61–#62, #65 | `n-longer-window-rollup` | never conclusive yet: needs a grouped q planned with a tumbling-window chain |
-| `rate` and `increase` of one counter read one state | ASAPWorkloads #1–#2 | `o-equivalent-range-function` | VIOLATED (6 of 6): the second function builds its own state; compare #873 |
+| `rate` and `increase` of one counter read one state | ASAPWorkloads #1–#2 | `o-equivalent-range-function` | VIOLATED (6 of 6): the second function builds its own state; compare ProjectASAP/ASAPPlanner#873 |
 | Stored-state reuse; sliding windows, exponential histograms, SummarySubtract | asap-primitive-schema.md L849, L851–869; planner-layering.md L618–630, L827 | — | not checked: planned or not implemented |
 
 Monotonicity and invariance relations (no doc pattern; they guard the search):

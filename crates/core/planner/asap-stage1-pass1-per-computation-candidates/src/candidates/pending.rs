@@ -4,12 +4,12 @@
 //! check that can find the way unsupported has passed, so an unsupported
 //! way adds nothing.
 
-use asap_types::ir::schema::Schema;
-use asap_types::ir::{ASAPOp, Operator};
-use asap_types::stages::{
+use asap_memo::{
     listed_build_parameters, CandidateForMemoGroup, Memo, MemoGroupId,
     OriginOfCandidateForMemoGroup,
 };
+use asap_types::ir::schema::Schema;
+use asap_types::ir::{ASAPOp, Operator};
 use asap_types::summary_type::SketchParams;
 
 use crate::{schema, PerComputationCandidateError};

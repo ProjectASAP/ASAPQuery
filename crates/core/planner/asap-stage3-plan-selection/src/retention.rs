@@ -5,16 +5,15 @@
 //! query-time `Scan` reads for that reader: [`asap_cost::read_back_ms`]
 //! over candidates; and every read of an execution's rows
 //! (`SelectableExecutions::reads_back`)
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! section 5, "Cost and retention").
 
+use asap_memo::{MemoGroupId, PhysicalASAPMemoCandidates, PhysicalEdge, PhysicalEdgeId};
 use asap_types::ir::Operator;
 use asap_types::plan::time_window::{
     windows_readers_need, InputTimeAccess, TimeIndexedPlan, TimeWindow,
 };
-use asap_types::stages::{
-    MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdge, PhysicalEdgeId,
-};
+use asap_types::plan::PhysicalCandidateId;
 
 use crate::cost::ExecutionCosts;
 use crate::selectable::{Reader, SelectableExecutions};

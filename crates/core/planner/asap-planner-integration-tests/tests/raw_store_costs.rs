@@ -32,7 +32,7 @@ use asap_types::ir::properties::ExecutionTiming;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode};
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use serde_json::{json, Value};
 
 use crate::cost_model_1_latency_bounds::{

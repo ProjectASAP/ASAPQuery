@@ -20,7 +20,7 @@ use crate::ir::SchemaDerivationError;
 use crate::summary_type::{
     CounterReadout, SketchStatistic, StatisticKind, SummaryInputExpr, SummaryUpdate,
 };
-use crate::summary_type::{Readout, SummaryTypeCapability};
+use crate::summary_type::{Readout, ReadoutValue, SummaryTypeCapability};
 
 /// Why an ASAP operator cannot be used yet.
 pub const UNIMPLEMENTED_ASAP_OP: &str =
@@ -139,8 +139,8 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
     /// IN $Y` over one Count-Min over `host` reads `ItemFrequency` once per
     /// row of `Y`, the item being that row's `host`; `count(*) … WHERE
     /// bytes > $T` over one KLL over `bytes` reads `Rank` at `$T`'s row,
-    /// the count of values above the threshold (the KLL's exact count n
-    /// minus its rank at it).
+    /// the count of values above the threshold (the KLL's rank at +Inf
+    /// minus its rank at the threshold).
     SummaryJoin {
         /// The binding rows: a free variable relation, or rows over it.
         outer: C,
@@ -192,7 +192,7 @@ impl<C> ASAPOp<C> {
 
     /// `f` may change the reference type, e.g. from `Rc<OperatorNode>` to a
     /// node id.
-    pub(crate) fn map_children<D>(&self, mut f: impl FnMut(&C) -> D) -> ASAPOp<D> {
+    pub fn map_children<D>(&self, mut f: impl FnMut(&C) -> D) -> ASAPOp<D> {
         use ASAPOp::*;
         match self {
             SummaryAgg {
@@ -294,6 +294,22 @@ impl<C> ASAPOp<C> {
         }
     }
 
+    /// For a readout (an operator reading a statistic from a state): the
+    /// state input it reads and the kind of statistic it reads. A
+    /// `SummaryEstimate` reads its `query` from `summary_input`, a
+    /// `SummaryJoin` its `query` from `inner`. `None` for every other
+    /// operator.
+    pub fn read_state_and_statistic(&self) -> Option<(&C, StatisticKind)> {
+        match self {
+            ASAPOp::SummaryEstimate {
+                summary_input,
+                query,
+            } => Some((summary_input, query.kind())),
+            ASAPOp::SummaryJoin { inner, query, .. } => Some((inner, *query)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn kind_name(&self) -> &'static str {
         use ASAPOp::*;
         match self {
@@ -341,7 +357,7 @@ impl<I: OperatorInput> ASAPOp<I> {
     /// planning may retain a more specific schema (evaluation column naming)
     /// through [`OperatorNode::with_schema`]; all structural metadata must
     /// still agree with this derivation.
-    pub(crate) fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
+    pub fn output_schema(&self) -> Result<Schema, SchemaDerivationError> {
         use ASAPOp::*;
         Ok(match self {
             SummaryAgg {
@@ -365,34 +381,22 @@ impl<I: OperatorInput> ASAPOp<I> {
                 query,
             } => {
                 let input = summary_input.schema();
-                let (name, mut dtype) = match query {
-                    SketchStatistic::Quantile { .. } => ("quantile", DataType::Float64),
-                    SketchStatistic::Cardinality => ("cardinality", DataType::Int64),
-                    SketchStatistic::PointCount { .. } => ("count", DataType::Int64),
-                    SketchStatistic::FrequencyL2 => ("frequency_l2", DataType::Float64),
-                    SketchStatistic::FrequencyEntropy => ("frequency_entropy", DataType::Float64),
-                    SketchStatistic::TopK { .. } => ("topk", DataType::Utf8),
-                    SketchStatistic::Rank { .. } => ("rank", DataType::Float64),
-                    SketchStatistic::GSum => ("gsum", DataType::Float64),
-                    SketchStatistic::Membership { .. } => ("membership", DataType::Bool),
-                    SketchStatistic::PartialKeySum { .. } => ("count", DataType::Int64),
-                    SketchStatistic::Sample => ("sample", DataType::Float64),
+                let name = match query {
+                    SketchStatistic::Quantile { .. } => "quantile",
+                    SketchStatistic::Cardinality => "cardinality",
+                    SketchStatistic::PointCount { .. } => "count",
+                    SketchStatistic::FrequencyL2 => "frequency_l2",
+                    SketchStatistic::FrequencyEntropy => "frequency_entropy",
+                    SketchStatistic::TopK { .. } => "topk",
+                    SketchStatistic::Rank { .. } => "rank",
+                    SketchStatistic::GSum => "gsum",
+                    SketchStatistic::Membership { .. } => "membership",
+                    SketchStatistic::PartialKeySum { .. } => "count",
+                    SketchStatistic::Sample => "sample",
                 };
-                if matches!(
-                    summary_build(summary_input),
-                    Some(
-                        SummaryAgg {
-                            reduction: Reduction::PerEntity,
-                            ..
-                        } | SummaryTumblingWindowChain {
-                            reduction: Reduction::PerEntity,
-                            ..
-                        }
-                    )
-                ) && dtype == DataType::Int64
-                {
-                    dtype = DataType::Float64;
-                }
+                // The one definition of the value's type, which the
+                // executor's evaluation also uses.
+                let dtype = query.output_type(summary_input.readout_value());
                 if let SketchStatistic::TopK { .. } = query {
                     if let Some(schema) = topk_estimate_schema(summary_input) {
                         return Ok(schema);
@@ -514,11 +518,14 @@ impl<I: OperatorInput> ASAPOp<I> {
             }
             SummaryJoin { outer, .. } => {
                 self.validate_inputs()?;
-                // A count of an item, or of values above a threshold.
+                // A count of an item, or of values above a threshold, read
+                // into a column.
                 let mut schema = outer.schema().clone();
-                schema
-                    .fields
-                    .push(Field::plain("count", DataType::Int64, false));
+                schema.fields.push(Field::plain(
+                    "count",
+                    ReadoutValue::Column.count_type(),
+                    false,
+                ));
                 schema.unique_keys.clear();
                 schema
             }
@@ -528,7 +535,7 @@ impl<I: OperatorInput> ASAPOp<I> {
         })
     }
 
-    pub(crate) fn output_kind(&self) -> OperatorResultKind {
+    pub fn output_kind(&self) -> OperatorResultKind {
         use ASAPOp::*;
         match self {
             SummaryAgg { .. }
@@ -551,7 +558,7 @@ impl<I: OperatorInput> ASAPOp<I> {
     }
 
     /// Local input-contract checks.
-    pub(crate) fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
+    pub fn validate_inputs(&self) -> Result<(), SchemaDerivationError> {
         use ASAPOp::*;
         let needs_state = |node: &I, what: &str| {
             if node.result_kind() != OperatorResultKind::State {
@@ -907,7 +914,9 @@ fn rolled_up_build<I: OperatorInput>(
 /// of its columns comes from: the reduction's output columns, its one
 /// measure's value column replaced by the state
 /// (`OutputColumnSource::Measure`).
-pub(crate) fn summary_agg_layout(
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub fn summary_agg_layout(
     child: &Schema,
     summary_type: &FieldDataType,
     reduction: &Reduction,
@@ -976,7 +985,9 @@ fn chain_schema(
 /// `CounterReadout::Rate` computes `Aggregate(Rate)` over `m[5m]`.
 ///
 /// [`ExactKind::measure`]: crate::summary_type::ExactKind::measure
-pub(crate) fn finalized_aggregate<J: OperatorInput>(
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub fn finalized_aggregate<J: OperatorInput>(
     build: &ASAPOp<J>,
     counter_readout: Option<CounterReadout>,
 ) -> Result<Option<NonASAPOp<J>>, SchemaDerivationError> {

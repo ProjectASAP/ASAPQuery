@@ -17,7 +17,7 @@ mod rewrite;
 mod slice;
 
 use crate::Pass2RuleError;
-use asap_types::stages::{Memo, MemoGroupId};
+use asap_memo::{Memo, MemoGroupId};
 use finest_common_group::finest_common_group;
 use member::Member;
 use rewrite::rollup_from;

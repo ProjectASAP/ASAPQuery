@@ -8,11 +8,11 @@ use asap_executor::plan::PhysicalDAG;
 use asap_executor::planner::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_executor::planner::summary_type::{SketchAlgorithm, SketchParams};
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::values::{Batch, BatchColumn};
+use asap_executor::{Batch, BatchColumn};
 use asap_executor::{Error, StateColumnUpdater};
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::Slot;
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::sync::Arc;
 
 const SERIES: u32 = 1_000;

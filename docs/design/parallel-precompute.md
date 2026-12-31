@@ -8,7 +8,7 @@
 This document is for developers and architects of the backend data plane.
 It extends [the data plane demo design](data-plane-demo.md). In that design:
 
-- Remote Write is sharded by series across `--ingest-threads` ingest shards
+- Remote Write is sharded by series across `threads.ingest` ingest shards
   (`ingest-N`).
 - An `ingest` coordinator moves the watermark, but only behind a flush of
   every shard.
@@ -99,9 +99,9 @@ repartitioning.
     order.
   - When raw data is not kept, it is no longer buffered for views.
   - `/metrics` breaks precompute down by group, shard and step.
-- `--precompute-mode=window` keeps the window-task pool path, for
+- `precompute.mode: window` keeps the window-task pool path, for
   comparison and for plans that cannot be pushed (D4, D7).
-  `--precompute-mode=push` is the new path and the `asapdb-server` default
+  `precompute.mode: push` is the new path and the `asapdb serve` default
   (D9; "Demo workload A/B").
 
 ## Goals and non-goals
@@ -385,7 +385,7 @@ guessed.
 - **Commit.**
   - The `precompute` thread commits each group's windows in window order
     through a reorder buffer.
-  - The buffer is bounded by `--max-precompute-backlog`, so it doubles as
+  - The buffer is bounded by `ingest.max_queued_windows`, so it doubles as
     backpressure.
   - The committer publishes the snapshot, queues persistence, and
     schedules post-commit groups.
@@ -406,7 +406,7 @@ In push mode:
   allowed lateness) is pushed into that window's instance.
 - A sample for a window already sealed is merged into the committed
   window while it is within retention, as on the window path (late
-  samples, `docs/developer-guide/architecture.md`). It is still appended to the raw
+  samples, `docs/developer-guide/architecture/data-plane.md`). It is still appended to the raw
   data if a query-time `Scan` reads its metric.
   `asap_samples_total{outcome="merged_late"}` counts it.
 - Counter states see each series' samples in arrival order. A series is
@@ -415,11 +415,11 @@ In push mode:
 
 ### Backpressure
 
-- Shard queues are bounded (`--max-queued-samples`), and a request is
+- Shard queues are bounded (`ingest.max_queued_samples_per_thread`), and a request is
   admitted whole or refused with 503, as today. A slow pipeline slows only
   its own shard's queue.
 - Windows that are closed but not yet committed are bounded by
-  `--max-precompute-backlog`. When the backlog is full, the coordinator
+  `ingest.max_queued_windows`. When the backlog is full, the coordinator
   stops issuing flushes, so the shard queues fill up and Remote Write gets
   503.
 - Memory reservations (D8) wait instead of failing while older windows
@@ -589,7 +589,7 @@ overturns it.
 
 - **Options:**
   - (a) Series hash, using the ingest shards that exist today: series id
-    modulo `--ingest-threads`.
+    modulo `threads.ingest`.
   - (b) A fixed virtual space (`hash(series) % V`, V = 256) with vnode
     ranges mapped to shards.
   - (c) Round-robin plus per-partition partials and a merge.
@@ -744,7 +744,7 @@ overturns it.
 ### D8. Memory
 
 - **Options for the per-instance limit:**
-  - (a) Each instance has its own `--run-memory-limit-bytes`.
+  - (a) Each instance has its own `limits.max_memory_bytes_per_run`.
   - (b) That limit divided by K.
   - (c) Reserve before applying a morsel, in coarse quanta, per (group,
     shard, open window), against one engine-wide precompute budget. When a
@@ -779,7 +779,7 @@ overturns it.
 ### D9. Thread defaults
 
 - **Options:**
-  - (a) Keep `--ingest-threads` at a quarter of the cores and add a
+  - (a) Keep `threads.ingest` at a quarter of the cores and add a
     separate combine pool.
   - (b) Shards = available cores minus the decode threads, with combine on
     the existing window-task pool (2–4 threads).
@@ -803,10 +803,10 @@ overturns it.
   - **Short windows.** A source with 1 s windows needs more than one
     thread at 100k series: 5 views take 1.34 s per 1 s window.
 - **Conclusion:** (b). Combine runs on the window-task pool, so no new
-  pool and no `--precompute-threads` flag. (c) only if E1 shows per-source
+  pool and no `threads.precompute` flag. (c) only if E1 shows per-source
   rates differ widely within one deployment. Push became the default mode
   after parity passed on every workload and the demo A/B. The window mode
-  stays behind `--precompute-mode=window`.
+  stays behind `precompute.mode: window`.
 
 ### D10. Planner memory term
 
@@ -866,7 +866,7 @@ default).
 
 - **Hosts.** The engine host has 2 sockets × 14 cores × 2 hardware threads: 28
   physical cores, 56 logical CPUs. CPUs 0–27 are the physical cores, and 28–55
-  their SMT siblings. The engine (`asapdb-server`) is pinned to CPUs
+  their SMT siblings. The engine (`asapdb serve`) is pinned to CPUs
   `0..K`, so K ≤ 28 uses physical cores only and K = 32, 48 and 56 add SMT
   siblings.
 - **Engine settings.** K ingest shards, and K precompute threads for the window
@@ -954,7 +954,7 @@ cores.
 **Setup.**
 
 - **Build.** The demo branch with push merged in, one binary for both arms;
-  only `--precompute-mode` differs.
+  only `precompute.mode` differs.
 - **Workload.** The demo's own workload (`demo48`, docs/design/demo-plan.md
   §8): 19 queries over 14 metrics, 2,800 series per base label set at
   10 samples/s (about 342k samples/s routed to views, 4 paced feeders, Zipf
@@ -1017,8 +1017,8 @@ Steady is the median over the last 10 minutes. Window ready includes the
 **Conclusion.** On the demo workload push uses 2% less CPU and 10–20% less
 working set and anon memory, holds no raw samples, and has the same window
 latency, query latency and answers. Under catch-up load it accepts 1.6× the
-samples at 41% of the CPU and 12% of the memory. Push is the `asapdb-server`
-default (D9); `--precompute-mode window` keeps the window path.
+samples at 41% of the CPU and 12% of the memory. Push is the `asapdb serve`
+default (D9); `precompute.mode: window` keeps the window path.
 
 ## Minimal complexity
 
@@ -1068,7 +1068,7 @@ Each test states the behavior it verifies, its inputs, the expected
 result, and whether it fails today. "Fails today" means the test fails
 or cannot be built against the current data plane. A guard ("passes
 today") protects a property the window path has by construction and the
-push path could break. K is the ingest shard count (`--ingest-threads`).
+push path could break. K is the ingest shard count (`threads.ingest`).
 Unless a row says otherwise, the push path is compared with the window
 path of the same build.
 
@@ -1087,10 +1087,10 @@ path of the same build.
 | T11 | Idle shards seal empty and hold nothing back. | One series, K = 8. A selective plan whose series all hash to two shards. | Every window commits when the barrier passes it. Each shard sends one partial per window; idle shards send empty ones. | Fails: no push mode. |
 | T12 | Pushed pipelines do not buffer raw samples. | The dashboard plan, raw data not kept, 10k series at 1 sample/s, W = 15 s, K = 4. `/metrics` is sampled before each close. With a query-time `Scan`, raw data is kept. | `asap_raw_data_bytes` stays below one request's samples, not rate × W × 20 B (3 MB per metric here), and `asap_precompute_state_bytes` is reported. With a `Scan`, raw bytes follow its lookback only. | Fails: raw panes grow until the window closes. |
 | T13 | Late and out-of-order samples count in the same windows as the window path. | 5 s allowed lateness; samples 4 s late (window still open) and 20 s late (window sealed); counters included; K = 4; raw kept and not kept. | Stored windows equal the window path. The 20 s-late samples are merged into their sealed window, counted as `merged_late`, and are read by query-time `Scan`s when raw is kept. | Fails: no push mode; the counter is new. |
-| T14 | Backpressure goes from the commit backlog to the shard queues to 503, and loses nothing. | A gated combine, `--max-precompute-backlog 2`, a small `--max-queued-samples`, K = 4. | 503 once full. After the gate opens, every window commits and the answers equal an ungated run. | Fails: no push mode. |
+| T14 | Backpressure goes from the commit backlog to the shard queues to 503, and loses nothing. | A gated combine, `ingest.max_queued_windows: 2`, a small `ingest.max_queued_samples_per_thread`, K = 4. | 503 once full. After the gate opens, every window commits and the answers equal an ungated run. | Fails: no push mode. |
 | T15 | A memory reservation waits while older windows are open, and fails the window only when nothing else is open. | A precompute budget that fits one open window; lateness so that two windows overlap; then a single window over budget. | The first case delays ingest (queue then 503) with no failed window. The second fails that window only, and later windows commit. | Fails: no reservation exists. |
 | T16 | Seal work is chunked, so ingest keeps running during a large seal. | 100k series, one 1 s DDSketch view, K = 2; requests sent continuously across window ends. | The longest gap between two ingested requests on a shard during a seal stays below the chunk bound times a small factor (the bound is set by E5). | Fails: no push mode. |
-| T17 | A restart loads the view files whatever the shard count or mode. | Push with K = 4, then restart with K = 2, and again with `--precompute-mode=window`, writing no sample. | Answers are equal, and no window is appended twice. | Fails: no push mode. |
+| T17 | A restart loads the view files whatever the shard count or mode. | Push with K = 4, then restart with K = 2, and again with `precompute.mode: window`, writing no sample. | Answers are equal, and no window is appended twice. | Fails: no push mode. |
 | T18 | A failing instance or combine fails only its window. | One shard exceeds an operator limit in window 2; separately, a combine forced to panic. | Window 2 is counted in `windows_failed` and its readers are not answered. Windows 1 and 3 commit, and the engine keeps running. | Fails: no push mode. |
 | T19 | Precompute CPU and state are exported per group and shard. | Any plan, K = 4, a few windows. | `/metrics` has `precompute_push`, `precompute_seal`, `precompute_combine`, `precompute_commit`, `asap_precompute_state_bytes`, `asap_window_commit_lag_seconds`, with run counts matching windows and morsels. | Fails: the series are new. |
 | B1 | Throughput benchmark (reported, not a CI gate). | `examples/ingest_bench.rs`: dashboard and seed-862-01, raw data not kept, 1k, 10k and 100k series; window path and push at K = 1, 2, 4, 8; paced, then unpaced to saturation. | The highest samples/s with a bounded backlog, samples/s per core, CPU per phase, RSS and raw bytes for each setting. | The window-path numbers come from today's code. |
@@ -1114,7 +1114,7 @@ plan is requested in the PR, not claimed.
 
 ## Risks, rollout, and exit criteria
 
-- **Rollout.** Push is the asapdb-server default; `--precompute-mode window`
+- **Rollout.** Push is the `asapdb serve` default; `precompute.mode: window`
   stays for one release.
 - **Shard threads now do view work.** Heavy views slow ingestion on every
   shard. `precompute_push` shows it.

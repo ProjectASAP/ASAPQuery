@@ -3,12 +3,12 @@ use asap_types::ir::Slot;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use asap_memo::{
+    CandidateForMemoGroupId, Memo, MemoGroupId, OriginOfCandidateForMemoGroup, RootPruneReason,
+};
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::arguments::{AtModifier, Reduction, TimeShift};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::{
-    CandidateForMemoGroupId, Memo, MemoGroupId, OriginOfCandidateForMemoGroup, RootPruneReason,
-};
 use asap_types::summary_type::parameter_list;
 use asap_types::summary_type::{ExactKind, SketchAlgorithm};
 use asap_types::workload::{
@@ -16,8 +16,8 @@ use asap_types::workload::{
 };
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::{range, shift};
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::{range, shift};
 
 /// A mergeable state over a range gets one chain group per width with a
 /// build per surviving θ; its readout reads the builds and the merges,

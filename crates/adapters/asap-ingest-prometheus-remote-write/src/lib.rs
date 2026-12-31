@@ -19,7 +19,7 @@ mod routes;
 mod series_cache;
 mod wire;
 
-pub use routes::{decode_samples, refusal, router, write_reply};
+pub use routes::{decode_samples, refusal, router, write_reply, WRITE_PATH};
 // The protobuf wire reader and series cache, shared with the OTLP adapter.
 pub use series_cache::SeriesCache;
 pub use wire::{WireReader, WireValue};

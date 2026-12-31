@@ -4,8 +4,8 @@ use asap_executor::expressions::CompiledExpression;
 use asap_executor::operators::Operator;
 use asap_executor::physical_planner::CompiledPhysicalDAG;
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, StateColumn};
 use asap_executor::StateColumnUpdater;
+use asap_executor::{Batch, StateColumn};
 
 fn shareable<T: Send + Sync>() {}
 fn movable<T: Send>() {}

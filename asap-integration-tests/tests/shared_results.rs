@@ -18,7 +18,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
-/// #509 Example 1 with raw data kept: `sum by (job) (rate(m[1m]))` and
+/// ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept: `sum by (job) (rate(m[1m]))` and
 /// `topk by (job) (10, sum_over_time(m[1m]))` share the planned
 /// `OneEvaluation` `TimeRange` over the scan of `m`.
 fn plan_json() -> String {
@@ -35,11 +35,9 @@ const QUERIES: [&str; 2] = [
 async fn data_plane(share: bool) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         share_one_evaluation_results: share,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     let app = router(state.clone());
     let timeseries = (0..6)
         .map(|series| TimeSeries {
@@ -154,7 +152,7 @@ fn refuses_a_plan_that_does_not_share_a_node_two_queries_compute() {
             node["lifetime"] = "None".into();
         }
     }
-    let refused = DataPlane::new(plan.to_string(), "http://127.0.0.1:1".into(), 0);
+    let refused = DataPlane::install(plan.to_string(), EngineOptions::default(), None);
     let error = refused.err().expect("the plan is installed").to_string();
     assert!(
         error.contains(&format!("node {shared} (QueryTime, None)"))

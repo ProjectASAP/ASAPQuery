@@ -1,5 +1,5 @@
 //! The SQL frontend names the frequency L2 idiom as a `FrequencyL2` intent
-//! (#509 Example 2's Q3, in its Float64 form).
+//! (ProjectASAP/ASAPPlanner#509 Example 2's Q3, in its Float64 form).
 use asap_frontend_common::resolve_root;
 use asap_frontend_sql::test_support::lower_unresolved;
 use asap_frontend_sql::{lower_sql, SqlCatalog};
@@ -109,7 +109,7 @@ async fn frequency_empty_input_guard_uses_an_exact_count() {
     ));
 }
 
-/// #509 Example 2 over `flows(ts, src_ip)` with its one-minute window: Q2
+/// ProjectASAP/ASAPPlanner#509 Example 2 over `flows(ts, src_ip)` with its one-minute window: Q2
 /// lowers to entropy and the Float64 Q3 to L2; the design's literal Int64
 /// Q3 stays relational.
 #[tokio::test]

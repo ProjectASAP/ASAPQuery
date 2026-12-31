@@ -18,7 +18,7 @@ use super::{FuzzQuery, FuzzSettings, FuzzWorkload, Language, Planner};
 /// One reuse pattern of the design docs and the relation that checks it.
 pub struct DocumentedPattern {
     pub pattern: &'static str,
-    /// The doc (under `docs/planner/design_docs/`) section and line range on the
+    /// The doc (under `docs/design/planner/`) section and line range on the
     /// main branch that states it, and for the patterns taken from
     /// production queries, their numbers in the ASAPWorkloads query catalog
     /// (`ProjectASAP/ASAPWorkloads`, `docs/query-catalog.md`).
@@ -945,7 +945,7 @@ fn write_draft(
             text.push_str(
                 " Note: the witness's `Filter` on a group key keeps its input's accuracy \
                  guarantee, which Stage 1's guarantee composition does not give a filter over \
-                 approximate rows (#689); the gap may be there as much as in the missing \
+                 approximate rows (ProjectASAP/ASAPPlanner#689); the gap may be there as much as in the missing \
                  candidate rule.",
             );
         }

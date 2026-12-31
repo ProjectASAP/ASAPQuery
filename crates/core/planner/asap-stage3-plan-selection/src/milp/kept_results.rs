@@ -1,5 +1,5 @@
 //! The data plane's result cache and answer cache in the selection MILP
-//! (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
+//! (`docs/design/planner/proposals/cost-terms-from-calibration.md`, section
 //! 2), charged as `plan_cost` charges them.
 //!
 //! - **Kept query-time results.** Each execution's are in its own cost
@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use good_lp::{constraint, variable, Constraint, Expression, ProblemVariables, Variable};
 
 use asap_cost::plan::kept_results::{answers_kept, held_by_bounded_cache, kept_per_grid};
-use asap_types::stages::PhysicalCandidateId;
+use asap_types::plan::PhysicalCandidateId;
 
 use super::model::SelectionInputs;
 use super::retention::RetentionShare;

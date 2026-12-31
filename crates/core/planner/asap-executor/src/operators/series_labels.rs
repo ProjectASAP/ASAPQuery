@@ -1,13 +1,13 @@
 //! PromQL label-set rewriting and binary operators over rows that carry a
 //! series identity or plain label columns.
 use super::*;
+use crate::arrow_columns::{float64_array, text_dictionary_array, timestamp_array};
 use crate::expressions::binary::BinaryOpKind;
 use crate::expressions::binary::BinaryOperator;
-use crate::physical_planner::promql_rows::{
+use crate::series_identity::{
     decode_series_identity, encode_series_identity, series_identity_pairs, series_identity_retain,
     LabelPair,
 };
-use crate::values::arrow_columns::{float64_array, text_dictionary_array, timestamp_array};
 use planner_types::ir::operator::VectorMatchKind;
 use planner_types::ir::schema::PROMQL_SERIES_IDENTITY;
 
@@ -845,7 +845,7 @@ fn identity_sources(batch: &Batch, identity: usize) -> (Vec<u32>, Vec<&str>) {
     // A slot per entry when the dictionary is not much larger than the
     // batch (a slice of a large batch keeps the whole dictionary), as
     // `GroupTable` does; otherwise a map.
-    let source_of_row = if crate::values::arrow_columns::dense_dictionary(texts.len(), keys.len()) {
+    let source_of_row = if crate::arrow_columns::dense_dictionary(texts.len(), keys.len()) {
         let mut source_of_entry = vec![u32::MAX; texts.len()];
         keys.iter()
             .map(|&entry| {
@@ -1613,7 +1613,7 @@ mod columnar_tests {
     use crate::plan::PhysicalDAG;
     use crate::runtime::{Limits, Scope};
     use planner_types::ir::schema::Field;
-    use planner_types::stages::Lifetime;
+    use planner_types::plan::Lifetime;
 
     /// The row-at-a-time rewrite this operator ran before (the reference).
     fn reference(
@@ -2383,14 +2383,14 @@ mod wide_vector_tests {
                     0,
                     vec![],
                     Operator::source(input.clone(), vec![batch.clone()]).unwrap(),
-                    planner_types::stages::Lifetime::None,
+                    planner_types::plan::Lifetime::None,
                 )
                 .unwrap();
                 dag.add(
                     1,
                     vec![0],
                     operator.clone(),
-                    planner_types::stages::Lifetime::None,
+                    planner_types::plan::Lifetime::None,
                 )
                 .unwrap();
                 futures::executor::block_on(async {

@@ -12,7 +12,7 @@ use crate::ir::operator::non_asap::NonASAPOp;
 use crate::ir::properties::execution_data_state::ExecutionTiming;
 use crate::ir::schema::Schema;
 use crate::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGNode, PhysicalASAPNodeId};
-use crate::stages::Lifetime;
+use crate::plan::Lifetime;
 
 impl PhysicalASAPDAG {
     /// For each raw-data source some raw-data `Scan` (at query time, or
@@ -205,7 +205,7 @@ impl ViewIndex<'_> {
         // and an ingestion run refreshes it once, over exactly that window
         // (`IngestionRefresh::Once`). At query time the `Scan` below still
         // reads and keeps every row of its source, not only the window
-        // (#1249). A subquery or a shift above the range evaluates it at
+        // (ProjectASAP/ASAPPlanner#1249). A subquery or a shift above the range evaluates it at
         // other times, which the executor does not run under an anchor.
         let anchor_evaluated =
             matches!(node.payload, Operator::NonASAP(NonASAPOp::TimeRange { .. }))

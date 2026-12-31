@@ -5,8 +5,9 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::{NonASAPOp, Operator};
-use asap_types::stages::{EvaluationGrid, Memo, MemoGroupId};
+use asap_types::plan::EvaluationGrid;
 use asap_types::workload::{greatest_common_divisor, QueryWorkloadEntry};
 
 /// Per group, by group id: per query reaching it, the period in ms of the

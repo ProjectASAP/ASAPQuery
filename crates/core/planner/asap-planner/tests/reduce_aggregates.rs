@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use asap_executor::runtime::Scope;
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_planner::{
     plan_installable, FrontendInput, InstallablePlan, PlanningModels, PlanningWorkload, SqlCatalog,
     UserInput,

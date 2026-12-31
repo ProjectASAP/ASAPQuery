@@ -1,7 +1,7 @@
 //! The planning properties a node carries besides its
 //! operator and schema (when its value is produced), and the selection
 //! algebra aggregate coverage is stated in. Aggregate coverage itself is a
-//! memo-group property, derived and stored by the memo (`crate::stages`).
+//! memo-group property, derived and stored by the memo (`asap-memo`).
 //!
 //! - [`execution_data_state`] — when a node's value is produced
 //!   ([`ExecutionTiming`]) and what its edge carries ([`ExecutionDataState`]).

@@ -14,7 +14,7 @@ use asap_types::plan::materialized_view::ViewRetention;
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPNodeId, PhysicalASAPOperatorPayload,
 };
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use asap_types::workload::PlanningWorkload;
 
 /// PromQL `queries`, each `(query, interval_ms, accuracy JSON)`, over the
@@ -263,9 +263,9 @@ fn offset_windows_without_raw_data_select_installable_plans_costed_for_their_ret
             "{name}: an ingestion-time TimeShift view is selected: {ingestion_time_shift_views:?}"
         );
         let entries: Vec<_> = w.query_workload.entries().collect();
-        asap_planner::installable_plan_of(plan, &entries, &[]).unwrap_or_else(|error| {
-            panic!("{name}: the selected plan does not install: {error:?}")
-        });
+        asap_planner::installable_plan_of(plan, &entries, &[], &Default::default()).unwrap_or_else(
+            |error| panic!("{name}: the selected plan does not install: {error:?}"),
+        );
     }
 }
 
@@ -489,7 +489,7 @@ fn anchored_shift_runs_per_second(
 }
 
 /// `sum_over_time(m[1m] @ start())` twice, every 120 s at phase 0 with
-/// 60 s steps, over spans 180 s and 420 s (#1294). At each request time T
+/// 60 s steps, over spans 180 s and 420 s (ProjectASAP/ASAPPlanner#1294). At each request time T
 /// the first needs `sum_over_time(m[1m])` at T − 180 s and the second at
 /// T − 420 s, two values, so each query has its own shift and the nodes
 /// above it: two roots. The shifts run at every step of their query, 4 +
@@ -521,7 +521,7 @@ fn at_start_subtrees_of_two_spans_are_not_shared() {
 }
 
 /// Stage 0 over `sum_over_time(m[1m] @ start())` twice, every 120 s with
-/// 60 s steps (#1294): over spans 180 s and 420 s, the shifts (`@ end()
+/// 60 s steps (ProjectASAP/ASAPPlanner#1294): over spans 180 s and 420 s, the shifts (`@ end()
 /// offset 180s` and `@ end() offset 420s`) and the groups above them are
 /// two, one root per query, and the `TimeRange` below them is one group
 /// both read; over equal spans the two queries are one root.
@@ -541,7 +541,7 @@ fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
                 .collect(),
         );
         let roots = lower_promql_roots(&w).unwrap();
-        asap_stage0_memo::memo_of_queries(
+        asap_memo::Memo::from_queries(
             &roots,
             &[None, None],
             w.data_workload.as_ref().unwrap(),
@@ -549,13 +549,13 @@ fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
         )
         .unwrap()
     };
-    let root_groups = |memo: &asap_types::stages::Memo| {
+    let root_groups = |memo: &asap_memo::Memo| {
         memo.output_groups()
             .into_iter()
             .map(|(_, group)| group)
             .collect::<Vec<_>>()
     };
-    let count = |memo: &asap_types::stages::Memo, keep: fn(&NonASAPOp<_>) -> bool| {
+    let count = |memo: &asap_memo::Memo, keep: fn(&NonASAPOp<_>) -> bool| {
         memo.groups()
             .iter()
             .filter(|group| matches!(&group.expression, asap_types::ir::Operator::NonASAP(op) if keep(op)))
@@ -579,7 +579,7 @@ fn stage0_shares_an_at_start_subtree_only_between_equal_spans() {
 /// An instant `sum_over_time(m[5m] @ start())` (anchored at its evaluation
 /// time T) and the same text as a range query over 600 s (anchored at T −
 /// 600 s), both every 60 s: two roots, and the objective is the plan cost
-/// (#1294).
+/// (ProjectASAP/ASAPPlanner#1294).
 #[test]
 fn an_instant_and_a_range_at_start_query_are_not_shared() {
     let w = over_m(vec![
@@ -599,7 +599,7 @@ fn an_instant_and_a_range_at_start_query_are_not_shared() {
 /// Queries whose anchors resolve to the same time at the same moment still
 /// share one root: two `@ start()` range queries of one span, and two
 /// `@ end()` range queries of different spans (both anchor at the request
-/// end), each pair every 120 s (#1294).
+/// end), each pair every 120 s (ProjectASAP/ASAPPlanner#1294).
 #[test]
 fn equal_anchors_share_one_root() {
     for (name, query, spans) in [
@@ -887,7 +887,7 @@ fn models_without_chains() -> PlanningModels<'static> {
 /// than planned alone, which is what any plan that does not share `m[5m]`
 /// (such as one in a request context of its own) costs. Ingestion-time
 /// chains are excluded: a stored chain answers the plain query more
-/// cheaply than any read of `m` at query time (#1486), and the `@ end()`
+/// cheaply than any read of `m` at query time (ProjectASAP/ASAPPlanner#1486), and the `@ end()`
 /// query cannot read it, so the plan would share nothing.
 #[test]
 fn an_instant_at_end_input_shares_the_evaluation_context() {
@@ -1528,7 +1528,7 @@ fn the_objective_is_the_plan_cost_with_a_streamed_copy_per_reader() {
 /// (`DataPlaneExecution::raw_data_medium`).
 fn raw_data_in_memory(raw_data_bytes_per_row: f64) -> CostInputs {
     let mut settings = CostInputs::default();
-    settings.data_plane_execution.raw_data_medium = asap_types::stages::StorageMedium::Memory;
+    settings.data_plane_execution.raw_data_medium = asap_types::plan::StorageMedium::Memory;
     settings.data_plane_execution.raw_data_bytes_per_row = Some(raw_data_bytes_per_row);
     settings
 }

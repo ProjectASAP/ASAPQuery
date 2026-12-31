@@ -2,7 +2,7 @@
 use super::*;
 use crate::sources::{DataStore, Scan};
 use planner_types::plan::materialized_view::MaterializedView;
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 
 #[derive(Clone)]
 #[cfg_attr(any(test, feature = "test-support"), derive(serde::Serialize))]

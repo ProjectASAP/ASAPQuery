@@ -15,16 +15,19 @@
 // `--search-space-pruning` switches pruning rules as `asap_planner` does
 // (default: every rule on). `--plan-out` writes the selected
 // `PhysicalASAPDAG` as JSON, to compare plans across settings offline.
+//
+// `tools/planner/planner-bench/` generates SQL workloads, runs this binary
+// over them on several hosts and analyzes the results; its README says how.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use asap_cost::CostInputs;
+use asap_memo::SearchSpacePruning;
 use asap_planner::{run_planning_until, PlanSearchSettings, PlanningModels, RunUntil};
 use asap_planner_cli::planning_stages::{lower_sql_roots, sql_catalog};
 use asap_types::deployment_capabilities::DeploymentCapabilities;
-use asap_types::stages::SearchSpacePruning;
 use asap_types::workload::PlanningWorkload;
 use serde_json::json;
 

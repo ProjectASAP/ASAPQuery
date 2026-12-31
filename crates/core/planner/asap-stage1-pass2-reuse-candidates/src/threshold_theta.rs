@@ -35,9 +35,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use asap_memo::{CandidateForMemoGroupId, Memo, MemoGroupId, RootPruneReason};
 use asap_types::deployment_capabilities::DeploymentExclusion;
 use asap_types::ir::Operator;
-use asap_types::stages::{CandidateForMemoGroupId, Memo, MemoGroupId, RootPruneReason};
 use asap_types::summary_type::{HydraParams, SketchParams};
 
 use crate::dead_candidates::dead_candidate_set;

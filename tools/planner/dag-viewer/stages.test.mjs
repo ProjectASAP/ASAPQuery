@@ -3,7 +3,7 @@
 // and the materialized views, over test-fixtures/p90-kll.json (the document
 // asap_planner writes for test-fixtures/p90-workload.json; see
 // memo.test.mjs) and, when asap_planner is built, over the plan it writes for
-// #509 Example 3a (five p99 queries sharing one tumbling-window chain). The
+// ProjectASAP/ASAPPlanner#509 Example 3a (five p99 queries sharing one tumbling-window chain). The
 // elements load into the vendored cytoscape (headless), which refuses
 // duplicate ids and edges to missing nodes. Run from the repository root:
 // `node --test tools/planner/dag-viewer/stages.test.mjs`.

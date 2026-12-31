@@ -4,8 +4,8 @@ use asap_executor::{
     plan::PhysicalDAG,
     runtime::{Limits, OutputStream, RunContext, Scope},
     sources::{DataStore, InMemoryDataStore, MaterializedViewRequest, RawDataRequest},
-    values::{Batch, SchemaRef, Value},
-    Error,
+    values::{SchemaRef, Value},
+    Batch, Error,
 };
 use futures::{executor::block_on, stream, StreamExt};
 use planner_types::ir::operator::{GroupKeys, Source};

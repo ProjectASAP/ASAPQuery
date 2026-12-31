@@ -32,11 +32,9 @@ fn data_plane_with(ingest_threads: usize, shard_delay_ms: u64) -> (Router, Arc<D
     let options = EngineOptions {
         ingest_threads,
         shard_delay_ms,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -259,11 +257,9 @@ async fn samples_sent_twice_count_once() {
             let options = EngineOptions {
                 ingest_threads: shards,
                 precompute_mode,
-                ..common::no_forward_options()
+                ..common::test_options()
             };
-            let state = Arc::new(
-                DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-            );
+            let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
             let app = router(state.clone());
             // No sample after 30 s until the resends: (20, 30] stays open.
             write_seconds(&app, 0..64, 1..=30).await;
@@ -350,7 +346,6 @@ fn clock_data_plane(
     let plan = serde_json::to_string(&plan_workload(&workload, &common::inputs(false)).unwrap().0)
         .unwrap();
     let options = EngineOptions {
-        no_forward: true,
         ingest_threads,
         shard_delay_ms,
         ingestion: IngestionOptions {
@@ -361,8 +356,7 @@ fn clock_data_plane(
         },
         ..EngineOptions::default()
     };
-    let state =
-        Arc::new(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap());
+    let state = Arc::new(DataPlane::install(plan, options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -471,11 +465,9 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
             delay_ms: 2_000,
             per_series: false,
         }],
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     let app = router(state.clone());
     let mut refused = false;
     // A minute of 64 series per request, each closing six windows.
@@ -518,9 +510,15 @@ async fn a_precompute_that_cannot_keep_up_reaches_remote_write() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(refused, "40 requests admitted while the precompute waited");
+    // The slow backlog drains, and its windows are written, before the
+    // view directory is removed.
+    state.engine.stop();
+    assert!(state
+        .engine
+        .wait_stopped(std::time::Duration::from_secs(120)));
     drop(app);
     drop(state);
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A barrier that comes while the coordinator waits for another
@@ -592,11 +590,9 @@ fn idle_data_plane(clock: &WallClock) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         ingest_threads: 2,
         clock: clock.clone(),
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -772,12 +768,7 @@ async fn write_counter(app: &Router, samples: &[(i64, f64)]) {
 async fn a_late_counter_sample_recomputes_its_window_from_the_raw_samples() {
     let data_plane = || {
         let state = Arc::new(
-            DataPlane::with_options(
-                counter_plan_json(),
-                "http://127.0.0.1:1".into(),
-                common::no_forward_options(),
-            )
-            .unwrap(),
+            DataPlane::install(counter_plan_json(), common::test_options(), None).unwrap(),
         );
         (router(state.clone()), state)
     };
@@ -808,11 +799,9 @@ async fn a_late_counter_sample_recomputes_its_window_from_the_raw_samples() {
 fn counter_data_plane(mode: PrecomputeMode) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         precompute_mode: mode,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(counter_plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(counter_plan_json(), options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -860,11 +849,9 @@ async fn a_counter_sample_sent_twice_is_one_sample() {
 async fn a_sample_routed_while_its_window_closes_is_not_lost() {
     let options = EngineOptions {
         ingest_threads: 1,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan_json(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
     state
         .engine
         .set_routing_delay_after_flush(std::time::Duration::from_secs(1));

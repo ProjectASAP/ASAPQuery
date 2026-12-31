@@ -9,8 +9,10 @@ use std::sync::Arc;
 use asap_executor::physical_planner::compile;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_frontend_sql::{lower_sql, SqlCatalog};
+use asap_memo::{Memo, MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalEdge};
 use asap_stage1_pass1_per_computation_candidates::pass1_memo;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::AggIntent;
@@ -19,10 +21,7 @@ use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, Predicate, QueryRoot, ScalarExpr};
 use asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload;
-use asap_types::stages::{
-    Memo, MemoGroupId, PhysicalASAPMemoCandidates, PhysicalCandidate, PhysicalCandidateId,
-    PhysicalEdge,
-};
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::summary_type::{SketchAlgorithm, SummaryInputExpr, SummaryUpdate};
 use asap_types::workload::{
     BatchEntry, DataWorkload, DurationMs, PlanningWorkload, Query, QueryLanguage,
@@ -89,7 +88,7 @@ fn promql(query: &str) -> QueryRoot {
 
 /// Stage 0's memo of the one query `root`, without an accuracy target.
 fn stage0(root: QueryRoot) -> Memo {
-    asap_stage0_memo::memo_of_queries(&[root], &[None], &DataWorkload::default(), &[]).unwrap()
+    Memo::from_queries(&[root], &[None], &DataWorkload::default(), &[]).unwrap()
 }
 
 /// Pass 1's memo of the one query `root`.
@@ -649,9 +648,7 @@ async fn a_multi_measure_aggregates_part_is_the_equal_stage0_group() {
         sql("SELECT src, count(*), sum(bytes) FROM flows GROUP BY src").await,
         sql("SELECT src, count(*) FROM flows GROUP BY src").await,
     ];
-    let stage0 =
-        asap_stage0_memo::memo_of_queries(&roots, &[None, None], &DataWorkload::default(), &[])
-            .unwrap();
+    let stage0 = Memo::from_queries(&roots, &[None, None], &DataWorkload::default(), &[]).unwrap();
     let memo = pass1_memo(stage0, &[]).unwrap();
     let counts = memo
         .groups()

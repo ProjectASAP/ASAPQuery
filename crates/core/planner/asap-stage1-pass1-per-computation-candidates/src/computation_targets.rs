@@ -14,6 +14,7 @@
 //! The input must be a logical memo: a group whose expression is an ASAP
 //! operator is rejected. No cost model and no accuracy target is read.
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::deployment_capabilities::{DeploymentExclusion, SketchReadout};
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::arguments::Source;
@@ -23,7 +24,6 @@ use asap_types::ir::scalar::{resolve_column_ref, ColumnRef};
 use asap_types::ir::schema::{ColumnId, Schema};
 use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator, OperatorResultKind, ScalarExpr};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{
     ExactKind, SketchAlgorithm, SketchStatistic, StatisticKind, SummaryFamily, SummaryInputExpr,
     SummaryUpdate,

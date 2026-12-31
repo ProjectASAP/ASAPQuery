@@ -6,10 +6,10 @@ use asap_executor::operators::{Operator, Reduction};
 use asap_executor::plan::PhysicalDAG;
 use asap_executor::planner::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::values::{Batch, BatchColumn};
 use asap_executor::Error;
+use asap_executor::{Batch, BatchColumn};
 use futures::{executor::block_on, StreamExt};
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::sync::Arc;
 
 /// Run `measures` over `batch`, grouped by `groups`, under `max_bytes`;

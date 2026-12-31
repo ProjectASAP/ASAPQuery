@@ -375,7 +375,7 @@ fn rootless_request_overhead_is_charged() {
 // are over 1 core. Stage 3 checks neither yet: latency (L) and resource
 // budgets are outside the selection MILP, and it refuses cost model 3.
 #[test]
-#[ignore = "Stage 3 checks no latency bound and no cluster capacity (#1316)"]
+#[ignore = "Stage 3 checks no latency bound and no cluster capacity (ProjectASAP/ASAPPlanner#1316)"]
 fn rootless_request_overhead_respects_capacity_and_latency() {
     let mut workload = workload_of(&[("1", 1)], AccuracyTarget::exact());
     let roots = lower_promql_roots(&workload).unwrap();
@@ -503,10 +503,10 @@ fn seeded_small_mixed_workloads_return_validated_plans() {
 /// ingestion time, where it sees every row.
 #[test]
 fn a_query_time_computation_short_of_its_source_rows_is_not_offered() {
+    use asap_memo::PruneReason;
     use asap_types::ir::properties::ExecutionTiming;
     use asap_types::ir::ASAPOp;
     use asap_types::ir::Operator;
-    use asap_types::stages::PruneReason;
     let mut workload = workload_of(&[("sum_over_time(m[1m])", 60_000)], AccuracyTarget::exact());
     // `m` holds 80 rows, ten seconds of its 8 series.
     workload
@@ -526,7 +526,7 @@ fn a_query_time_computation_short_of_its_source_rows_is_not_offered() {
         },
     );
     let physical = run.physical_asap_candidates.as_ref().unwrap();
-    let is_chain = |candidate: &asap_types::stages::PhysicalCandidate| {
+    let is_chain = |candidate: &asap_memo::PhysicalCandidate| {
         matches!(
             physical
                 .logical_candidates
@@ -640,7 +640,7 @@ fn one_source_workload_of(
 /// Whether any candidate was pruned for reading fewer raw rows than its
 /// range.
 fn pruned_for_too_few_rows(run: &PlanningRun) -> bool {
-    use asap_types::stages::PruneReason;
+    use asap_memo::PruneReason;
     run.selection.as_ref().is_ok_and(|(_, selection)| {
         selection.pruned_candidates.iter().any(|pruned| {
             matches!(
@@ -850,7 +850,7 @@ fn a_per_series_aggregate_under_a_build_counts_each_source_row_once() {
 /// ingestion time.
 #[test]
 fn a_long_range_beside_an_offset_one_is_checked_against_the_rows_held() {
-    use asap_types::stages::PruneReason;
+    use asap_memo::PruneReason;
     let workload = one_source_workload_of(
         &[
             ("sum_over_time(m[1h])", 60_000),

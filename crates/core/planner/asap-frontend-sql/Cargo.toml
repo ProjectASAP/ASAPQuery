@@ -7,7 +7,7 @@ edition = "2021"
 # SQL front end: L1 (parse + plan via DataFusion) → L2 relational, then the
 # shared L2→L3 converter — both in asap-types. Pulls DataFusion, plus the
 # independent SQL function-name catalog (asap-sql-function-catalog, issue
-# #225) it consults when lowering an aggregate call — never promql-parser.
+# ProjectASAP/ASAPPlanner#225) it consults when lowering an aggregate call — never promql-parser.
 [dependencies]
 asap-types = { path = "../asap-types" }
 asap-frontend-common = { path = "../asap-frontend-common" }
@@ -24,7 +24,7 @@ datafusion = { version = "54", default-features = false, features = [
     "nested_expressions",
     "recursive_protection",
 ] }
-# `AggIntent::Extension.payload` for ClickHouse's argMax/argMin (issue #232)
+# `AggIntent::Extension.payload` for ClickHouse's argMax/argMin (issue ProjectASAP/ASAPPlanner#232)
 # -- opaque JSON, matching how `asap-types` itself carries it.
 serde_json = "1"
 

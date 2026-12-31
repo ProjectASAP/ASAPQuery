@@ -6,9 +6,9 @@
 //! for the bound row `(h0)`, the state's point count of item `h0`.
 
 use super::*;
-use crate::summary_kernels::state_column_updater::item_text;
+use crate::summaries::state_column_updater::item_text;
 use planner_types::ir::scalar::ColumnRef;
-use planner_types::summary_type::{SketchStatistic, StatisticKind};
+use planner_types::summary_type::{ReadoutValue, SketchStatistic, StatisticKind};
 
 impl Operator {
     /// The per-binding readout of `inner`'s states (one per value of its
@@ -18,7 +18,9 @@ impl Operator {
     /// read at the outer row's `parameter` column: `ItemFrequency` the
     /// count of the row's item, `Rank` the count of values above the row's
     /// threshold (the state's count minus its rank there). The output is
-    /// the outer row, then the estimate.
+    /// the outer row, then the estimate: a count read into a column
+    /// ([`ReadoutValue::count_type`]), made whole as a sketch evaluation's
+    /// is ([`whole_estimate`]).
     pub fn summary_join(
         inner: SchemaRef,
         outer: SchemaRef,
@@ -47,15 +49,11 @@ impl Operator {
         plain(&outer, parameter)?;
         if output.fields.len() != outer.fields.len() + 1
             || output.fields[..outer.fields.len()] != outer.fields[..]
-            || !matches!(
-                output.fields.last().map(|field| &field.dtype),
-                Some(SummaryFamilyType::Plain(
-                    DataType::Float64 | DataType::Int64
-                ))
-            )
+            || output.fields.last().map(|field| &field.dtype)
+                != Some(&SummaryFamilyType::Plain(ReadoutValue::Column.count_type()))
         {
             return Err(invalid(
-                "a per-binding readout outputs its outer row and one number",
+                "a per-binding readout outputs its outer row and one count",
             ));
         }
         Ok(Self {
@@ -108,7 +106,7 @@ pub(in crate::operators) fn execute<'a>(
                     else {
                         unreachable!("validated plain key column")
                     };
-                    crate::values::arrow_columns::decode(
+                    crate::arrow_columns::decode(
                         batch.column(column).as_ref(),
                         dtype,
                         ColumnDepth::BatchColumn,
@@ -143,10 +141,6 @@ pub(in crate::operators) fn execute<'a>(
             }
         }
         let outer_keys = keys(outer, &mut partition_keys.iter().map(|&(o, _)| o))?;
-        let integral = matches!(
-            operator.output.fields.last().map(|field| &field.dtype),
-            Some(SummaryFamilyType::Plain(DataType::Int64))
-        );
         let mut rows = outer.to_rows();
         for (values, key) in rows.iter_mut().zip(outer_keys) {
             let parameter = values[*parameter].clone();
@@ -194,10 +188,11 @@ pub(in crate::operators) fn execute<'a>(
                     }
                 }
             };
-            values.push(match integral {
-                true => Value::Int64(estimate.round() as i64),
-                false => Value::Float64(estimate),
-            });
+            values.push(Value::Int64(whole_estimate(
+                estimate,
+                *query,
+                states.family(),
+            )?));
         }
         let batch = Batch::try_new(operator.output.clone(), rows)?;
         let _reservation = context.reserve(batch.memory_bytes())?;
@@ -213,7 +208,7 @@ mod tests {
     use crate::runtime::{Limits, Scope};
     use crate::summary_kernels::DatasketchesKLLAccumulator;
     use futures::executor::block_on;
-    use planner_types::stages::Lifetime;
+    use planner_types::plan::Lifetime;
     use planner_types::summary_type::SketchAlgorithm;
     use std::sync::Arc;
 
@@ -260,15 +255,21 @@ mod tests {
     /// threshold (`Rank`) in the state of the row's host: each output row's
     /// count, in binding order.
     fn counts_above(states: Batch, bound: Batch) -> Result<Vec<f64>, Error> {
+        join_counts(states, bound, StatisticKind::Rank)
+    }
+
+    /// The per-binding readout `query` of each binding row's parameter
+    /// (column 1) in the state of its host: each output row's count.
+    fn join_counts(states: Batch, bound: Batch, query: StatisticKind) -> Result<Vec<f64>, Error> {
         let inner = states.schema().clone();
         let outer = bound.schema().clone();
         let mut fields = outer.fields.clone();
-        fields.push(SummaryField::plain("n", DataType::Float64, false));
+        fields.push(SummaryField::plain("n", DataType::Int64, false));
         let operator = Operator::summary_join(
             inner.clone(),
             outer.clone(),
             vec![(0, 0)],
-            StatisticKind::Rank,
+            query,
             1,
             Arc::new(Schema::new(fields)),
         )?;
@@ -297,8 +298,8 @@ mod tests {
             let mut counts = Vec::new();
             while let Some(batch) = outputs[0].next().await {
                 counts.extend(batch?.to_rows().into_iter().map(|row| match row.last() {
-                    Some(Value::Float64(count)) => *count,
-                    other => panic!("a Float64 count, got {other:?}"),
+                    Some(Value::Int64(count)) => *count as f64,
+                    other => panic!("an Int64 count, got {other:?}"),
                 }));
             }
             Ok(counts)
@@ -342,6 +343,50 @@ mod tests {
             .unwrap();
             assert_eq!(counts, [5.0], "{ranked_last}");
         }
+    }
+
+    /// A Count-Min's item frequency is made whole as a sketch evaluation's
+    /// is: a fractional one (a weighted Count-Min's 2.5) reads its floor,
+    /// and a negative one is not a count and is refused.
+    #[test]
+    fn an_item_frequency_reads_its_floor_and_a_negative_one_is_refused() {
+        let family = SummaryFamilyType::Sketch(SketchAlgorithm::CountMinSketch);
+        let states = |weight: f64| {
+            let mut cms = crate::summary_kernels::CountMinSketchAccumulator::new(3, 64).unwrap();
+            cms.update("x", weight);
+            let schema = Arc::new(Schema::new(vec![
+                SummaryField::plain("host", DataType::Utf8, false),
+                SummaryField::new("state", family.clone(), false),
+            ]));
+            Batch::try_new(
+                schema,
+                vec![vec![
+                    Value::Utf8("a".into()),
+                    Value::Summary {
+                        family: family.clone(),
+                        state: Arc::new(cms),
+                    },
+                ]],
+            )
+            .unwrap()
+        };
+        let bound = || {
+            let schema = Arc::new(Schema::new(vec![
+                SummaryField::plain("host", DataType::Utf8, false),
+                SummaryField::plain("item", DataType::Utf8, false),
+            ]));
+            Batch::try_new(
+                schema,
+                vec![vec![Value::Utf8("a".into()), Value::Utf8("x".into())]],
+            )
+            .unwrap()
+        };
+        let counts = join_counts(states(2.5), bound(), StatisticKind::ItemFrequency).unwrap();
+        assert_eq!(counts, [2.0]);
+        let error = join_counts(states(-3.0), bound(), StatisticKind::ItemFrequency)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not a count"), "{error}");
     }
 
     /// Two states for one key: which one a binding row reads is ambiguous,

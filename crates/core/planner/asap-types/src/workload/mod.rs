@@ -14,7 +14,9 @@ mod planning;
 mod query;
 
 pub use assumed_data_fact::{AssumedDataFact, DataFactAssumption};
-pub(crate) use data::series_facts;
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub use data::series_facts;
 pub use data::{
     DataArrival, DataWorkload, DistinctSeriesInWindow, LabelSetDistinctValues,
     PrometheusMetricType, Rate, SourceFacts, StreamNorms, ValueMagnitudeRange, ONE_SECOND_MS,

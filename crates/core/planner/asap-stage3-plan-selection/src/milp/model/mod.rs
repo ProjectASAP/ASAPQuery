@@ -1,5 +1,5 @@
 //! Stage 3's selection MILP, named after the formulation
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! sections 3–5).
 //!
 //! | Family | Variables | Constraints |
@@ -24,9 +24,10 @@ use std::time::Instant;
 use good_lp::{constraint, variable, Constraint, Expression, ProblemVariables, Variable};
 
 use asap_cost::{AnswerCache, KeptQueryTimeResults};
+use asap_memo::{PhysicalASAPMemoCandidates, PhysicalEdgeId};
 use asap_types::accuracy::FailureProbabilityBound;
 use asap_types::ir::operator::Source;
-use asap_types::stages::{PhysicalASAPMemoCandidates, PhysicalCandidateId, PhysicalEdgeId};
+use asap_types::plan::PhysicalCandidateId;
 use asap_types::workload::QueryWorkloadEntry;
 
 use super::accuracy::{accuracy_constraints, AccuracyRules, AccuracyVariables, ErrorModel};

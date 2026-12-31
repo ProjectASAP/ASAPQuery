@@ -73,80 +73,80 @@ pub fn asap_executor::expressions::CompiledExpression::compile_over_states(&asap
 pub fn asap_executor::expressions::CompiledExpression::evaluate(&self, &[asap_executor::values::Value]) -> core::result::Result<asap_executor::values::Value, asap_executor::Error>
 pub mod asap_executor::factory
 pub struct asap_executor::factory::CmsAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::CmsAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::new(usize, usize) -> core::result::Result<Self, alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::CmsAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::CmsAccumulatorUpdater
+pub fn asap_executor::factory::CmsAccumulatorUpdater::new(usize, usize) -> core::result::Result<Self, alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::CmsAccumulatorUpdater
+pub fn asap_executor::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub struct asap_executor::factory::DDSketchAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::new(f64) -> Self
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::DDSketchAccumulatorUpdater
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::new(f64) -> Self
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::DDSketchAccumulatorUpdater
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub struct asap_executor::factory::HydraKllAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::new(usize, usize, u16) -> Self
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::HydraKllAccumulatorUpdater
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::new(usize, usize, u16) -> Self
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::HydraKllAccumulatorUpdater
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub struct asap_executor::factory::KllAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::KllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::new(u16) -> Self
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::KllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::KllAccumulatorUpdater
+pub fn asap_executor::factory::KllAccumulatorUpdater::new(u16) -> Self
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::KllAccumulatorUpdater
+pub fn asap_executor::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub struct asap_executor::factory::WeightedFrequencyUpdater
-impl asap_executor::summary_kernels::factory::WeightedFrequencyUpdater
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::new(asap_executor::summary_kernels::weighted_frequency::FrequencyAlgorithm, usize, usize, usize) -> core::result::Result<Self, asap_executor::Error>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::WeightedFrequencyUpdater
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::WeightedFrequencyUpdater
+pub fn asap_executor::factory::WeightedFrequencyUpdater::new(asap_executor::summary_kernels::weighted_frequency::FrequencyAlgorithm, usize, usize, usize) -> core::result::Result<Self, asap_executor::Error>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::WeightedFrequencyUpdater
+pub fn asap_executor::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::reset(&mut self)
+pub fn asap_executor::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub trait asap_executor::factory::AccumulatorUpdater: core::marker::Send
 pub fn asap_executor::factory::AccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
 pub fn asap_executor::factory::AccumulatorUpdater::is_keyed(&self) -> bool
@@ -159,7 +159,67 @@ pub fn asap_executor::factory::AccumulatorUpdater::update_keyed(&mut self, &[all
 pub fn asap_executor::factory::AccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
 pub fn asap_executor::factory::AccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
 pub fn asap_executor::factory::AccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::CmsAccumulatorUpdater
+pub fn asap_executor::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::DDSketchAccumulatorUpdater
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::HydraKllAccumulatorUpdater
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::KllAccumulatorUpdater
+pub fn asap_executor::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::WeightedFrequencyUpdater
+pub fn asap_executor::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::reset(&mut self)
+pub fn asap_executor::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
 pub fn asap_executor::summary_kernels::KmvAccumulator::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
 pub fn asap_executor::summary_kernels::KmvAccumulator::is_keyed(&self) -> bool
 pub fn asap_executor::summary_kernels::KmvAccumulator::memory_usage_bytes(&self) -> usize
@@ -171,68 +231,8 @@ pub fn asap_executor::summary_kernels::KmvAccumulator::update_keyed(&mut self, &
 pub fn asap_executor::summary_kernels::KmvAccumulator::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
 pub fn asap_executor::summary_kernels::KmvAccumulator::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
 pub fn asap_executor::summary_kernels::KmvAccumulator::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::CmsAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::KllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::WeightedFrequencyUpdater
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub fn asap_executor::factory::create_hydra_cms(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>) -> core::result::Result<asap_executor::summary_kernels::HydraCms, alloc::string::String>
-pub fn asap_executor::factory::create_planner_accumulator(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>, &asap_types::summary_type::update::SummaryUpdate) -> core::result::Result<alloc::boxed::Box<dyn asap_executor::summary_kernels::factory::AccumulatorUpdater>, alloc::string::String>
+pub fn asap_executor::factory::create_planner_accumulator(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>, &asap_types::summary_type::update::SummaryUpdate) -> core::result::Result<alloc::boxed::Box<dyn asap_executor::factory::AccumulatorUpdater>, alloc::string::String>
 pub mod asap_executor::operators
 pub enum asap_executor::operators::Expression
 pub asap_executor::operators::Expression::And(alloc::boxed::Box<asap_executor::expressions::Expression>, alloc::boxed::Box<asap_executor::expressions::Expression>)
@@ -312,7 +312,7 @@ pub struct asap_executor::operators::Operator
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::absent(asap_executor::values::SchemaRef, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, asap_executor::values::SchemaRef) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::scalar(asap_executor::values::Value, asap_types::ir::schema::DataType) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::operators::Operator::source(asap_executor::values::SchemaRef, alloc::vec::Vec<asap_executor::values::Batch>) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::operators::Operator::source(asap_executor::values::SchemaRef, alloc::vec::Vec<asap_executor::Batch>) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::union(asap_executor::values::SchemaRef, usize) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::vector_to_scalar(asap_executor::values::SchemaRef, usize) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
@@ -323,10 +323,11 @@ impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::aligned_binary(asap_executor::values::SchemaRef, asap_executor::values::SchemaRef, alloc::vec::Vec<(usize, usize)>, (usize, usize), asap_executor::expressions::binary::BinaryOperator) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::all_groups_summary_build(asap_executor::values::SchemaRef, asap_types::ir::schema::FieldDataType, core::option::Option<asap_types::summary_type::parameters::SketchParams>, usize, asap_executor::operators::RowWeight, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::operators::Operator::evaluation(asap_executor::values::SchemaRef, usize, asap_executor::operators::SummaryEvaluation) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::operators::Operator::exact_evaluation(asap_executor::values::SchemaRef, usize, asap_executor::summary_kernels::exact::ExactEvaluation) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::keyed_evaluation(asap_executor::values::SchemaRef, usize, usize, asap_executor::values::SchemaRef) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::per_group_keyed_summary_build(asap_executor::values::SchemaRef, asap_types::ir::schema::FieldDataType, core::option::Option<asap_types::summary_type::parameters::SketchParams>, alloc::vec::Vec<usize>, asap_executor::operators::RowWeight, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::per_group_summary_build(asap_executor::values::SchemaRef, asap_types::ir::schema::FieldDataType, core::option::Option<asap_types::summary_type::parameters::SketchParams>, usize, core::option::Option<usize>, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::operators::Operator::sketch_evaluation(asap_executor::values::SchemaRef, usize, asap_types::summary_type::statistic::SketchStatistic, asap_types::summary_type::capability::ReadoutValue) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::summary_merge(asap_executor::values::SchemaRef, usize, alloc::vec::Vec<usize>) -> core::result::Result<Self, asap_executor::Error>
 pub fn asap_executor::operators::Operator::with_nan_ranked_last(self, bool) -> Self
 pub fn asap_executor::operators::Operator::with_row_filter(self, asap_executor::expressions::Expression) -> core::result::Result<Self, asap_executor::Error>
@@ -377,18 +378,16 @@ pub fn asap_executor::operators::Operator::summary_join(asap_executor::values::S
 impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::vector_binary(asap_executor::values::SchemaRef, asap_executor::values::SchemaRef, asap_executor::expressions::binary::BinaryOperator, bool) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::operators::Operator
-pub fn asap_executor::operators::Operator::with_whole_distinct_count(self) -> core::result::Result<Self, asap_executor::Error>
-impl asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::with_whole_exact_value(self) -> core::result::Result<Self, asap_executor::Error>
-impl asap_executor::plan::PhysicalOperator<asap_executor::values::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
+impl asap_executor::plan::PhysicalOperator<asap_executor::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::input_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::RunContext, asap_executor::Error>
 pub fn asap_executor::operators::Operator::input_schemas(&self) -> alloc::vec::Vec<asap_executor::values::SchemaRef>
 pub fn asap_executor::operators::Operator::name(&self) -> &str
-pub fn asap_executor::operators::Operator::output_bytes(&self, &asap_executor::values::Batch) -> usize
+pub fn asap_executor::operators::Operator::output_bytes(&self, &asap_executor::Batch) -> usize
 pub fn asap_executor::operators::Operator::output_schema(&self) -> asap_executor::values::SchemaRef
 pub fn asap_executor::operators::Operator::properties(&self, &[asap_executor::plan::PlanProperties]) -> asap_executor::plan::PlanProperties
 pub fn asap_executor::operators::Operator::requires_bounded_input(&self) -> bool
-pub fn asap_executor::operators::Operator::start<'a>(&'a self, alloc::vec::Vec<asap_executor::runtime::Input<'a, asap_executor::values::Batch>>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'a, asap_executor::values::Batch>, asap_executor::Error>
+pub fn asap_executor::operators::Operator::start<'a>(&'a self, alloc::vec::Vec<asap_executor::runtime::Input<'a, asap_executor::Batch>>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'a, asap_executor::Batch>, asap_executor::Error>
 pub fn asap_executor::operators::Operator::validate_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<(), asap_executor::Error>
 pub struct asap_executor::operators::SortKey
 pub asap_executor::operators::SortKey::column: usize
@@ -412,7 +411,7 @@ pub struct asap_executor::physical_planner::CompiledPhysicalDAG
 impl asap_executor::physical_planner::CompiledPhysicalDAG
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::certified_pruning_keys(&self, asap_executor::plan::NodeId) -> core::option::Option<&[(usize, usize)]>
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::from_operators(alloc::collections::btree::map::BTreeMap<asap_executor::plan::NodeId, (alloc::vec::Vec<asap_executor::plan::NodeId>, asap_executor::operators::Operator)>, alloc::vec::Vec<asap_executor::plan::NodeId>) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::physical_planner::CompiledPhysicalDAG::instantiate(&self, alloc::rcs::arc::Arc<dyn asap_executor::sources::DataStore>) -> core::result::Result<asap_executor::plan::PhysicalDAG<'static, asap_executor::values::Batch, asap_executor::values::SchemaRef>, asap_executor::Error>
+pub fn asap_executor::physical_planner::CompiledPhysicalDAG::instantiate(&self, alloc::rcs::arc::Arc<dyn asap_executor::sources::DataStore>) -> core::result::Result<asap_executor::plan::PhysicalDAG<'static, asap_executor::Batch, asap_executor::values::SchemaRef>, asap_executor::Error>
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::output_schema(&self, asap_executor::plan::NodeId) -> core::result::Result<asap_executor::values::SchemaRef, asap_executor::Error>
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::roots(&self) -> &[asap_executor::plan::NodeId]
 pub fn asap_executor::physical_planner::CompiledPhysicalDAG::row_source(&self, asap_executor::plan::NodeId) -> core::option::Option<asap_executor::plan::NodeId>
@@ -433,8 +432,8 @@ pub asap_executor::plan::Emission::Incremental
 pub asap_executor::plan::Emission::Unknown
 pub struct asap_executor::plan::PhysicalDAG<'a, V, S>
 impl<'a, V: 'a, S: core::clone::Clone + core::cmp::PartialEq + core::fmt::Debug + 'a> asap_executor::plan::PhysicalDAG<'a, V, S>
-pub fn asap_executor::plan::PhysicalDAG<'a, V, S>::add(&mut self, asap_executor::plan::NodeId, alloc::vec::Vec<asap_executor::plan::NodeId>, impl asap_executor::plan::PhysicalOperator<V, S> + 'a, asap_types::stages::physical::properties::Lifetime) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::plan::PhysicalDAG<'a, V, S>::add_boxed(&mut self, asap_executor::plan::NodeId, alloc::vec::Vec<asap_executor::plan::NodeId>, alloc::boxed::Box<(dyn asap_executor::plan::PhysicalOperator<V, S> + 'a)>, asap_types::stages::physical::properties::Lifetime) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::plan::PhysicalDAG<'a, V, S>::add(&mut self, asap_executor::plan::NodeId, alloc::vec::Vec<asap_executor::plan::NodeId>, impl asap_executor::plan::PhysicalOperator<V, S> + 'a, asap_types::plan::physical_properties::Lifetime) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::plan::PhysicalDAG<'a, V, S>::add_boxed(&mut self, asap_executor::plan::NodeId, alloc::vec::Vec<asap_executor::plan::NodeId>, alloc::boxed::Box<(dyn asap_executor::plan::PhysicalOperator<V, S> + 'a)>, asap_types::plan::physical_properties::Lifetime) -> core::result::Result<(), asap_executor::Error>
 pub fn asap_executor::plan::PhysicalDAG<'a, V, S>::execute<'r>(&'r self, &[asap_executor::plan::NodeId], asap_executor::runtime::RunContext) -> core::result::Result<alloc::vec::Vec<asap_executor::runtime::Input<'r, V>>, asap_executor::Error> where 'a: 'r
 pub fn asap_executor::plan::PhysicalDAG<'a, V, S>::execute_ingestion<'r>(&'r self, &[asap_executor::plan::NodeId], asap_executor::runtime::RunContext) -> core::result::Result<impl core::future::future::Future<Output = core::result::Result<asap_executor::runtime::IngestionOutputs<V>, asap_executor::Error>> + 'r, asap_executor::Error> where 'a: 'r
 pub fn asap_executor::plan::PhysicalDAG<'a, V, S>::properties(&self, &[asap_executor::plan::NodeId]) -> core::result::Result<alloc::collections::btree::map::BTreeMap<asap_executor::plan::NodeId, asap_executor::plan::PlanProperties>, asap_executor::Error>
@@ -454,15 +453,15 @@ pub fn asap_executor::plan::PhysicalOperator::properties(&self, &[asap_executor:
 pub fn asap_executor::plan::PhysicalOperator::requires_bounded_input(&self) -> bool
 pub fn asap_executor::plan::PhysicalOperator::start<'a>(&'a self, alloc::vec::Vec<asap_executor::runtime::Input<'a, V>>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'a, V>, asap_executor::Error>
 pub fn asap_executor::plan::PhysicalOperator::validate_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<(), asap_executor::Error>
-impl asap_executor::plan::PhysicalOperator<asap_executor::values::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
+impl asap_executor::plan::PhysicalOperator<asap_executor::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
 pub fn asap_executor::operators::Operator::input_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::RunContext, asap_executor::Error>
 pub fn asap_executor::operators::Operator::input_schemas(&self) -> alloc::vec::Vec<asap_executor::values::SchemaRef>
 pub fn asap_executor::operators::Operator::name(&self) -> &str
-pub fn asap_executor::operators::Operator::output_bytes(&self, &asap_executor::values::Batch) -> usize
+pub fn asap_executor::operators::Operator::output_bytes(&self, &asap_executor::Batch) -> usize
 pub fn asap_executor::operators::Operator::output_schema(&self) -> asap_executor::values::SchemaRef
 pub fn asap_executor::operators::Operator::properties(&self, &[asap_executor::plan::PlanProperties]) -> asap_executor::plan::PlanProperties
 pub fn asap_executor::operators::Operator::requires_bounded_input(&self) -> bool
-pub fn asap_executor::operators::Operator::start<'a>(&'a self, alloc::vec::Vec<asap_executor::runtime::Input<'a, asap_executor::values::Batch>>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'a, asap_executor::values::Batch>, asap_executor::Error>
+pub fn asap_executor::operators::Operator::start<'a>(&'a self, alloc::vec::Vec<asap_executor::runtime::Input<'a, asap_executor::Batch>>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'a, asap_executor::Batch>, asap_executor::Error>
 pub fn asap_executor::operators::Operator::validate_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<(), asap_executor::Error>
 pub type asap_executor::plan::NodeId = u64
 pub mod asap_executor::runtime
@@ -511,23 +510,23 @@ pub type asap_executor::runtime::OutputStream<'a, V> = futures_core::stream::Loc
 pub mod asap_executor::sources
 pub struct asap_executor::sources::BoundFreeVariableRelations
 impl asap_executor::sources::BoundFreeVariableRelations
-pub fn asap_executor::sources::BoundFreeVariableRelations::bind(self, asap_types::ir::free_variable::FreeVariableId, alloc::vec::Vec<asap_executor::values::Batch>) -> Self
+pub fn asap_executor::sources::BoundFreeVariableRelations::bind(self, asap_types::ir::free_variable::FreeVariableId, alloc::vec::Vec<asap_executor::Batch>) -> Self
 pub fn asap_executor::sources::BoundFreeVariableRelations::new(alloc::rcs::arc::Arc<dyn asap_executor::sources::DataStore>) -> Self
 impl asap_executor::sources::DataStore for asap_executor::sources::BoundFreeVariableRelations
-pub fn asap_executor::sources::BoundFreeVariableRelations::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::BoundFreeVariableRelations::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::BoundFreeVariableRelations::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::BoundFreeVariableRelations::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::BoundFreeVariableRelations::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::BoundFreeVariableRelations::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
 pub struct asap_executor::sources::InMemoryDataStore
 impl asap_executor::sources::InMemoryDataStore
-pub fn asap_executor::sources::InMemoryDataStore::append_materialized_view(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), alloc::vec::Vec<asap_executor::values::Batch>) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::sources::InMemoryDataStore::append_raw_data(&mut self, &asap_types::ir::operator::arguments::Source, (i64, i64), alloc::vec::Vec<asap_executor::values::Batch>) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::append_materialized_view(&mut self, &asap_types::plan::materialized_view::MaterializedView, (i64, i64), alloc::vec::Vec<asap_executor::Batch>) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::append_raw_data(&mut self, &asap_types::ir::operator::arguments::Source, (i64, i64), alloc::vec::Vec<asap_executor::Batch>) -> core::result::Result<(), asap_executor::Error>
 pub fn asap_executor::sources::InMemoryDataStore::materialized_view_bytes(&self) -> usize
 pub fn asap_executor::sources::InMemoryDataStore::raw_data_bytes(&self) -> usize
 pub fn asap_executor::sources::InMemoryDataStore::with_appended_raw_data(self, asap_types::ir::operator::arguments::Source, asap_executor::values::SchemaRef, core::option::Option<u64>) -> core::result::Result<Self, asap_executor::Error>
 impl asap_executor::sources::DataStore for asap_executor::sources::InMemoryDataStore
-pub fn asap_executor::sources::InMemoryDataStore::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::InMemoryDataStore::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::InMemoryDataStore::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
 pub struct asap_executor::sources::MaterializedViewRequest<'a>
 pub asap_executor::sources::MaterializedViewRequest::schema: &'a asap_executor::values::SchemaRef
 pub asap_executor::sources::MaterializedViewRequest::time_range_ms: (i64, i64)
@@ -536,17 +535,17 @@ pub asap_executor::sources::RawDataRequest::predicates: &'a [asap_types::ir::sca
 pub asap_executor::sources::RawDataRequest::schema: &'a asap_executor::values::SchemaRef
 pub asap_executor::sources::RawDataRequest::time_range_ms: core::option::Option<(i64, i64)>
 pub trait asap_executor::sources::DataStore
-pub fn asap_executor::sources::DataStore::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::DataStore::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::DataStore::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::DataStore::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::DataStore::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::DataStore::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
 impl asap_executor::sources::DataStore for asap_executor::sources::BoundFreeVariableRelations
-pub fn asap_executor::sources::BoundFreeVariableRelations::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::BoundFreeVariableRelations::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::BoundFreeVariableRelations::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::BoundFreeVariableRelations::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::BoundFreeVariableRelations::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::BoundFreeVariableRelations::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
 impl asap_executor::sources::DataStore for asap_executor::sources::InMemoryDataStore
-pub fn asap_executor::sources::InMemoryDataStore::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::InMemoryDataStore::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::sources::InMemoryDataStore::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::values::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::read_free_variable_relation(&self, &asap_types::ir::free_variable::FreeVariableId, &asap_executor::values::SchemaRef, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::read_materialized_view(&self, &asap_types::plan::materialized_view::MaterializedView, &asap_executor::sources::MaterializedViewRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::sources::InMemoryDataStore::read_raw_data(&self, &asap_types::ir::operator::arguments::Source, &asap_executor::sources::RawDataRequest<'_>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'_, asap_executor::Batch>, asap_executor::Error>
 pub mod asap_executor::summary_kernels
 pub mod asap_executor::summary_kernels::count_min_sketch
 pub struct asap_executor::summary_kernels::count_min_sketch::CountMinSketchAccumulator
@@ -628,168 +627,6 @@ pub asap_executor::summary_kernels::exact::ExactEvaluation::counter_readout: cor
 pub asap_executor::summary_kernels::exact::ExactEvaluation::lookback_ms: core::option::Option<i64>
 pub asap_executor::summary_kernels::exact::ExactEvaluation::offset_ms: i64
 pub asap_executor::summary_kernels::exact::ExactEvaluation::statistic: asap_types::summary_type::parameters::ExactKind
-pub mod asap_executor::summary_kernels::factory
-pub struct asap_executor::summary_kernels::factory::CmsAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::CmsAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::new(usize, usize) -> core::result::Result<Self, alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::CmsAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-pub struct asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::new(f64) -> Self
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-pub struct asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::new(usize, usize, u16) -> Self
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-pub struct asap_executor::summary_kernels::factory::KllAccumulatorUpdater
-impl asap_executor::summary_kernels::factory::KllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::new(u16) -> Self
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::KllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-pub struct asap_executor::summary_kernels::factory::WeightedFrequencyUpdater
-impl asap_executor::summary_kernels::factory::WeightedFrequencyUpdater
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::new(asap_executor::summary_kernels::weighted_frequency::FrequencyAlgorithm, usize, usize, usize) -> core::result::Result<Self, asap_executor::Error>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::WeightedFrequencyUpdater
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-pub trait asap_executor::summary_kernels::factory::AccumulatorUpdater: core::marker::Send
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::AccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
-pub fn asap_executor::summary_kernels::KmvAccumulator::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::KmvAccumulator::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::KmvAccumulator::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::KmvAccumulator::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::KmvAccumulator::reset(&mut self)
-pub fn asap_executor::summary_kernels::KmvAccumulator::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::KmvAccumulator::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::KmvAccumulator::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::KmvAccumulator::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::KmvAccumulator::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::KmvAccumulator::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::CmsAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::KllAccumulatorUpdater
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::factory::WeightedFrequencyUpdater
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::reset(&mut self)
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::create_hydra_cms(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>) -> core::result::Result<asap_executor::summary_kernels::HydraCms, alloc::string::String>
-pub fn asap_executor::summary_kernels::factory::create_planner_accumulator(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>, &asap_types::summary_type::update::SummaryUpdate) -> core::result::Result<alloc::boxed::Box<dyn asap_executor::summary_kernels::factory::AccumulatorUpdater>, alloc::string::String>
 pub mod asap_executor::summary_kernels::hll_registers
 pub enum asap_executor::summary_kernels::hll_registers::HllRegisters
 pub asap_executor::summary_kernels::hll_registers::HllRegisters::P10(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP10>)
@@ -807,13 +644,13 @@ pub asap_executor::summary_kernels::hll_registers::HllRegisters::P6(asap_sketchl
 pub asap_executor::summary_kernels::hll_registers::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
 pub asap_executor::summary_kernels::hll_registers::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
 pub asap_executor::summary_kernels::hll_registers::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
-impl asap_executor::summary_kernels::hll_registers::HllRegisters
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::estimate(&self) -> usize
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::merge(&mut self, &Self) -> bool
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::new(u8) -> core::option::Option<Self>
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::registers(&self) -> &[u8]
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
+impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
+pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
+pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::hll_registers::HllRegistersP10
 pub asap_executor::summary_kernels::hll_registers::HllRegistersP10::registers: alloc::boxed::Box<[u8; 1024]>
 impl asap_executor::summary_kernels::hll_registers::HllRegistersP10
@@ -1282,13 +1119,13 @@ pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P6(
 pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
 pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
 pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
-impl asap_executor::summary_kernels::hll_registers::HllRegisters
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::estimate(&self) -> usize
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::merge(&mut self, &Self) -> bool
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::new(u8) -> core::option::Option<Self>
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::registers(&self) -> &[u8]
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
+impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
+pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
+pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegistersP10
 pub asap_executor::summary_kernels::hll_sketch::hll_registers::HllRegistersP10::registers: alloc::boxed::Box<[u8; 1024]>
 impl asap_executor::summary_kernels::hll_registers::HllRegistersP10
@@ -1755,21 +1592,21 @@ pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P6(asap_sketchlib:
 pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
 pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
 pub asap_executor::summary_kernels::hll_sketch::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
-impl asap_executor::summary_kernels::hll_registers::HllRegisters
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::estimate(&self) -> usize
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::merge(&mut self, &Self) -> bool
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::new(u8) -> core::option::Option<Self>
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::registers(&self) -> &[u8]
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
+impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
+pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
+pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::hll_sketch::HllSketchAccumulator
 impl asap_executor::summary_kernels::HllSketchAccumulator
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::clear(&mut self)
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::new(u8) -> core::result::Result<Self, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::precision(&self) -> u8
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::registers(&self) -> &[u8]
-pub fn asap_executor::summary_kernels::HllSketchAccumulator::restore_from_disk(asap_executor::summary_kernels::hll_registers::HllRegisters) -> core::result::Result<Self, asap_executor::KernelError>
-pub fn asap_executor::summary_kernels::HllSketchAccumulator::sketch(&self) -> &asap_executor::summary_kernels::hll_registers::HllRegisters
+pub fn asap_executor::summary_kernels::HllSketchAccumulator::restore_from_disk(asap_executor::summary_kernels::HllRegisters) -> core::result::Result<Self, asap_executor::KernelError>
+pub fn asap_executor::summary_kernels::HllSketchAccumulator::sketch(&self) -> &asap_executor::summary_kernels::HllRegisters
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::update(&mut self, &[u8])
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::update_item(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 impl asap_executor::AggregateCore for asap_executor::summary_kernels::HllSketchAccumulator
@@ -1863,7 +1700,7 @@ pub fn asap_executor::summary_kernels::KmvAccumulator::is_empty(&self) -> bool
 pub fn asap_executor::summary_kernels::KmvAccumulator::merge_with(&self, &dyn asap_executor::AggregateCore) -> core::result::Result<alloc::boxed::Box<dyn asap_executor::AggregateCore>, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::KmvAccumulator::shared_state(&self) -> core::option::Option<(usize, usize)>
 pub fn asap_executor::summary_kernels::KmvAccumulator::shrink_to_fit(&mut self)
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
 pub fn asap_executor::summary_kernels::KmvAccumulator::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
 pub fn asap_executor::summary_kernels::KmvAccumulator::is_keyed(&self) -> bool
 pub fn asap_executor::summary_kernels::KmvAccumulator::memory_usage_bytes(&self) -> usize
@@ -1876,22 +1713,91 @@ pub fn asap_executor::summary_kernels::KmvAccumulator::update_single(&mut self, 
 pub fn asap_executor::summary_kernels::KmvAccumulator::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
 pub fn asap_executor::summary_kernels::KmvAccumulator::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub const asap_executor::summary_kernels::kmv::KMV_MIN_K: u32
-pub mod asap_executor::summary_kernels::state_column_updater
-pub struct asap_executor::summary_kernels::state_column_updater::StateColumnUpdater
-impl asap_executor::summary_kernels::state_column_updater::StateColumnUpdater
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::add_group(&mut self) -> core::result::Result<u32, asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::add_group_with_key(&mut self, &[asap_executor::values::Value]) -> core::result::Result<u32, asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::ensure_groups(&mut self, usize) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::group_count(&self) -> usize
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::memory_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::merge(&mut self, Self) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::new(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::seal(self) -> asap_executor::values::StateColumn
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::update(&mut self, u32, f64, i64) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::update_item(&mut self, u32, &[asap_executor::values::Value], f64) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::with_max_out_of_order_ms(self, u64) -> Self
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::with_nan_ranked_last(self, bool) -> Self
 pub mod asap_executor::summary_kernels::traits
+pub trait asap_executor::summary_kernels::traits::AccumulatorUpdater: core::marker::Send
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::traits::AccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::CmsAccumulatorUpdater
+pub fn asap_executor::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::DDSketchAccumulatorUpdater
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::HydraKllAccumulatorUpdater
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::KllAccumulatorUpdater
+pub fn asap_executor::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::WeightedFrequencyUpdater
+pub fn asap_executor::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::reset(&mut self)
+pub fn asap_executor::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
+pub fn asap_executor::summary_kernels::KmvAccumulator::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::KmvAccumulator::is_keyed(&self) -> bool
+pub fn asap_executor::summary_kernels::KmvAccumulator::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::summary_kernels::KmvAccumulator::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::reset(&mut self)
+pub fn asap_executor::summary_kernels::KmvAccumulator::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::KmvAccumulator::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::KmvAccumulator::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub trait asap_executor::summary_kernels::traits::AggregateCore: core::marker::Send + core::marker::Sync
 pub fn asap_executor::summary_kernels::traits::AggregateCore::approx_memory_bytes(&self) -> usize
 pub fn asap_executor::summary_kernels::traits::AggregateCore::as_any(&self) -> &dyn core::any::Any
@@ -2085,13 +1991,13 @@ pub asap_executor::summary_kernels::HllRegisters::P6(asap_sketchlib::sketches::h
 pub asap_executor::summary_kernels::HllRegisters::P7(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP7>)
 pub asap_executor::summary_kernels::HllRegisters::P8(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP8>)
 pub asap_executor::summary_kernels::HllRegisters::P9(asap_sketchlib::sketches::hll::HyperLogLogImpl<asap_sketchlib::sketches::hll::Classic, asap_executor::summary_kernels::hll_registers::HllRegistersP9>)
-impl asap_executor::summary_kernels::hll_registers::HllRegisters
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::estimate(&self) -> usize
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::merge(&mut self, &Self) -> bool
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::new(u8) -> core::option::Option<Self>
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::precision(&self) -> u8
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::registers(&self) -> &[u8]
-pub fn asap_executor::summary_kernels::hll_registers::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
+impl asap_executor::summary_kernels::HllRegisters
+pub fn asap_executor::summary_kernels::HllRegisters::estimate(&self) -> usize
+pub fn asap_executor::summary_kernels::HllRegisters::merge(&mut self, &Self) -> bool
+pub fn asap_executor::summary_kernels::HllRegisters::new(u8) -> core::option::Option<Self>
+pub fn asap_executor::summary_kernels::HllRegisters::precision(&self) -> u8
+pub fn asap_executor::summary_kernels::HllRegisters::registers(&self) -> &[u8]
+pub fn asap_executor::summary_kernels::HllRegisters::update(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 pub struct asap_executor::summary_kernels::CountMinSketchAccumulator
 impl asap_executor::summary_kernels::CountMinSketchAccumulator
 pub fn asap_executor::summary_kernels::CountMinSketchAccumulator::new(usize, usize) -> core::result::Result<Self, asap_executor::KernelError>
@@ -2149,8 +2055,8 @@ pub fn asap_executor::summary_kernels::HllSketchAccumulator::clear(&mut self)
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::new(u8) -> core::result::Result<Self, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::precision(&self) -> u8
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::registers(&self) -> &[u8]
-pub fn asap_executor::summary_kernels::HllSketchAccumulator::restore_from_disk(asap_executor::summary_kernels::hll_registers::HllRegisters) -> core::result::Result<Self, asap_executor::KernelError>
-pub fn asap_executor::summary_kernels::HllSketchAccumulator::sketch(&self) -> &asap_executor::summary_kernels::hll_registers::HllRegisters
+pub fn asap_executor::summary_kernels::HllSketchAccumulator::restore_from_disk(asap_executor::summary_kernels::HllRegisters) -> core::result::Result<Self, asap_executor::KernelError>
+pub fn asap_executor::summary_kernels::HllSketchAccumulator::sketch(&self) -> &asap_executor::summary_kernels::HllRegisters
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::update(&mut self, &[u8])
 pub fn asap_executor::summary_kernels::HllSketchAccumulator::update_item(&mut self, &asap_sketchlib::common::input::DataInput<'_>)
 impl asap_executor::AggregateCore for asap_executor::summary_kernels::HllSketchAccumulator
@@ -2239,7 +2145,7 @@ pub fn asap_executor::summary_kernels::KmvAccumulator::is_empty(&self) -> bool
 pub fn asap_executor::summary_kernels::KmvAccumulator::merge_with(&self, &dyn asap_executor::AggregateCore) -> core::result::Result<alloc::boxed::Box<dyn asap_executor::AggregateCore>, asap_executor::KernelError>
 pub fn asap_executor::summary_kernels::KmvAccumulator::shared_state(&self) -> core::option::Option<(usize, usize)>
 pub fn asap_executor::summary_kernels::KmvAccumulator::shrink_to_fit(&mut self)
-impl asap_executor::summary_kernels::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
 pub fn asap_executor::summary_kernels::KmvAccumulator::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
 pub fn asap_executor::summary_kernels::KmvAccumulator::is_keyed(&self) -> bool
 pub fn asap_executor::summary_kernels::KmvAccumulator::memory_usage_bytes(&self) -> usize
@@ -2254,6 +2160,90 @@ pub fn asap_executor::summary_kernels::KmvAccumulator::validate_single_input(&se
 pub const asap_executor::summary_kernels::HLL_PRECISIONS: core::ops::range::RangeInclusive<u8>
 pub const asap_executor::summary_kernels::KMV_MIN_K: u32
 pub mod asap_executor::traits
+pub trait asap_executor::traits::AccumulatorUpdater: core::marker::Send
+pub fn asap_executor::traits::AccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::traits::AccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::traits::AccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::traits::AccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::traits::AccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::traits::AccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::traits::AccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::traits::AccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::traits::AccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::traits::AccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::traits::AccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::CmsAccumulatorUpdater
+pub fn asap_executor::factory::CmsAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::CmsAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::CmsAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::CmsAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::CmsAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::DDSketchAccumulatorUpdater
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::DDSketchAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::HydraKllAccumulatorUpdater
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::HydraKllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::KllAccumulatorUpdater
+pub fn asap_executor::factory::KllAccumulatorUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::KllAccumulatorUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::KllAccumulatorUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::reset(&mut self)
+pub fn asap_executor::factory::KllAccumulatorUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::KllAccumulatorUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::factory::WeightedFrequencyUpdater
+pub fn asap_executor::factory::WeightedFrequencyUpdater::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::is_keyed(&self) -> bool
+pub fn asap_executor::factory::WeightedFrequencyUpdater::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::factory::WeightedFrequencyUpdater::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::reset(&mut self)
+pub fn asap_executor::factory::WeightedFrequencyUpdater::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::factory::WeightedFrequencyUpdater::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
+impl asap_executor::factory::AccumulatorUpdater for asap_executor::summary_kernels::KmvAccumulator
+pub fn asap_executor::summary_kernels::KmvAccumulator::into_accumulator(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::KmvAccumulator::is_keyed(&self) -> bool
+pub fn asap_executor::summary_kernels::KmvAccumulator::memory_usage_bytes(&self) -> usize
+pub fn asap_executor::summary_kernels::KmvAccumulator::merge_accumulator(&mut self, &dyn asap_executor::AggregateCore) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::reset(&mut self)
+pub fn asap_executor::summary_kernels::KmvAccumulator::snapshot_accumulator(&self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::KmvAccumulator::take_accumulator(&mut self) -> alloc::boxed::Box<dyn asap_executor::AggregateCore>
+pub fn asap_executor::summary_kernels::KmvAccumulator::update_keyed(&mut self, &[alloc::string::String], f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::update_single(&mut self, f64, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::update_value(&mut self, &asap_executor::values::Value, i64) -> core::result::Result<(), alloc::string::String>
+pub fn asap_executor::summary_kernels::KmvAccumulator::validate_single_input(&self, f64) -> core::result::Result<(), alloc::string::String>
 pub trait asap_executor::traits::AggregateCore: core::marker::Send + core::marker::Sync
 pub fn asap_executor::traits::AggregateCore::approx_memory_bytes(&self) -> usize
 pub fn asap_executor::traits::AggregateCore::as_any(&self) -> &dyn core::any::Any
@@ -2376,11 +2366,6 @@ pub fn asap_executor::summary_kernels::weighted_frequency::WeightedFrequency::sh
 pub fn asap_executor::summary_kernels::weighted_frequency::WeightedFrequency::shrink_to_fit(&mut self)
 pub type asap_executor::traits::KernelError = alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
 pub mod asap_executor::values
-pub enum asap_executor::values::BatchColumn
-pub asap_executor::values::BatchColumn::Plain(arrow_array::array::ArrayRef)
-pub asap_executor::values::BatchColumn::States
-pub asap_executor::values::BatchColumn::States::indices: arrow_array::array::primitive_array::UInt32Array
-pub asap_executor::values::BatchColumn::States::states: alloc::rcs::arc::Arc<asap_executor::values::StateColumn>
 pub enum asap_executor::values::Value
 pub asap_executor::values::Value::Bool(bool)
 pub asap_executor::values::Value::Date(i32)
@@ -2406,42 +2391,12 @@ pub fn asap_executor::values::Value::key(&self) -> core::result::Result<alloc::v
 pub fn asap_executor::values::Value::matches(&self, &asap_types::ir::schema::DataType, bool) -> bool
 impl core::fmt::Debug for asap_executor::values::Value
 pub fn asap_executor::values::Value::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct asap_executor::values::Batch
-impl asap_executor::values::Batch
-pub fn asap_executor::values::Batch::column(&self, usize) -> &arrow_array::array::ArrayRef
-pub fn asap_executor::values::Batch::memory_bytes(&self) -> usize
-pub fn asap_executor::values::Batch::num_rows(&self) -> usize
-pub fn asap_executor::values::Batch::record_batch(&self) -> &arrow_array::record_batch::RecordBatch
-pub fn asap_executor::values::Batch::schema(&self) -> &asap_executor::values::SchemaRef
-pub fn asap_executor::values::Batch::state_column(&self, usize) -> core::option::Option<&alloc::rcs::arc::Arc<asap_executor::values::StateColumn>>
-pub fn asap_executor::values::Batch::stored_bytes(&self) -> usize
-pub fn asap_executor::values::Batch::to_rows(&self) -> alloc::vec::Vec<alloc::vec::Vec<asap_executor::values::Value>>
-pub fn asap_executor::values::Batch::try_from_columns(asap_executor::values::SchemaRef, alloc::vec::Vec<asap_executor::values::BatchColumn>) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::values::Batch::try_new(asap_executor::values::SchemaRef, alloc::vec::Vec<alloc::vec::Vec<asap_executor::values::Value>>) -> core::result::Result<Self, asap_executor::Error>
-impl asap_executor::plan::PhysicalOperator<asap_executor::values::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
-pub fn asap_executor::operators::Operator::input_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::RunContext, asap_executor::Error>
-pub fn asap_executor::operators::Operator::input_schemas(&self) -> alloc::vec::Vec<asap_executor::values::SchemaRef>
-pub fn asap_executor::operators::Operator::name(&self) -> &str
-pub fn asap_executor::operators::Operator::output_bytes(&self, &asap_executor::values::Batch) -> usize
-pub fn asap_executor::operators::Operator::output_schema(&self) -> asap_executor::values::SchemaRef
-pub fn asap_executor::operators::Operator::properties(&self, &[asap_executor::plan::PlanProperties]) -> asap_executor::plan::PlanProperties
-pub fn asap_executor::operators::Operator::requires_bounded_input(&self) -> bool
-pub fn asap_executor::operators::Operator::start<'a>(&'a self, alloc::vec::Vec<asap_executor::runtime::Input<'a, asap_executor::values::Batch>>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'a, asap_executor::values::Batch>, asap_executor::Error>
-pub fn asap_executor::operators::Operator::validate_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<(), asap_executor::Error>
-impl core::fmt::Debug for asap_executor::values::Batch
-pub fn asap_executor::values::Batch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct asap_executor::values::StateColumn
-impl asap_executor::values::StateColumn
-pub fn asap_executor::values::StateColumn::from_views(asap_types::ir::schema::FieldDataType, arrow_buffer::buffer::immutable::Buffer, arrow_buffer::buffer::scalar::ScalarBuffer<u32>) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::values::StateColumn::is_empty(&self) -> bool
-pub fn asap_executor::values::StateColumn::len(&self) -> usize
-pub fn asap_executor::values::StateColumn::state(&self, usize) -> alloc::rcs::arc::Arc<dyn asap_executor::AggregateCore>
-pub fn asap_executor::values::StateColumn::state_memory_bytes(&self) -> usize
-pub fn asap_executor::values::StateColumn::view_bytes(&self, usize) -> core::option::Option<alloc::borrow::Cow<'_, [u8]>>
-impl core::fmt::Debug for asap_executor::values::StateColumn
-pub fn asap_executor::values::StateColumn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn asap_executor::values::family_has_view_layout(&asap_types::ir::schema::FieldDataType) -> bool
 pub type asap_executor::values::SchemaRef = alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>
+pub enum asap_executor::BatchColumn
+pub asap_executor::BatchColumn::Plain(arrow_array::array::ArrayRef)
+pub asap_executor::BatchColumn::States
+pub asap_executor::BatchColumn::States::indices: arrow_array::array::primitive_array::UInt32Array
+pub asap_executor::BatchColumn::States::states: alloc::rcs::arc::Arc<asap_executor::StateColumn>
 pub enum asap_executor::Error
 pub asap_executor::Error::AtNode
 pub asap_executor::Error::AtNode::node: asap_executor::plan::NodeId
@@ -2451,20 +2406,54 @@ pub asap_executor::Error::Cancelled
 pub asap_executor::Error::Invalid(alloc::string::String)
 pub asap_executor::Error::MemoryLimit
 pub asap_executor::Error::Operator(alloc::string::String)
+pub struct asap_executor::Batch
+impl asap_executor::Batch
+pub fn asap_executor::Batch::column(&self, usize) -> &arrow_array::array::ArrayRef
+pub fn asap_executor::Batch::memory_bytes(&self) -> usize
+pub fn asap_executor::Batch::num_rows(&self) -> usize
+pub fn asap_executor::Batch::record_batch(&self) -> &arrow_array::record_batch::RecordBatch
+pub fn asap_executor::Batch::schema(&self) -> &asap_executor::values::SchemaRef
+pub fn asap_executor::Batch::state_column(&self, usize) -> core::option::Option<&alloc::rcs::arc::Arc<asap_executor::StateColumn>>
+pub fn asap_executor::Batch::stored_bytes(&self) -> usize
+pub fn asap_executor::Batch::to_rows(&self) -> alloc::vec::Vec<alloc::vec::Vec<asap_executor::values::Value>>
+pub fn asap_executor::Batch::try_from_columns(asap_executor::values::SchemaRef, alloc::vec::Vec<asap_executor::BatchColumn>) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::Batch::try_new(asap_executor::values::SchemaRef, alloc::vec::Vec<alloc::vec::Vec<asap_executor::values::Value>>) -> core::result::Result<Self, asap_executor::Error>
+impl asap_executor::plan::PhysicalOperator<asap_executor::Batch, alloc::rcs::arc::Arc<asap_types::ir::schema::Schema>> for asap_executor::operators::Operator
+pub fn asap_executor::operators::Operator::input_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::RunContext, asap_executor::Error>
+pub fn asap_executor::operators::Operator::input_schemas(&self) -> alloc::vec::Vec<asap_executor::values::SchemaRef>
+pub fn asap_executor::operators::Operator::name(&self) -> &str
+pub fn asap_executor::operators::Operator::output_bytes(&self, &asap_executor::Batch) -> usize
+pub fn asap_executor::operators::Operator::output_schema(&self) -> asap_executor::values::SchemaRef
+pub fn asap_executor::operators::Operator::properties(&self, &[asap_executor::plan::PlanProperties]) -> asap_executor::plan::PlanProperties
+pub fn asap_executor::operators::Operator::requires_bounded_input(&self) -> bool
+pub fn asap_executor::operators::Operator::start<'a>(&'a self, alloc::vec::Vec<asap_executor::runtime::Input<'a, asap_executor::Batch>>, asap_executor::runtime::RunContext) -> core::result::Result<asap_executor::runtime::OutputStream<'a, asap_executor::Batch>, asap_executor::Error>
+pub fn asap_executor::operators::Operator::validate_context(&self, &asap_executor::runtime::RunContext) -> core::result::Result<(), asap_executor::Error>
+impl core::fmt::Debug for asap_executor::Batch
+pub fn asap_executor::Batch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct asap_executor::StateColumn
+impl asap_executor::StateColumn
+pub fn asap_executor::StateColumn::from_views(asap_types::ir::schema::FieldDataType, arrow_buffer::buffer::immutable::Buffer, arrow_buffer::buffer::scalar::ScalarBuffer<u32>) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::StateColumn::is_empty(&self) -> bool
+pub fn asap_executor::StateColumn::len(&self) -> usize
+pub fn asap_executor::StateColumn::state(&self, usize) -> alloc::rcs::arc::Arc<dyn asap_executor::AggregateCore>
+pub fn asap_executor::StateColumn::state_memory_bytes(&self) -> usize
+pub fn asap_executor::StateColumn::view_bytes(&self, usize) -> core::option::Option<alloc::borrow::Cow<'_, [u8]>>
+impl core::fmt::Debug for asap_executor::StateColumn
+pub fn asap_executor::StateColumn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct asap_executor::StateColumnUpdater
-impl asap_executor::summary_kernels::state_column_updater::StateColumnUpdater
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::add_group(&mut self) -> core::result::Result<u32, asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::add_group_with_key(&mut self, &[asap_executor::values::Value]) -> core::result::Result<u32, asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::ensure_groups(&mut self, usize) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::group_count(&self) -> usize
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::memory_bytes(&self) -> usize
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::merge(&mut self, Self) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::new(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>) -> core::result::Result<Self, asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::seal(self) -> asap_executor::values::StateColumn
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::update(&mut self, u32, f64, i64) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::update_item(&mut self, u32, &[asap_executor::values::Value], f64) -> core::result::Result<(), asap_executor::Error>
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::with_max_out_of_order_ms(self, u64) -> Self
-pub fn asap_executor::summary_kernels::state_column_updater::StateColumnUpdater::with_nan_ranked_last(self, bool) -> Self
+impl asap_executor::StateColumnUpdater
+pub fn asap_executor::StateColumnUpdater::add_group(&mut self) -> core::result::Result<u32, asap_executor::Error>
+pub fn asap_executor::StateColumnUpdater::add_group_with_key(&mut self, &[asap_executor::values::Value]) -> core::result::Result<u32, asap_executor::Error>
+pub fn asap_executor::StateColumnUpdater::ensure_groups(&mut self, usize) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::StateColumnUpdater::group_count(&self) -> usize
+pub fn asap_executor::StateColumnUpdater::memory_bytes(&self) -> usize
+pub fn asap_executor::StateColumnUpdater::merge(&mut self, Self) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::StateColumnUpdater::new(&asap_types::ir::schema::FieldDataType, core::option::Option<&asap_types::summary_type::parameters::SketchParams>) -> core::result::Result<Self, asap_executor::Error>
+pub fn asap_executor::StateColumnUpdater::seal(self) -> asap_executor::StateColumn
+pub fn asap_executor::StateColumnUpdater::update(&mut self, u32, f64, i64) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::StateColumnUpdater::update_item(&mut self, u32, &[asap_executor::values::Value], f64) -> core::result::Result<(), asap_executor::Error>
+pub fn asap_executor::StateColumnUpdater::with_max_out_of_order_ms(self, u64) -> Self
+pub fn asap_executor::StateColumnUpdater::with_nan_ranked_last(self, bool) -> Self
 pub trait asap_executor::AggregateCore: core::marker::Send + core::marker::Sync
 pub fn asap_executor::AggregateCore::approx_memory_bytes(&self) -> usize
 pub fn asap_executor::AggregateCore::as_any(&self) -> &dyn core::any::Any
@@ -2585,5 +2574,6 @@ pub fn asap_executor::summary_kernels::weighted_frequency::WeightedFrequency::is
 pub fn asap_executor::summary_kernels::weighted_frequency::WeightedFrequency::merge_with(&self, &dyn asap_executor::AggregateCore) -> core::result::Result<alloc::boxed::Box<dyn asap_executor::AggregateCore>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn asap_executor::summary_kernels::weighted_frequency::WeightedFrequency::shared_state(&self) -> core::option::Option<(usize, usize)>
 pub fn asap_executor::summary_kernels::weighted_frequency::WeightedFrequency::shrink_to_fit(&mut self)
+pub fn asap_executor::family_has_view_layout(&asap_types::ir::schema::FieldDataType) -> bool
 pub fn asap_executor::supported_summary_families() -> alloc::vec::Vec<asap_types::summary_type::capability::SupportedSummary>
 pub type asap_executor::KernelError = alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>

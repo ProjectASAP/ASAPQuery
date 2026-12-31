@@ -5,7 +5,8 @@
 use asap_executor::physical_planner::{compile, promql_rows};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use planner_types::ir::Slot;
 
 use planner_types::ir::operator::{Source, TimeShift};

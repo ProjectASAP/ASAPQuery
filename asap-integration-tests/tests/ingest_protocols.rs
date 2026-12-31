@@ -107,10 +107,10 @@ fn otlp_request() -> ExportMetricsServiceRequest {
 
 fn data_plane() -> (Arc<DataPlane>, Router) {
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             common::one_query_plan_json(QUERY, SERIES, json!({})),
-            "http://127.0.0.1:1".into(),
-            common::no_forward_options(),
+            common::test_options(),
+            None,
         )
         .unwrap(),
     );
@@ -607,11 +607,11 @@ async fn otlp_resource_attributes_give_job_and_instance() {
 }
 
 /// A raw-only data plane (no collector-views file) given
-/// `--otlp-promote-resource-attributes deployment.environment` labels each
+/// `promote_resource_attributes: [deployment.environment]` labels each
 /// series of a resource with it, as Prometheus' `promote_resource_attributes`
 /// does: the planned query sums by it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
+async fn a_raw_only_data_plane_promotes_the_settings_resource_attributes() {
     let query = "sum by (deployment_environment) (sum_over_time(data[1m]))";
     let mut request = otlp_request();
     request.resource_metrics[0].resource = Some(Resource {
@@ -622,12 +622,12 @@ async fn a_raw_only_data_plane_promotes_the_flags_resource_attributes() {
         ..Default::default()
     });
     let options =
-        asap_ingest_otlp::LabelOptions::from_flag(&[" deployment.environment ".to_string()]);
+        asap_ingest_otlp::LabelOptions::from_setting(&[" deployment.environment ".to_string()]);
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             common::one_query_plan_json(query, SERIES, json!({})),
-            "http://127.0.0.1:1".into(),
-            common::no_forward_options(),
+            common::test_options(),
+            None,
         )
         .unwrap()
         .with_otlp_label_options(options),
@@ -761,10 +761,10 @@ async fn otlp_over_grpc_ingests_what_otlp_over_http_ingests() {
 /// gzip bomb) is refused while it is gunzipped, and ingests nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn otlp_over_grpc_limits_message_sizes() {
-    let mut state = DataPlane::with_options(
+    let mut state = DataPlane::install(
         common::one_query_plan_json(QUERY, SERIES, json!({})),
-        "http://127.0.0.1:1".into(),
-        common::no_forward_options(),
+        common::test_options(),
+        None,
     )
     .unwrap();
     state.limits.max_compressed_bytes = 64 * 1024;

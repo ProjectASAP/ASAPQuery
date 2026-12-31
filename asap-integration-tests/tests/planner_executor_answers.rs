@@ -8,7 +8,7 @@
 //! gauge declared non-negative.
 //!
 //! Each test plans with the backend's control plane, installs the plan with
-//! `--no-forward` (every answer computed from the plan), writes the samples
+//! no existing database (every answer computed from the plan), writes the samples
 //! by Remote Write, closes the panes with the event-time barrier, and
 //! checks the answers against the exact ones, as the Planner's own runtime
 //! tests do.
@@ -58,23 +58,15 @@ fn plan_without_raw_samples(
         .0
 }
 
-/// A data plane running `plan` with `--no-forward`, its windows refreshed
+/// A data plane running `plan` without an existing database, its windows refreshed
 /// from `points` written by Remote Write, one request per second, and
 /// closed by the barrier at `EVALUATION_MS`.
 async fn run(plan: &InstallablePlan, points: &[Point]) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
-        no_forward: true,
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            // Never asked: nothing is forwarded and no raw sample is read.
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     write_points(&app, &state, points).await;
     common::barrier(&app, EVALUATION_MS).await;
@@ -250,10 +242,11 @@ fn data_samples(
 }
 
 /// PromQL's `quantile_over_time(q, ...)` of `window`: linear interpolation
-/// at rank `q × (n − 1)`.
+/// at rank `q × (n − 1)`, NaN ranked below every number as Prometheus
+/// sorts it (`f64::total_cmp` alone ranks a positive NaN above them).
 fn interpolated_quantile(q: f64, window: &[f64]) -> f64 {
     let mut sorted = window.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_by(|a, b| b.is_nan().cmp(&a.is_nan()).then(a.total_cmp(b)));
     let rank = q * (sorted.len() - 1) as f64;
     let (low, high) = (rank.floor() as usize, rank.ceil() as usize);
     sorted[low] + (sorted[high] - sorted[low]) * (rank - low as f64)
@@ -395,6 +388,68 @@ async fn ddsketch_quantiles_interpolate_between_samples() {
         assert!(
             (value - exact).abs() <= 0.05 * exact,
             "{labels:?}: {value} vs exact {exact}"
+        );
+    }
+}
+
+/// One NaN sample (a summary quantile with no observations exports NaN)
+/// fails neither its window nor any other series: with series 0's window
+/// holding one NaN among its thousand samples, every group's average of
+/// per-series medians under a plan of KLL windows is within 0.05 of
+/// Prometheus' answer, NaN ranked below every number.
+#[tokio::test]
+async fn a_nan_sample_fails_no_quantile_sketch_window() {
+    use asap_executor::planner::summary_type::{SketchAlgorithm, StatisticKind, SupportedSummary};
+    let q = 0.5;
+    let query = format!("avg by (region, service, job) (quantile_over_time({q}, data[100s]))");
+    // Only KLL offered for quantiles, which has no accuracy guarantee
+    // here without raw samples: its own rank error bounds the answer.
+    let mut inputs = common::inputs(false);
+    inputs.ignore_accuracy_guarantees = true;
+    inputs.deployment_capabilities.supported_summaries = Some(vec![SupportedSummary {
+        summary_type: SketchAlgorithm::KLL,
+        readouts: vec![StatisticKind::Quantile],
+    }]);
+    let plan = plan_workload(&quantile_workload("avg", q, true), &inputs)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0;
+    assert!(
+        !plan.materialized_views().unwrap().is_empty(),
+        "tumbling windows kept at ingestion"
+    );
+    let (points, windows) = data_samples(8, 1_100, 100, |s, step| {
+        if s == 0 && step == 600 {
+            f64::NAN
+        } else {
+            (s + 1) as f64 * step as f64
+        }
+    });
+    assert_eq!(
+        windows
+            .values()
+            .flatten()
+            .flatten()
+            .filter(|v| v.is_nan())
+            .count(),
+        1
+    );
+    let (app, _) = run(&plan, &points).await;
+    let answers = answer(&app, &query).await;
+    assert_eq!(answers.len(), windows.len(), "{q}: {answers:?}");
+    for (labels, value) in &answers {
+        let key = (
+            labels["region"].clone(),
+            labels["service"].clone(),
+            labels["job"].clone(),
+        );
+        let quantiles: Vec<f64> = windows[&key]
+            .iter()
+            .map(|window| interpolated_quantile(q, window))
+            .collect();
+        let exact = average(&quantiles);
+        assert!(
+            (value - exact).abs() <= 0.05 * exact.abs(),
+            "{labels:?}: {value} vs Prometheus {exact}"
         );
     }
 }

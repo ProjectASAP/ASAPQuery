@@ -257,9 +257,9 @@ pub(super) fn execute<'a>(
         let rows = out_values.len();
         let mut arrays = Vec::new();
         if !left_scalar || !right_scalar {
-            arrays.push(crate::values::arrow_columns::encode(
+            arrays.push(crate::arrow_columns::encode(
                 op.output.fields[0].plain_dtype().expect("plain"),
-                crate::values::arrow_columns::ColumnDepth::BatchColumn,
+                crate::arrow_columns::ColumnDepth::BatchColumn,
                 &out_labels.iter().collect::<Vec<_>>(),
             )?);
         }

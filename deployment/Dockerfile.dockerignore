@@ -6,6 +6,7 @@
 # workspace source file.
 /target
 .git
+.agent/worktrees
 .worktrees
 eval
 deployment

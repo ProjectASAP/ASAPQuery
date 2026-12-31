@@ -18,6 +18,7 @@ pub use asap_planner::ExceededLatencyTarget
 pub use asap_planner::ExclusionSource
 pub use asap_planner::ExecutionTiming
 pub use asap_planner::FinalResultsCache
+pub use asap_planner::FreeVariableServing
 pub use asap_planner::INSTALLABLE_PLAN_WIRE_VERSION
 pub use asap_planner::IngestParallelism
 pub use asap_planner::IngestTask
@@ -54,6 +55,7 @@ pub use asap_planner::RejectionCause
 pub use asap_planner::ResourceSpeed
 pub use asap_planner::ResourceUnitCost
 pub use asap_planner::RoleThreads
+pub use asap_planner::SearchSpacePruning
 pub use asap_planner::Selection
 pub use asap_planner::SelectionBox
 pub use asap_planner::SketchAlgorithm
@@ -207,19 +209,19 @@ impl asap_planner::PlanOutput
 pub fn asap_planner::PlanOutput::new(asap_types::plan::physical_asap_dag::PhysicalASAPDAG) -> Self
 pub struct asap_planner::PlanSearchSettings
 pub asap_planner::PlanSearchSettings::inspect: bool
-pub asap_planner::PlanSearchSettings::search_space_pruning: asap_types::stages::search_space_pruning::SearchSpacePruning
+pub asap_planner::PlanSearchSettings::search_space_pruning: asap_memo::search_space_pruning::SearchSpacePruning
 #[non_exhaustive] pub struct asap_planner::PlanningModels<'a>
 pub asap_planner::PlanningModels::cost_inputs: &'a asap_cost::model::CostInputs
 pub asap_planner::PlanningModels::deployment_capabilities: &'a asap_types::deployment_capabilities::DeploymentCapabilities
 pub asap_planner::PlanningModels::evidence: &'a dyn asap_accuracy::evidence::AccuracyEvidence
-pub asap_planner::PlanningModels::free_variable_serving: asap_types::stages::free_variable_serving::FreeVariableServing
+pub asap_planner::PlanningModels::free_variable_serving: asap_memo::free_variable_serving::FreeVariableServing
 pub asap_planner::PlanningModels::ignore_accuracy_guarantees: bool
 impl<'a> asap_planner::PlanningModels<'a>
 pub fn asap_planner::PlanningModels<'a>::builtin() -> asap_planner::PlanningModels<'static>
 pub fn asap_planner::PlanningModels<'a>::new(&'a dyn asap_accuracy::evidence::AccuracyEvidence) -> Self
 pub fn asap_planner::PlanningModels<'a>::with_cost_inputs(self, &'a asap_cost::model::CostInputs) -> Self
 pub fn asap_planner::PlanningModels<'a>::with_deployment_capabilities(self, &'a asap_types::deployment_capabilities::DeploymentCapabilities) -> Self
-pub fn asap_planner::PlanningModels<'a>::with_free_variable_serving(self, asap_types::stages::free_variable_serving::FreeVariableServing) -> Self
+pub fn asap_planner::PlanningModels<'a>::with_free_variable_serving(self, asap_memo::free_variable_serving::FreeVariableServing) -> Self
 pub fn asap_planner::PlanningModels<'a>::with_ignore_accuracy_guarantees(self, bool) -> Self
 pub struct asap_planner::PlanningReport
 pub asap_planner::PlanningReport::logical_candidates: usize
@@ -231,12 +233,12 @@ pub asap_planner::PlanningReport::stage2_ms: f64
 pub asap_planner::PlanningReport::stage2_pruned_candidates: usize
 pub asap_planner::PlanningReport::stage3_ms: f64
 pub struct asap_planner::PlanningRun
-pub asap_planner::PlanningRun::logical_asap_candidates: core::option::Option<asap_types::stages::logical::memo_candidates::LogicalASAPMemoCandidates>
-pub asap_planner::PlanningRun::pass1_memo: core::option::Option<asap_types::stages::logical::memo::Memo>
-pub asap_planner::PlanningRun::physical_asap_candidates: core::option::Option<asap_types::stages::physical::memo_candidates::PhysicalASAPMemoCandidates>
+pub asap_planner::PlanningRun::logical_asap_candidates: core::option::Option<asap_memo::logical::memo_candidates::LogicalASAPMemoCandidates>
+pub asap_planner::PlanningRun::pass1_memo: core::option::Option<asap_memo::logical::memo::Memo>
+pub asap_planner::PlanningRun::physical_asap_candidates: core::option::Option<asap_memo::physical::memo_candidates::PhysicalASAPMemoCandidates>
 pub asap_planner::PlanningRun::report: asap_planner::PlanningReport
 pub asap_planner::PlanningRun::selection: core::result::Result<(asap_types::plan::physical_asap_dag::PhysicalASAPDAG, asap_stage3_plan_selection::report::Selection), asap_planner::SelectionError>
-pub asap_planner::PlanningRun::stage0_memo: core::option::Option<asap_types::stages::logical::memo::Memo>
+pub asap_planner::PlanningRun::stage0_memo: core::option::Option<asap_memo::logical::memo::Memo>
 pub struct asap_planner::PredictedNodeUsage
 pub asap_planner::PredictedNodeUsage::average_memory_bytes: f64
 pub asap_planner::PredictedNodeUsage::bytes_per_window: u64
@@ -309,7 +311,7 @@ pub fn asap_planner::check_plan_compiles(&asap_types::plan::installable_plan::In
 pub fn asap_planner::compile_ingestion_refresh(&asap_types::plan::installable_plan::InstallablePlan, &asap_types::plan::materialized_view::IngestionRefreshGroup) -> core::result::Result<asap_executor::physical_planner::compiled::CompiledPhysicalDAG, asap_types::plan::installable_plan::InstallablePlanError>
 pub fn asap_planner::compile_query_run(&asap_types::plan::installable_plan::InstallablePlan) -> core::result::Result<asap_executor::physical_planner::compiled::CompiledPhysicalDAG, asap_types::plan::installable_plan::InstallablePlanError>
 pub async fn asap_planner::e2e_plan(asap_planner::UserInput<'_>) -> core::result::Result<asap_planner::PlanOutput, asap_planner::PlanError>
-pub fn asap_planner::installable_plan_of(asap_types::plan::physical_asap_dag::PhysicalASAPDAG, &[asap_types::workload::query::QueryWorkloadEntry], &[asap_types::workload::free_variable::FreeVariable]) -> core::result::Result<asap_types::plan::installable_plan::InstallablePlan, asap_types::plan::installable_plan::InstallablePlanError>
+pub fn asap_planner::installable_plan_of(asap_types::plan::physical_asap_dag::PhysicalASAPDAG, &[asap_types::workload::query::QueryWorkloadEntry], &[asap_types::workload::free_variable::FreeVariable], &asap_types::workload::data::DataWorkload) -> core::result::Result<asap_types::plan::installable_plan::InstallablePlan, asap_types::plan::installable_plan::InstallablePlanError>
 pub fn asap_planner::optimize(&dyn asap_planner::OptimizationPass, asap_planner::OptimizationInput<'_>) -> core::result::Result<asap_planner::PlanOutput, asap_planner::OptimizeError>
 pub async fn asap_planner::plan_installable(asap_planner::UserInput<'_>) -> core::result::Result<(asap_types::plan::installable_plan::InstallablePlan, asap_planner::SelectedPlanReport), asap_planner::PlanError>
 pub fn asap_planner::run_planning(alloc::vec::Vec<asap_types::ir::operator::query::QueryRoot>, &[asap_types::workload::query::QueryWorkloadEntry], &[asap_types::workload::query::GroupLatencyBound], &asap_types::workload::data::DataWorkload, asap_planner::PlanningModels<'_>, asap_planner::PlanSearchSettings) -> core::result::Result<asap_planner::PlanningRun, asap_stage1_pass1_per_computation_candidates::PerComputationCandidateError>

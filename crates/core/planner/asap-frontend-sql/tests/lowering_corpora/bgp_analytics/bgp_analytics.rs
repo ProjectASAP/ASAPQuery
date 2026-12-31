@@ -11,7 +11,7 @@
 //! BY`/`LIMIT`, `uniqExact` -- rewritten to `COUNT(DISTINCT ...)` by
 //! DataFusion's own `Analyzer` before `lower_plan` runs, see
 //! `UniqExactRewrite` in `sql/mod.rs` -- and `lagInFrame`, via a stub
-//! `WindowUDF` and its own `WindowFuncKind` variant, issue #267) lower end
+//! `WindowUDF` and its own `WindowFuncKind` variant, issue ProjectASAP/ASAPPlanner#267) lower end
 //! to end. The other 10 fail for two distinct reasons -- distinct
 //! `DataFusionError` variants, not just "some `SqlError::DataFusion`" --
 //! and `EXPECTED` below pins each query to its specific variant *and* a
@@ -23,7 +23,7 @@
 //!     ClickHouse-only builtins (`toIntervalMinute`, `isIPAddressInRange`,
 //!     `arrayJoin`, `arrayFilter`, ...) that parse fine under the ClickHouse
 //!     dialect but have no DataFusion planner equivalent registered.
-//!     (`toStartOfInterval` itself is registered -- issue #230 -- but query
+//!     (`toStartOfInterval` itself is registered -- issue ProjectASAP/ASAPPlanner#230 -- but query
 //!     7 nests an unregistered `toIntervalMinute(...)` call inside it, so it
 //!     still lands here, just one function name deeper.)
 //!   - 2 queries (14, 15) hit `DataFusionError::SQL` (a `ParserError`): they
@@ -123,7 +123,7 @@ const EXPECTED: &[Expected] = &[
     Expected::UnknownFunction("arrayfilter"), // 4
     Expected::UnknownFunction("arrayfilter"), // 5
     Expected::Lowered,                        // 6
-    // `toStartOfInterval` itself is registered (issue #230), so planning
+    // `toStartOfInterval` itself is registered (issue ProjectASAP/ASAPPlanner#230), so planning
     // proceeds into its nested `toIntervalMinute(5)` argument -- an
     // unregistered ClickHouse builtin outside this issue's 10-function
     // scope -- and fails there instead.
@@ -132,7 +132,7 @@ const EXPECTED: &[Expected] = &[
     Expected::UnknownFunction("isipaddressinrange"), // 9
     Expected::UnknownFunction("arrayfilter"),      // 10
     // `lagInFrame` now has its own stub `WindowUDF` + `WindowFuncKind`
-    // variant (issue #267), so this lowers end to end.
+    // variant (issue ProjectASAP/ASAPPlanner#267), so this lowers end to end.
     Expected::Lowered,                                              // 11
     Expected::Lowered,                                              // 12
     Expected::UnknownFunction("arrayjoin"),                         // 13
@@ -196,7 +196,7 @@ async fn corpus_lowering_matches_the_pinned_per_query_outcome() {
     // Coverage ratchet -- queries 1, 2, 6, 11, 12 lower (6 and 12's
     // `uniqExact` calls are rewritten to `COUNT(DISTINCT ...)` before
     // `lower_plan` ever sees them, see `UniqExactRewrite` in `sql/mod.rs`;
-    // 11's `lagInFrame` resolves via a stub `WindowUDF`, issue #267);
+    // 11's `lagInFrame` resolves via a stub `WindowUDF`, issue ProjectASAP/ASAPPlanner#267);
     // further ClickHouse-builtin UDF support or vendored-grammar fixes
     // should move the affected query's entry in `EXPECTED` to `Lowered`
     // (raising `t.lowered` here) rather than just this summary.

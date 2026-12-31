@@ -1,5 +1,6 @@
-//! `asap-types` — shared vocabulary for the whole workspace. Every planning
-//! stage depends on it.
+//! `asap-types` — shared vocabulary for the whole workspace: the contract
+//! the planner, the executor, the data plane and the collector read. Every
+//! planning stage depends on it.
 //!
 //! - [`ir`] — the unified operator IR: one operator DAG for logical
 //!   and physical plans ([`ir::OperatorNode`]), arranged by IR section:
@@ -18,13 +19,15 @@
 //! - [`workload`] — the planner inputs: the query and data
 //!   workloads and the parsed workload the query-language frontends produce
 //!   ([`workload::parsed_workload`]).
-//! - [`stages`] — the types one planning stage hands the next: the Stage 1
-//!   → Stage 2 memo of groups and implementation candidates
-//!   ([`stages::LogicalASAPMemoCandidates`]), the Stage 2 → Stage 3
-//!   physical candidates ([`stages::PhysicalASAPMemoCandidates`]) and their
-//!   physical properties ([`stages::PhysicalProperties`]: timing and lifetime).
 //! - [`plan`] — Stage 3's output: the physical ASAP DAG
-//!   ([`plan::physical_asap_dag`]) and the materialized views it installs.
+//!   ([`plan::physical_asap_dag`]) and the materialized views it installs,
+//!   and the plan-level properties its nodes carry, which the executor and
+//!   the data plane read too ([`plan::PhysicalProperties`]: timing and
+//!   [`plan::Lifetime`]; [`plan::ValueSign`]).
+//!
+//! The planner's internal working state, the memo and the candidates one
+//! planning stage hands the next, is not here: it is the `asap-memo` crate,
+//! which only planner crates use.
 //!
 //! No execution logic lives in this crate.
 pub mod accuracy;
@@ -33,7 +36,6 @@ pub mod deployment_capabilities;
 pub mod ir;
 pub mod plan;
 pub mod serde_f64;
-pub mod stages;
 pub mod summary_type;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

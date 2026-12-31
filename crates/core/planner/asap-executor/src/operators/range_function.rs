@@ -1,7 +1,7 @@
 //! PromQL range functions over each series' samples in a time window
 //! (`rate`, `irate`, `changes`, `mad_over_time`, …), and histogram bucket
 //! quantiles; the deployment supplies the window.
-use crate::values::arrow_columns::{float64_array, timestamp_array};
+use crate::arrow_columns::{float64_array, timestamp_array};
 use crate::{
     operators::{common::Workspace, sort::cooperative_sort},
     runtime::{Cooperative, RunContext},
@@ -16,7 +16,7 @@ use planner_types::ir::operator::{AggIntent, TimeFunc};
 /// has no row. The result is the label columns and the value column of
 /// `output_value` type.
 pub(in crate::operators) async fn reduce_batch(
-    batch: &crate::values::Batch,
+    batch: &crate::Batch,
     intent: &AggIntent,
     groups: &[usize],
     coordinate: usize,
@@ -160,9 +160,9 @@ pub(in crate::operators) fn range_function_value(
         AggIntent::Sum { .. } | AggIntent::Avg { .. } => {
             let values = points.iter().map(|p| p.1).collect::<Vec<_>>();
             Some(Value::Float64(if matches!(intent, AggIntent::Sum { .. }) {
-                super::aggregate::promql_sum(0., &values)
+                crate::summaries::float_reductions::promql_sum(0., &values)
             } else {
-                super::aggregate::promql_avg(&values)
+                crate::summaries::float_reductions::promql_avg(&values)
             }))
         }
         AggIntent::Min { .. } => Some(Value::Float64(points.iter().fold(f64::NAN, |a, p| {
@@ -229,8 +229,11 @@ pub(in crate::operators) fn range_function_value(
             Some(Value::Float64(f64::NAN))
         }
         AggIntent::MadOverTime => (!points.is_empty()).then(|| {
-            let median = super::aggregate::quantile(0.5, points.iter().map(|p| p.1).collect());
-            Value::Float64(super::aggregate::quantile(
+            let median = crate::summaries::float_reductions::quantile(
+                0.5,
+                points.iter().map(|p| p.1).collect(),
+            );
+            Value::Float64(crate::summaries::float_reductions::quantile(
                 0.5,
                 points.iter().map(|p| (p.1 - median).abs()).collect(),
             ))
@@ -240,7 +243,10 @@ pub(in crate::operators) fn range_function_value(
         }
         AggIntent::PresentOverTime => (!points.is_empty()).then_some(Value::Float64(1.)),
         AggIntent::Quantile { col: None, q, .. } => Some(Value::Float64(
-            super::aggregate::quantile(*q.expect_value(), points.iter().map(|p| p.1).collect()),
+            crate::summaries::float_reductions::quantile(
+                *q.expect_value(),
+                points.iter().map(|p| p.1).collect(),
+            ),
         )),
         _ => return Err(Error::Invalid("unsupported temporal intent".into())),
     })
@@ -408,7 +414,7 @@ fn regression(points: &[(i64, f64)], anchor: i64) -> Option<(f64, f64)> {
     for &(timestamp, y) in points {
         let x = (i128::from(timestamp) - i128::from(anchor)) as f64 / 1000.;
         for (acc, value) in sums.iter_mut().zip([x, y, x * y, x * x]) {
-            *acc = super::aggregate::kahan_inc(value, acc.0, acc.1);
+            *acc = crate::summaries::float_reductions::kahan_inc(value, acc.0, acc.1);
         }
     }
     let [sx, sy, sxy, sxx] = sums.map(|(s, c)| s + c);
@@ -424,11 +430,11 @@ mod tests {
         operators::Operator,
         plan::PhysicalDAG,
         runtime::{Limits, RunContext, Scope},
-        values::Batch,
+        Batch,
     };
     use futures::StreamExt;
+    use planner_types::plan::Lifetime;
     use planner_types::plan::TimeWindow;
-    use planner_types::stages::Lifetime;
 
     use planner_types::ir::schema::{
         DataType, Field as SummaryField, FieldDataType as SummaryFamilyType, Schema,

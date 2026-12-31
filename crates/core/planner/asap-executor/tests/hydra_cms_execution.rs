@@ -5,7 +5,8 @@ use asap_executor::{
     operators::{Operator, RowWeight},
     physical_planner::{compile_node, CompiledPhysicalDAG},
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
+    values::{SchemaRef, Value},
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{GroupKeys, Reduction};
@@ -17,7 +18,7 @@ use planner_types::ir::{ASAPOp, ExprSemantics, Predicate, ScalarExpr};
 use planner_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPOperatorPayload as Payload,
 };
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use planner_types::summary_type::*;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -130,20 +131,6 @@ fn summary_agg(update: SummaryUpdate, filter: Option<Predicate<usize>>) -> Physi
     build
 }
 
-fn estimate(id: usize, query: SketchStatistic, dtype: DataType) -> PhysicalASAPDAGNode {
-    node(
-        id,
-        Payload::ASAP(ASAPOp::SummaryEstimate {
-            summary_input: 1,
-            query,
-        }),
-        schema(vec![
-            Field::plain("job", DataType::Utf8, false),
-            Field::plain("value", dtype, false),
-        ]),
-    )
-}
-
 fn point(item: &str) -> SketchStatistic {
     SketchStatistic::PointCount {
         key: ColumnRef::Named("service".into()),
@@ -167,13 +154,21 @@ fn try_run(
     filter: Option<Predicate<usize>>,
     batches: Vec<Batch>,
 ) -> Result<BTreeMap<String, f64>, String> {
+    try_run_with(hydra_params(), "checkout", update, filter, batches)
+}
+
+/// As [`try_run`], with θ `parameters`, reading each job's `item` frequency.
+fn try_run_with(
+    parameters: SketchParams,
+    item: &str,
+    update: SummaryUpdate,
+    filter: Option<Predicate<usize>>,
+    batches: Vec<Batch>,
+) -> Result<BTreeMap<String, f64>, String> {
     let input = input_schema();
-    let build = compile_node(
-        &summary_agg(update, filter),
-        std::slice::from_ref(&input),
-        true,
-    )
-    .unwrap();
+    let mut build = summary_agg(update, filter);
+    build.parameters = Some(parameters);
+    let build = compile_node(&build, std::slice::from_ref(&input), true).unwrap();
     let state = build.schema();
     let mut operators = BTreeMap::new();
     let mut states = vec![];
@@ -210,12 +205,9 @@ fn try_run(
         operators.insert(201, (vec![200], merge));
         201
     };
-    let read = compile_node(
-        &estimate(3, point("checkout"), DataType::Float64),
-        std::slice::from_ref(&state),
-        true,
-    )
-    .unwrap();
+    // A grouped build's point count is read into an Int64 column.
+    let read =
+        Operator::sketch_evaluation(state.clone(), 1, point(item), ReadoutValue::Column).unwrap();
     operators.insert(300, (vec![merged], read));
     let compiled = CompiledPhysicalDAG::from_operators(operators, vec![300]).unwrap();
     let dag = compiled
@@ -238,8 +230,8 @@ fn try_run(
     for batch in batches {
         for row in batch.map_err(|e| e.to_string())?.to_rows() {
             match (&row[0], &row[1]) {
-                (Value::Utf8(job), Value::Float64(point)) => {
-                    points.insert(job.to_string(), *point);
+                (Value::Utf8(job), Value::Int64(point)) => {
+                    points.insert(job.to_string(), *point as f64);
                 }
                 other => panic!("unexpected row {other:?}"),
             }
@@ -437,6 +429,50 @@ fn invalid_weight_values_fail_the_build() {
     }
 }
 
+// HydraCms's point is the median of its shared rows' Count-Min estimates.
+// With two rows the median averages them, so a group's point need not be a
+// whole number (Count-Min's own point, a minimum over integer counters,
+// is). It is read floored into its Int64 column, not refused: every row
+// overestimates, so the floor is still at least the lower middle row's.
+#[test]
+fn a_point_that_averages_two_rows_is_read_floored() {
+    let parameters = SketchParams::Hydra(HydraParams::HydraCms {
+        width: 64,
+        depth: 3,
+        shared_rows: 2,
+        shared_columns: 2,
+    });
+    // Job `g{i}` counts `x` i + 1 times.
+    let jobs: Vec<String> = (0..8).map(|i| format!("g{i}")).collect();
+    let rows: Vec<(&str, &str, f64)> = jobs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, job)| std::iter::repeat_n((job.as_str(), "x", 1.0), i + 1))
+        .collect();
+    // The grid the build fills, its groups named as the build names them:
+    // the hex of each key value's bytes.
+    let group = |job: &str| -> String {
+        Value::Utf8(job.into())
+            .key()
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let mut grid = asap_executor::factory::create_hydra_cms(&family(), Some(&parameters)).unwrap();
+    for (job, item, _) in &rows {
+        grid.count(&group(job), item, 1).unwrap();
+    }
+    let points = try_run_with(parameters, "x", unit_count(), None, vec![batch(&rows)]).unwrap();
+    let mut halves = 0;
+    for job in &jobs {
+        let point = grid.point(&group(job), "x").unwrap();
+        halves += usize::from(point.fract() == 0.5);
+        assert_eq!(points[job], point.floor(), "{job}: kernel point {point}");
+    }
+    assert!(halves > 0, "no job's point averages two rows to a half");
+}
+
 // A group's total (a bare point count) needs a group-mass query that
 // asap_sketchlib's Hydra does not offer yet, so it is rejected at binding
 // rather than computed from sketchlib internals.
@@ -449,7 +485,7 @@ fn group_total_is_rejected_until_sketchlib_offers_it() {
         key: ColumnRef::SampleValue,
         value: None,
     };
-    let error = compile_node(&estimate(3, total, DataType::Int64), &[state], true)
+    let error = Operator::sketch_evaluation(state, 1, total, ReadoutValue::Column)
         .err()
         .expect("group total");
     assert!(

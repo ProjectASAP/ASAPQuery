@@ -6,7 +6,8 @@ use asap_executor::{
     physical_planner::compile,
     runtime::{Limits, RunContext, Scope},
     sources::InMemoryDataStore,
-    values::{Batch, Value},
+    values::Value,
+    Batch,
 };
 
 use planner_types::ir::operator::Source;

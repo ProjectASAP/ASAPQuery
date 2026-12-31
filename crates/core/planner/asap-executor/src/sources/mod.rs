@@ -2,13 +2,13 @@
 //! `Source` a `Scan` names, and stored materialized views by their
 //! [`MaterializedView`]. The executor's `Scan` owns the Planner's time-range
 //! and predicate semantics over the raw rows a store returns.
-use crate::values::arrow_columns::timestamp_array;
+use crate::arrow_columns::timestamp_array;
 use crate::{
     expressions::CompiledExpression,
     plan::PhysicalOperator,
     runtime::{Input, OutputStream, RunContext, Scope},
-    values::{Batch, SchemaRef},
-    Error,
+    values::SchemaRef,
+    Batch, Error,
 };
 use futures::{stream, StreamExt};
 use planner_types::ir::operator::tumbling_window_chain::CoverLevel;

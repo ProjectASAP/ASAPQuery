@@ -7,14 +7,15 @@
 
 use proptest::prelude::*;
 
+use asap_memo::test_support::memo_fixtures::{arithmetic, scan, set_operator, state};
+use asap_memo::{Memo, MemoGroupId, RequiredAccuracy};
 use asap_types::accuracy::AccuracyMetric;
 use asap_types::ir::operator::arguments::PromQLVectorSetOpKind;
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::{DataType, FieldDataType};
-use asap_types::stages::{Memo, MemoGroupId, RequiredAccuracy, ValueSign};
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{SketchAlgorithm, SketchParams, SketchStatistic, KLL_MAX_K};
-use asap_types::test_support::memo_fixtures::{arithmetic, scan, set_operator, state};
 use asap_types::workload::{DataWorkload, SourceFacts};
 use std::collections::BTreeMap;
 
@@ -396,7 +397,7 @@ proptest! {
 
     /// L1: a limit admits itself: the tolerated limit is never tighter
     /// than the limit. NaN meets nothing. Limits are errors and failure
-    /// probabilities, so not negative (#1495); −0.0 is included.
+    /// probabilities, so not negative (ProjectASAP/ASAPPlanner#1495); −0.0 is included.
     #[test]
     fn a_limit_is_never_tightened(limit in edge_f64()) {
         prop_assert!(!within_limit(f64::NAN, limit));

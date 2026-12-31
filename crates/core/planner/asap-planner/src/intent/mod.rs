@@ -11,13 +11,13 @@ use std::rc::Rc;
 use asap_frontend_promql::{lower_promql_query_workload, PromqlError};
 use asap_frontend_sil::{ExclusiveChoice, Intent, IntentGroupLatencyBound, IntentQuery, SilError};
 use asap_frontend_sql::lower_sql;
+use asap_memo::FreeVariableServing;
 use asap_types::accuracy::AccuracyTarget;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::{
     FreeVariableId, NonASAPOp, Operator, OperatorNode, QueryRoot, ScalarExpr, Slot,
 };
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
-use asap_types::stages::FreeVariableServing;
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{bounds::source_name, AssumedDataFact, DataFactAssumption};
 use asap_types::workload::{

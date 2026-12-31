@@ -3,18 +3,18 @@ use asap_types::ir::Slot;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::Reduction;
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::ExactKind;
 use asap_types::workload::{
     DataWorkload, DemandEstimate, QueryRecurrence, QueryWorkloadEntry, Rate, RepeatedDemand,
 };
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::range;
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::range;
 
 /// A group's evaluation grid is the gcd of its reaching queries' grids;
 /// `None` when one has no known grid.

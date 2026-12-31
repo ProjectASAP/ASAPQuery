@@ -24,9 +24,10 @@
 //! fail, and the per-input path visits inputs in row order.
 use super::planner::{LocalTyping, ScalarExpr};
 use super::{arithmetic, Expression};
-use crate::values::arrow_columns::{self, ColumnDepth};
-use crate::values::arrow_columns::{float64_array, text_dictionary_array};
-use crate::values::{Batch, Value};
+use crate::arrow_columns::{self, ColumnDepth};
+use crate::arrow_columns::{float64_array, text_dictionary_array};
+use crate::values::Value;
+use crate::Batch;
 use crate::Error;
 use ahash::AHashMap as HashMap;
 use arrow::array::{
@@ -764,7 +765,7 @@ fn evaluate_per_key_combination(
 
 /// Column `column` of `batch`, a dictionary of series identities, less the
 /// labels `excluding`: each dictionary text rewritten once by
-/// [`series_identity_without`](crate::physical_planner::promql_rows::series_identity_without)
+/// [`series_identity_without`](crate::series_identity::series_identity_without)
 /// into a new dictionary over the same keys, with no decoded [`Value`]. Two
 /// texts can rewrite to one identity (`{"instance":"1","job":"a"}` and
 /// `{"instance":"2","job":"a"}` less `instance`), so the new dictionary may
@@ -793,11 +794,8 @@ fn identity_without_per_entry(
             rewritten.append_null();
         } else {
             rewritten.append_value(
-                crate::physical_planner::promql_rows::series_identity_without(
-                    texts.value(entry),
-                    excluding,
-                )
-                .ok()?,
+                crate::series_identity::series_identity_without(texts.value(entry), excluding)
+                    .ok()?,
             );
         }
     }

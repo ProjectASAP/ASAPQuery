@@ -5,10 +5,11 @@ edition = "2021"
 
 # Stage 3, plan selection: the only stage that costs plans, with the
 # planning models (accuracy from `asap-accuracy`; cost from `asap-cost`).
-# Reads only Stage 2's output (`asap_types::stages`) and builds the plan
+# Reads only Stage 2's output (`asap-memo`) and builds the plan
 # itself: no dependency on Stages 1 or 2, nor on the executor.
 [dependencies]
 asap-types = { path = "../asap-types" }
+asap-memo = { path = "../asap-memo" }
 asap-accuracy = { path = "../asap-accuracy" }
 asap-cost = { path = "../asap-cost" }
 thiserror = "2"
@@ -27,3 +28,4 @@ test-support = []
 
 [dev-dependencies]
 asap-types = { path = "../asap-types", features = ["test-support"] }
+asap-memo = { path = "../asap-memo", features = ["test-support"] }

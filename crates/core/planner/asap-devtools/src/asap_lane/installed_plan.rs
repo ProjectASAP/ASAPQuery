@@ -9,7 +9,7 @@ use aqpbm_core::harness::engine::{
 use asap_executor::physical_planner::CompiledPhysicalDAG;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::{DataStore, InMemoryDataStore};
-use asap_executor::values::Batch;
+use asap_executor::Batch;
 use asap_planner::{
     IngestionRefresh, InstallablePlan, MaterializedView, MaterializedViewRefresh, RefreshWindow,
     ViewRetention,

@@ -15,7 +15,6 @@ use asap_devtools::corpora::{
 };
 use asap_devtools::{lower_promql_with_sample_interval, SqlCatalog};
 use asap_frontend_sql::lower_sql_dialect;
-use asap_stage0_memo::memo_of_queries;
 use asap_stage1_pass1_per_computation_candidates::pass1_memo;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator, OperatorNode, QueryRoot};
@@ -52,7 +51,7 @@ fn analyze_corpus(
     let mut rejected = 0;
     let mut summaries = Vec::new();
     for (id, root) in roots {
-        let Ok(memo) = memo_of_queries(
+        let Ok(memo) = asap_memo::Memo::from_queries(
             &[QueryRoot::Operator(root)],
             &[None],
             &Default::default(),

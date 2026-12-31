@@ -4,6 +4,7 @@
 //! the keyed-additive rule for a heap sketch that reads a larger
 //! sub-expression.
 
+use asap_memo::{ranked_column_of_group, Memo, MemoGroupId};
 use asap_types::ir::operator::agg_intent::AggIntent;
 use asap_types::ir::operator::non_asap::any_measure_filtered;
 use asap_types::ir::operator::Reduction;
@@ -12,7 +13,6 @@ use asap_types::ir::scalar::expr_ir::ColumnRef;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::Slot;
 use asap_types::ir::{NonASAPOp, Operator, OperatorResultKind, Predicate, ScalarExpr};
-use asap_types::stages::{ranked_column_of_group, Memo, MemoGroupId};
 use asap_types::summary_type::{
     EntityIdentity, SketchAlgorithm, SketchStatistic, SummaryInputExpr, SummaryTypeCapability,
     SummaryUpdate,

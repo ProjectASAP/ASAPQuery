@@ -1,4 +1,4 @@
-//! #1161's acceptance tests for `asap_planner`: `--run-until` stops after
+//! ProjectASAP/ASAPPlanner#1161's acceptance tests for `asap_planner`: `--run-until` stops after
 //! the stage it names, Pass 2 holds every legal tumbling-window width, Stage 3 selects
 //! among the candidates Stage 2 lists, and the CLI refuses what it no
 //! longer takes.

@@ -4,8 +4,7 @@ use asap_executor::{
     plan::{Boundedness, Emission},
     runtime::{Limits, OutputStream, RunContext, Scope},
     sources::{DataStore, MaterializedViewRequest, RawDataRequest},
-    values::Batch,
-    Error,
+    Batch, Error,
 };
 use planner_types::ir::operator::{GroupKeys, Source};
 use planner_types::ir::properties::ExecutionDataState;

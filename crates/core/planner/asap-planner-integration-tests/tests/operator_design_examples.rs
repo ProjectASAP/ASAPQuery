@@ -138,7 +138,8 @@ async fn sql_sum_example_executes_with_sql_null_semantics() {
         physical_planner::compile,
         runtime::{Limits, RunContext, Scope},
         sources::InMemoryDataStore,
-        values::{Batch, Value},
+        values::Value,
+        Batch,
     };
     use futures::StreamExt;
     use std::sync::Arc;

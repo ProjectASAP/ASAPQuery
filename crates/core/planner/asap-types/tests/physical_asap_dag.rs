@@ -6,7 +6,7 @@ use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::{DataType, Field, FieldDataType, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, OperatorNode, QueryRoot};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPDAGValidationError};
-use asap_types::stages::{Lifetime, PhysicalPropertiesError, StorageMedium};
+use asap_types::plan::{Lifetime, PhysicalPropertiesError, StorageMedium};
 use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
 use std::rc::Rc;
 
@@ -431,7 +431,7 @@ fn the_plan_id_changes_with_the_plan_and_only_with_it() {
     assert_ne!(changed(&|dag| *dag = plan_with_threshold(20.0)), plan_id);
     assert_eq!(
         changed(&|dag| dag.nodes[0].selected_physical_candidate =
-            Some(asap_types::stages::PhysicalCandidateId(7))),
+            Some(asap_types::plan::PhysicalCandidateId(7))),
         plan_id
     );
 }
@@ -441,7 +441,7 @@ fn the_plan_id_changes_with_the_plan_and_only_with_it() {
 fn shared_node_dag() -> PhysicalASAPDAG {
     use asap_types::ir::properties::ExecutionDataState;
     use asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode;
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     let schema = Schema::new(vec![Field::plain("value", DataType::Float64, false)]);
     let node = |id, payload, lifetime| PhysicalASAPDAGNode {
         id,

@@ -14,7 +14,8 @@ use std::sync::Arc;
 use asap_executor::physical_planner::compile;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_planner::{
     plan_installable, AbsoluteWindow, DeploymentCapabilities, FrontendInput, IngestionRefresh,
     InstallablePlan, MaterializedViewRefresh, PlanningModels, PlanningWorkload, SqlCatalog,
@@ -988,7 +989,7 @@ async fn a_default_trailing_window_reports_its_boundary_rows() {
     assert_eq!(by_key(run_data_plane(&plan)[0].clone()), half_open);
 }
 
-/// Issue #1648: an absolute bound next to a trailing window,
+/// Issue ProjectASAP/ASAPPlanner#1648: an absolute bound next to a trailing window,
 /// `ts > T - 7 min AND ts BETWEEN now() - INTERVAL '10 minutes' AND now()`
 /// at evaluation time `T`. The query plans, with raw data and without it
 /// (from tumbling windows built at ingestion time over the rows the bound
@@ -1017,7 +1018,7 @@ async fn an_absolute_bound_next_to_a_trailing_window_plans() {
     assert_eq!(by_key(run_data_plane(&plan).remove(0)), expected);
 }
 
-/// Issue #1692: a distinct count over a fixed range, within relative error
+/// Issue ProjectASAP/ASAPPlanner#1692: a distinct count over a fixed range, within relative error
 /// 0.05 per value, with no raw data kept. Its plan builds a distinct-count
 /// state once over the range (no view without aggregate coverage is
 /// selected), and answers what the raw-scan plan answers at `T` and an hour
@@ -1057,7 +1058,7 @@ async fn a_distinct_count_over_a_fixed_range_is_built_once_without_raw_data() {
 /// A `COUNT(*) FILTER (WHERE service = 's1')` per service, planned jointly
 /// with an unfiltered per-service count it may reuse (or with a count
 /// whose `HAVING` drops a service), keeps every service of the window and
-/// counts 0 where no row passes the filter, as SQL does (#1406). The joint
+/// counts 0 where no row passes the filter, as SQL does (ProjectASAP/ASAPPlanner#1406). The joint
 /// plan's answer equals the answer of the filtered count planned alone and
 /// exactly, with and without raw data kept: of [`rows`], each service has
 /// 100 rows in the last 5 minutes, so `s0 0`, `s1 100`, `s2 0`.

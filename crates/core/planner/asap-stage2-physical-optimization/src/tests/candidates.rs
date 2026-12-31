@@ -2,6 +2,9 @@
 //! offered, and the prune rules that remove some of them.
 use std::collections::BTreeMap;
 
+use asap_memo::test_support::memo_builders::{group, query, scan_group};
+use asap_memo::test_support::memo_fixtures::{aggregate, range, shift, state};
+use asap_memo::{Memo, PhysicalASAPMemoCandidates, PruneReason};
 use asap_types::deployment_capabilities::{
     CandidateExclusion, DeploymentCapabilities, ExclusionSource, SupportedSummary,
 };
@@ -11,12 +14,10 @@ use asap_types::ir::properties::ExecutionTiming::QueryTime;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{Memo, PhysicalASAPMemoCandidates, PruneReason, ValueSign};
+use asap_types::plan::ValueSign;
 use asap_types::summary_type::{
     EntityIdentity, ExactKind, SketchAlgorithm, StatisticKind, SummaryInputExpr, SummaryUpdate,
 };
-use asap_types::test_support::memo_builders::{group, query, scan_group};
-use asap_types::test_support::memo_fixtures::{aggregate, range, shift, state};
 use asap_types::workload::{DataArrival, DataWorkload, SourceFacts};
 
 use super::{

@@ -3,9 +3,15 @@ use async_trait::async_trait;
 use crate::QueryRequest;
 
 /// Response header of every query route naming what answered a query:
-/// `plan` or `forwarded`, or `refused` when it could not be forwarded.
-/// Both query adapters' routes set it.
+/// [`ANSWERED_BY_PLAN`], [`FORWARDED`] or [`REFUSED`]. Both query adapters'
+/// routes set it.
 pub const EXECUTION_HEADER: &str = "x-asap-execution";
+/// [`EXECUTION_HEADER`]: the plan answered.
+pub const ANSWERED_BY_PLAN: &str = "plan";
+/// [`EXECUTION_HEADER`]: the existing database answered.
+pub const FORWARDED: &str = "forwarded";
+/// [`EXECUTION_HEADER`]: neither can answer.
+pub const REFUSED: &str = "refused";
 /// Response header of a forwarded planned query: why the plan did not
 /// answer ([`forward_reason_header_text`]).
 pub const FORWARD_REASON_HEADER: &str = "x-asap-forward-reason";

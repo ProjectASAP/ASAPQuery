@@ -34,13 +34,14 @@ use std::sync::Arc;
 use asap_executor::physical_planner::{compile, promql_rows};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, SchemaRef, Value};
+use asap_executor::values::{SchemaRef, Value};
+use asap_executor::Batch;
+use asap_memo::{Memo, MemoGroupId};
 use asap_planner_cli::planning_stages::{lower_promql_roots, lower_sql_roots, sql_catalog};
 use asap_types::ir::operator::Source;
 use asap_types::ir::schema::{DataType, FieldDataType};
 use asap_types::ir::{NonASAPOp, Operator, OperatorNode, QueryRoot};
 use asap_types::plan::physical_asap_dag::PhysicalASAPOperatorPayload;
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::workload::{DataWorkload, PlanningWorkload, SourceFacts};
 use futures::executor::block_on;
 use futures::TryStreamExt;
@@ -422,9 +423,7 @@ fn check_case(case: &Case, sizes: DatasetSizes, report: &mut Report) {
             return;
         }
     };
-    let Ok(query_memo) =
-        asap_stage0_memo::memo_of_queries(&roots, &vec![None; roots.len()], &data, &[])
-    else {
+    let Ok(query_memo) = Memo::from_queries(&roots, &vec![None; roots.len()], &data, &[]) else {
         report.not_lowered.push(case.name.clone());
         return;
     };
@@ -1318,7 +1317,7 @@ fn source_data(
             facts.metric_type,
             Some(asap_types::workload::PrometheusMetricType::Counter)
         ),
-        non_positive_values: matches!(value_sign, Some(asap_types::stages::ValueSign::NonPositive)),
+        non_positive_values: matches!(value_sign, Some(asap_types::plan::ValueSign::NonPositive)),
         is_table,
     }
 }

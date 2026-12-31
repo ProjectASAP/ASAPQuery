@@ -17,7 +17,6 @@ use std::rc::Rc;
 use asap_frontend_sil::sql_without_order_by_and_limit;
 use asap_frontend_sil::{FreeVariablePosition, Intent, IntentQuery};
 use asap_frontend_sql::lower_sql;
-use asap_stage0_memo::memo_of_queries;
 use asap_types::ir::operator::arguments::JoinKind;
 use asap_types::ir::operator::free_variable_join_commutes_with_window;
 use asap_types::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
@@ -317,7 +316,7 @@ pub async fn lower_intents_with_free_variables(
             }
             let query_index = entries.len();
             if query.output_variables.iter().any(Option::is_some) {
-                let memo = memo_of_queries(
+                let memo = asap_memo::Memo::from_queries(
                     &[QueryRoot::Operator(root.clone())],
                     &[None],
                     data,

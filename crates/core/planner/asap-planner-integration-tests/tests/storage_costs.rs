@@ -1,6 +1,6 @@
 //! Stored views' memory, disk and disk traffic, as the plan report shows
 //! them per node and per plan: what a deployment compares with its
-//! measurements (issues #1469 and #1472).
+//! measurements (issues ProjectASAP/ASAPPlanner#1469 and ProjectASAP/ASAPPlanner#1472).
 //!
 //! The plans read the gauge `m` without raw data retained, on a deployment
 //! that runs neither wider tumbling-window levels nor covers, so the only
@@ -156,7 +156,7 @@ async fn k2_a_report_without_storage_fields_still_loads() {
     assert!(loaded.is_ok(), "{loaded:?}");
 }
 
-/// P1. The demo deployment's inputs (#1469) plan a workload: cost model 3's
+/// P1. The demo deployment's inputs (ProjectASAP/ASAPPlanner#1469) plan a workload: cost model 3's
 /// lowest mean latency within 96 GiB, 101,456,000,000 bytes of disk and 20
 /// cores, view windows in files of 15 min kept 60 s past retention under a
 /// 2 GiB cache. The selected plan's disk is within the limit.
@@ -220,7 +220,7 @@ async fn chain_node_with_table(
     Ok((report_node(&report, chain.0).clone(), chain))
 }
 
-/// R1 (#1486). A stored per-series row holds, beside its state, a 4-byte
+/// R1 (ProjectASAP/ASAPPlanner#1486). A stored per-series row holds, beside its state, a 4-byte
 /// offset of the state in its column and a 4-byte dictionary key per
 /// label column (the series identity is one); the label text is kept once
 /// per series per file, not per row, and the window time once per
@@ -246,7 +246,7 @@ async fn r1_an_identity_only_row_holds_an_offset_and_one_key() {
     );
 }
 
-/// R2 (#1486). Each label column a per-series row carries is one more
+/// R2 (ProjectASAP/ASAPPlanner#1486). Each label column a per-series row carries is one more
 /// 4-byte key: `topk by (job) (5, max_over_time(m[5m]))` carries `job`
 /// beside the identity, 4 + 2 × 4 = 12 bytes beside each 16-byte state,
 /// 4,000 bytes per window more than the chain carrying no label (R1).
@@ -286,7 +286,7 @@ async fn r2_each_carried_label_column_is_one_more_key() {
     );
 }
 
-/// R3 (#1486). The row layout's sizes are deployment inputs replacing
+/// R3 (ProjectASAP/ASAPPlanner#1486). The row layout's sizes are deployment inputs replacing
 /// `stored_row_bytes_beside_state`: `state_offset_bytes_per_row`
 /// (default 4) and `key_bytes_per_label_column` (default 4). At 8 and 2,
 /// the identity-only chain of R1 holds 8 + 2 = 10 bytes beside each
@@ -319,7 +319,7 @@ async fn r3_the_row_layout_is_a_deployment_input() {
     assert!(error.contains("stored_row_bytes_beside_state"), "{error}");
 }
 
-/// S1 (#1486). A chain's measured entry gives the bytes one state's row
+/// S1 (ProjectASAP/ASAPPlanner#1486). A chain's measured entry gives the bytes one state's row
 /// takes in the view's files, `stored_bytes_per_state` (the view's file
 /// bytes ÷ states, the row's keys and offset included, as
 /// compressed on disk), beside `memory_bytes_per_state`, the decoded
@@ -372,7 +372,7 @@ async fn s1_stored_bytes_are_disk_and_writes_not_memory() {
     }
 }
 
-/// S2 (#1486, guard). Without `stored_bytes_per_state`, a window's stored
+/// S2 (ProjectASAP/ASAPPlanner#1486, guard). Without `stored_bytes_per_state`, a window's stored
 /// bytes are its decoded bytes: the report's `stored_bytes_per_window`
 /// equals `bytes_per_window`, and disk is the decoded bytes per retained
 /// window.
@@ -395,7 +395,7 @@ async fn s2_without_a_measured_stored_size_stored_is_decoded() {
     );
 }
 
-/// S3 (#1486). `stored_bytes_per_state` is interpolated between measured
+/// S3 (ProjectASAP/ASAPPlanner#1486). `stored_bytes_per_state` is interpolated between measured
 /// series counts exactly as `memory_bytes_per_state` is (linearly in log
 /// bytes over log series): entries at 100 and 10,000 series storing 2 and
 /// 8 bytes per state give √(2 × 8) = 4 at 1,000 series. An entry pair
@@ -435,7 +435,7 @@ async fn s3_stored_bytes_interpolate_like_memory_bytes() {
     );
 }
 
-/// S4 (#1486). `stored_bytes_per_state` sizes a state: an entry giving it
+/// S4 (ProjectASAP/ASAPPlanner#1486). `stored_bytes_per_state` sizes a state: an entry giving it
 /// without a sketch or an exact accumulator (here the `TimeRange`'s, which
 /// reads plain rows) is refused when the cost inputs load.
 #[tokio::test]
@@ -666,7 +666,7 @@ async fn d3_a_bounded_cache_holds_its_bound_and_reads_the_rest_cold() {
     );
 }
 
-/// D4 (#1486). A read from disk reads a window's stored bytes, while the
+/// D4 (ProjectASAP/ASAPPlanner#1486). A read from disk reads a window's stored bytes, while the
 /// cache holds decoded ones. D1's `max_over_time(m[1h])` every 5 min with
 /// `stored_bytes_per_state` 2 (decoded 16 + 8 per row) reads its 11 cold
 /// windows at 1,000 × 2 bytes each, every 300 s; its memory is as without
@@ -703,7 +703,7 @@ async fn d4_cold_reads_read_stored_bytes() {
     );
 }
 
-/// D5 (#1486). The cache bound is compared with decoded resident bytes,
+/// D5 (ProjectASAP/ASAPPlanner#1486). The cache bound is compared with decoded resident bytes,
 /// not stored ones: D3's chain under a bound of half its decoded resident
 /// memory holds the same memory and reads the same windows cold whether
 /// its stored bytes are a tenth of decoded or equal to them; only the

@@ -7,8 +7,8 @@ use asap_executor::{
     operators::{Expression, Operator, Reduction, SortKey},
     physical_planner::CompiledPhysicalDAG,
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
-    Error,
+    values::{SchemaRef, Value},
+    Batch, Error,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{AggIntent, GroupKeys};
@@ -207,7 +207,6 @@ fn compile_exact_evaluation(
     lookback_ms: i64,
     preserve_metric_name: bool,
 ) -> Result<Computation, Error> {
-    use asap_executor::operators::SummaryEvaluation;
     use asap_executor::summary_kernels::exact::ExactEvaluation;
     use planner_types::ir::schema::FieldDataType;
     use planner_types::summary_type::ExactKind;
@@ -218,16 +217,16 @@ fn compile_exact_evaluation(
     };
     let is_counter = statistic == ExactKind::Counter;
     let merge = Operator::summary_merge(exact_state_schema(family), 1, vec![0])?;
-    let evaluation = Operator::evaluation(
+    let evaluation = Operator::exact_evaluation(
         merge.schema(),
         1,
-        SummaryEvaluation::Exact(ExactEvaluation {
+        ExactEvaluation {
             statistic,
             counter_readout,
             lookback_ms: is_counter.then_some(lookback_ms),
             offset_ms: 0,
             anchored_at_ms: None,
-        }),
+        },
     )?;
     let project = Operator::project(
         evaluation.schema(),

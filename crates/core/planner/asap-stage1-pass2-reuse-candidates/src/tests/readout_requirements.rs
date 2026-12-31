@@ -1,14 +1,14 @@
 //! Step 3: readout requirements: what Pass 2 writes on the readouts and
 //! prunes with the levels (the level math is tested in `asap_accuracy`).
 
+use asap_memo::{Memo, MemoQuery, RequiredAccuracy, RootPruneReason};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::ir::QueryRoot;
-use asap_types::stages::{Memo, MemoQuery, RequiredAccuracy, RootPruneReason};
 use asap_types::summary_type::{SketchAlgorithm, SketchParams};
 use asap_types::workload::DataWorkload;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
+use asap_memo::test_support::memo_builders::*;
 
 /// A single quantile query with rank error 0.01: its one readout gets that
 /// requirement (λ = 1), and only the KLL builds whose rank error at δ = 1

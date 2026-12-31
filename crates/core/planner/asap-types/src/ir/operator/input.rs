@@ -7,11 +7,13 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use super::arguments::Source;
+use super::arguments::{Reduction, Source};
+use super::asap::ASAPOp;
 use super::node::{Operator, OperatorNode, OperatorResultKind};
 use super::non_asap::NonASAPOp;
 use crate::ir::schema::Schema;
 use crate::ir::SchemaDerivationError;
+use crate::summary_type::ReadoutValue;
 
 /// An input of an operator, as the rules read it.
 pub trait OperatorInput: Sized + Clone {
@@ -23,6 +25,28 @@ pub trait OperatorInput: Sized + Clone {
     /// (`Operator::scanned_sources` of its operator): a memo group's stored
     /// `GroupProperties::scanned_sources`, recomputed for a node tree.
     fn scanned_sources(&self) -> BTreeSet<Source>;
+
+    /// What a readout of this input's summary states is read as
+    /// (`SketchStatistic::output_type`): a series sample when they are a
+    /// per-entity build's (`Reduction::PerEntity`, a PromQL per-series
+    /// build), a column value for any other build, or when no build is
+    /// found. The one rule, which the IR's `SummaryEstimate` schema and the
+    /// executor's compile step both apply.
+    fn readout_value(&self) -> ReadoutValue {
+        match super::asap::summary_build(self) {
+            Some(
+                ASAPOp::SummaryAgg {
+                    reduction: Reduction::PerEntity,
+                    ..
+                }
+                | ASAPOp::SummaryTumblingWindowChain {
+                    reduction: Reduction::PerEntity,
+                    ..
+                },
+            ) => ReadoutValue::SeriesSample,
+            _ => ReadoutValue::Column,
+        }
+    }
 }
 
 /// A front-end node tree.
@@ -47,7 +71,9 @@ impl OperatorInput for Rc<OperatorNode> {
 /// An input of a rule: a real input `I`, or a build the rule constructs
 /// only while it derives.
 #[derive(Clone)]
-pub(crate) enum InputOrTemporaryBuild<I> {
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub enum InputOrTemporaryBuild<I> {
     Input(I),
     TemporaryBuild(Rc<TemporaryBuild<I>>),
 }
@@ -57,7 +83,9 @@ pub(crate) enum InputOrTemporaryBuild<I> {
 /// states stands for): an operator over `I`s with its derived schema and
 /// kind. Never stored in the memo. A rule never builds one over another
 /// rule's temporary build, so the type does not nest.
-pub(crate) struct TemporaryBuild<I> {
+// Public only for the planner's memo (asap-memo); not part of the contract.
+#[doc(hidden)]
+pub struct TemporaryBuild<I> {
     operator: Operator<InputOrTemporaryBuild<I>>,
     schema: Schema,
     result_kind: OperatorResultKind,
@@ -66,7 +94,7 @@ pub(crate) struct TemporaryBuild<I> {
 impl<I: OperatorInput> InputOrTemporaryBuild<I> {
     /// A non-ASAP `operator` with its derived schema and kind. Only non-ASAP
     /// rules derive it, which build no input themselves.
-    pub(crate) fn build(
+    pub fn build(
         operator: NonASAPOp<InputOrTemporaryBuild<I>>,
     ) -> Result<Self, SchemaDerivationError> {
         let schema = operator.output_schema()?;
@@ -74,10 +102,7 @@ impl<I: OperatorInput> InputOrTemporaryBuild<I> {
     }
 
     /// `operator` with `schema` and its derived kind.
-    pub(crate) fn with_schema(
-        operator: Operator<InputOrTemporaryBuild<I>>,
-        schema: Schema,
-    ) -> Self {
+    pub fn with_schema(operator: Operator<InputOrTemporaryBuild<I>>, schema: Schema) -> Self {
         let result_kind = operator.output_kind();
         Self::TemporaryBuild(Rc::new(TemporaryBuild {
             operator,

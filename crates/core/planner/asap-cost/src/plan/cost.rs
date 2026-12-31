@@ -30,6 +30,7 @@ use crate::{
     AnswerCache, CalibrationFit, CostInputs, CostModel, NodeCost, NodeCostSource, OperatorKind,
     ResourceUsage, ViewWindowCache, MEASURED_COST_SOURCE, MIXED_COST_SOURCE,
 };
+use asap_memo::anchor_is_evaluation_time;
 use asap_types::ir::operator::tumbling_window_chain::CoverLevel;
 use asap_types::ir::operator::Source;
 use asap_types::ir::properties::ExecutionTiming;
@@ -40,7 +41,7 @@ use asap_types::plan::physical_asap_dag::{
     PhysicalASAPOperatorPayload as Payload,
 };
 use asap_types::plan::time_window::{read_back_ms, windows_readers_need, TimeIndexedPlan};
-use asap_types::stages::{anchor_is_evaluation_time, Lifetime, StorageMedium};
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::SketchParams;
 use asap_types::workload::{
     greatest_common_divisor, AssumedDataFact, DataWorkload, FreeVariable, QueryWorkloadEntry,
@@ -90,7 +91,7 @@ impl PlanCost {
 /// lateness, then the refresh of the newest window of every ingestion-time
 /// view it reads, queued behind the refreshes closing at the same instant),
 /// then the request's execution on one query thread
-/// (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+/// (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, section
 /// 2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct QueryLatency {
@@ -281,7 +282,7 @@ pub fn plan_cost(
         grid_of
             .get(&id)
             .filter(|&&period_ms| period_ms > 0)
-            .map(|&period_ms| asap_types::stages::EvaluationGrid {
+            .map(|&period_ms| asap_types::plan::EvaluationGrid {
                 period_ms,
                 phase_ms: 0,
             })

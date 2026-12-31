@@ -34,5 +34,9 @@ name = "o11y_bench_promql"
 path = "tests/lowering_corpora/o11y_bench/o11y_bench_promql.rs"
 
 [[test]]
+name = "metrics_observability_corpus"
+path = "tests/lowering_corpora/metrics_observability/metrics_observability_corpus.rs"
+
+[[test]]
 name = "promql"
 path = "tests/main.rs"

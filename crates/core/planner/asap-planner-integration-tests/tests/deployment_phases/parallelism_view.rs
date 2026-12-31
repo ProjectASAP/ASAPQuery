@@ -120,7 +120,7 @@ fn built_when_the_window_closes_a_split_tasks_scan_is_duplicated() {
     }
 }
 
-/// #509 Example 1 with raw data kept (`docs/examples`): its two queries
+/// ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept (`docs/examples`): its two queries
 /// read one query-time `OneEvaluation` node.
 fn example1_view(inputs: &ParallelismInputs) -> ParallelismView {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

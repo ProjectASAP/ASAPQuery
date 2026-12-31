@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Pass2RuleError;
 use asap_accuracy::{readout_levels, AccuracyEvidence, ErrorMetricsOfMemo};
-use asap_types::accuracy::ReadoutValueCounts;
-use asap_types::stages::{
+use asap_memo::{
     CandidateForMemoGroupId, LogicalRequirements, Memo, MemoGroupId, RequiredAccuracy,
 };
+use asap_types::accuracy::ReadoutValueCounts;
 
 /// What step 3 leaves for the later steps beside the requirements it
 /// writes.

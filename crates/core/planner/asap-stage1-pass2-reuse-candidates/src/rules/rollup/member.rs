@@ -4,12 +4,12 @@
 use asap_types::ir::Slot;
 use std::collections::BTreeMap;
 
+use asap_memo::{AggregateDefinition, ColumnLineage, Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::SourceColumn;
 use asap_types::ir::operator::Reduction;
 use asap_types::ir::properties::selection::{constraint_of, Constraint};
 use asap_types::ir::schema::{DataType, FieldDataType, Schema};
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
-use asap_types::stages::{AggregateDefinition, ColumnLineage, Memo, MemoGroupId};
 use asap_types::summary_type::SummaryTypeCapability;
 
 use super::rewrite::rolled_up;

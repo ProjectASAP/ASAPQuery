@@ -17,8 +17,8 @@ mod update;
 pub use asap_sketchlib::SketchAlgorithm;
 pub use capability::{
     absorbed_free_variables, lists_keys_after, FreeVariableRead, FreeVariableShape, MergeInputRule,
-    MergedError, Readout, ReadoutCapability, StateAtCut, StatisticKind, SummaryTypeCapability,
-    SupportedSummary,
+    MergedError, Readout, ReadoutCapability, ReadoutValue, StateAtCut, StatisticKind,
+    SummaryTypeCapability, SupportedSummary,
 };
 pub use family::SummaryFamily;
 pub use parameter_lists::parameter_list;

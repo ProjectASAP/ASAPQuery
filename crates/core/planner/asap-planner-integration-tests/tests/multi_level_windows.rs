@@ -313,6 +313,7 @@ async fn a_cover_is_charged_on_its_readers_grid() {
         dag: dag.clone(),
         query_texts: vec![],
         free_variables: vec![],
+        metric_signs: vec![],
     };
     let cost = plan_cost(&plan.dag, &entries, &data, &CostInputs::default(), &[])
         .unwrap()

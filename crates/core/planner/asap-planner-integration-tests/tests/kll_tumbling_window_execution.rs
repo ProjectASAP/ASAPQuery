@@ -2,13 +2,13 @@
 use crate::physical_common;
 use asap_executor::sources::InMemoryDataStore;
 use asap_executor::{
-    operators::{Operator, SummaryEvaluation},
+    operators::Operator,
     physical_planner::{compile, test_support::views_at, CompiledPhysicalDAG},
     plan::{PhysicalDAG, PhysicalOperator, PlanProperties},
     runtime::{Input, Limits, OutputStream, RunContext, Scope},
     summary_kernels::datasketches_kll::DatasketchesKLLAccumulator,
-    values::{Batch, SchemaRef, Value},
-    AggregateCore, Error,
+    values::{SchemaRef, Value},
+    AggregateCore, Batch, Error,
 };
 use asap_types::ir::operator::arguments::TimeShift;
 use asap_types::ir::operator::{GroupKeys, Reduction, Source};
@@ -19,7 +19,7 @@ use asap_types::ir::{ASAPOp, NonASAPOp, OperatorNode, QueryRoot, TimeRangeKind};
 use asap_types::plan::materialized_view::{MaterializedView, ViewStateKey};
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
 use asap_types::plan::physical_asap_dag::ViewCoverage;
-use asap_types::stages::{Lifetime, StorageMedium};
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::{SketchAlgorithm, SketchStatistic, SummaryUpdate};
 use futures::{executor::block_on, StreamExt};
 use std::{
@@ -251,10 +251,11 @@ fn restore(schema: SchemaRef, states: &[Arc<dyn AggregateCore>]) -> Batch {
     .unwrap()
 }
 fn evaluation(schema: SchemaRef, q: f64) -> Operator {
-    Operator::evaluation(
+    Operator::sketch_evaluation(
         schema,
         0,
-        SummaryEvaluation::Sketch(SketchStatistic::Quantile { q }),
+        SketchStatistic::Quantile { q },
+        asap_types::summary_type::ReadoutValue::Column,
     )
     .unwrap()
 }

@@ -3,16 +3,16 @@
 use asap_types::ir::Slot;
 use std::time::Duration;
 
+use asap_memo::test_support::memo_builders::{group, query, scan_group, try_candidate};
+use asap_memo::{
+    CandidateForMemoGroupId, LogicalASAPMemoCandidates, PhysicalCandidate, PhysicalEdge,
+};
 use asap_types::ir::operator::Reduction;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::{
-    CandidateForMemoGroupId, LogicalASAPMemoCandidates, PhysicalCandidate, PhysicalEdge,
-    PhysicalProperties, StorageMedium,
-};
+use asap_types::plan::{PhysicalProperties, StorageMedium};
 use asap_types::summary_type::{parameter_list, SketchAlgorithm, SketchParams, SummaryUpdate};
-use asap_types::test_support::memo_builders::{group, query, scan_group, try_candidate};
 use asap_types::workload::{
     Predictability, Query, QueryRecurrence, QueryRequirements, RepeatedDemand, RepetitionInterval,
     TimestampMs,

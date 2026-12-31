@@ -10,7 +10,7 @@ use crate::ir::scalar::ColumnRef;
 use crate::ir::schema::{FieldDataType, Schema};
 use crate::ir::Slot;
 use crate::ir::{ASAPOp, NonASAPOp, Operator};
-use crate::stages::{Lifetime, PhysicalProperties, StorageMedium};
+use crate::plan::{Lifetime, PhysicalProperties, StorageMedium};
 use crate::summary_type::{
     ExactKind, ExactParams, SketchParameterRange, SketchParams, SketchStatistic, StatisticKind,
     SummaryFamily, SummaryTypeCapability, SummaryUpdate,
@@ -509,6 +509,59 @@ fn readout_matches_an_estimate_by_statistic_and_the_state_it_reads() {
     assert!(!matches(&kll_total, &build(kll()), qt_one()));
 }
 
+/// A readout also matches a `SummaryJoin` reading that statistic from an
+/// `inner` state of that algorithm: KLL `Rank` matches the per-binding
+/// count above a threshold (rank(+Inf) - rank(t), both sides read as
+/// `Rank`), Count-Min `ItemFrequency` the per-binding count of an item.
+#[test]
+fn readout_matches_a_summary_join_by_statistic_and_the_state_it_reads() {
+    let readout = |summary_type, statistic| CandidateExclusion {
+        readout: Some(SketchReadout {
+            summary_type,
+            statistic,
+        }),
+        ..Default::default()
+    };
+    let join = |query| {
+        Operator::ASAP(ASAPOp::SummaryJoin {
+            outer: 1,
+            inner: 0,
+            partition_keys: vec![],
+            query,
+            parameter: 0,
+        })
+    };
+    let reading = |operator, state| CandidateDescription {
+        read_summary_type: state,
+        ..described(operator, None, qt_none())
+    };
+    let (kll_state, cms_state) = (
+        kll(),
+        FieldDataType::Sketch(SketchAlgorithm::CountMinSketch),
+    );
+    let (rank_join, frequency_join) = (
+        join(StatisticKind::Rank),
+        join(StatisticKind::ItemFrequency),
+    );
+    let kll_rank = readout(SketchAlgorithm::KLL, StatisticKind::Rank);
+    let cms_frequency = readout(
+        SketchAlgorithm::CountMinSketch,
+        StatisticKind::ItemFrequency,
+    );
+    assert!(kll_rank.matches(&reading(&rank_join, Some(&kll_state))));
+    assert!(!kll_rank.matches(&reading(&frequency_join, Some(&kll_state))));
+    assert!(!kll_rank.matches(&reading(&rank_join, Some(&cms_state))));
+    assert!(!kll_rank.matches(&reading(&rank_join, None)));
+    assert!(cms_frequency.matches(&reading(&frequency_join, Some(&cms_state))));
+    assert!(!cms_frequency.matches(&reading(&rank_join, Some(&cms_state))));
+    // A readout and `operator: SummaryJoin` share an operator.
+    let with_join = CandidateExclusion {
+        operator: Some(OperatorKind::SummaryJoin),
+        ..kll_rank
+    };
+    assert_eq!(with_join.invalid_reason(), None);
+}
+
 // ---------------------------------------------------------------------------
 // Expansion.
 
@@ -742,7 +795,7 @@ fn invalid_excluded_candidates_are_rejected() {
 /// itself and matches nothing, so it is bad input: a state family, θ range
 /// (state builds only) with another operator, an
 /// `aggregate_measure` (an `Aggregate` only) with another operator, a
-/// `readout` (a `SummaryEstimate` only) with another operator or with a
+/// `readout` (a `SummaryEstimate` or `SummaryJoin` only) with another operator or with a
 /// build-only field, and `per_entity_reduction` with an operator that has
 /// no reduction. Fields that do share an operator are accepted.
 #[test]

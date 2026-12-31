@@ -12,7 +12,7 @@
 //! parameters, sizes, sharing, timing or lifetime alone, at the committed
 //! plan's cost, passes (see the corpus snapshot module docs).
 //!
-//! Small multi-query workloads (#1278) each exercise one planner behavior:
+//! Small multi-query workloads (ProjectASAP/ASAPPlanner#1278) each exercise one planner behavior:
 //! rollup across label sets, top-k reuse, chain widths and sharing, avg as
 //! Sum / Count, and which sketches an accuracy target or a declared value
 //! sign admits. Their `covers` line says what the workload exercises, not

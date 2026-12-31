@@ -75,7 +75,7 @@ pub enum Expression {
         name: String,
     },
     /// Canonical encoding of a label map, or of a series identity, less
-    /// `excluding`, identical to `promql_rows::encode_series_identity`.
+    /// `excluding`, identical to `series_identity::encode_series_identity`.
     LabelIdentity {
         column: usize,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -449,10 +449,8 @@ impl Expression {
                 match &row[*column] {
                     Value::Utf8(identity) => {
                         return Ok(Value::Utf8(
-                            crate::physical_planner::promql_rows::series_identity_without(
-                                identity, excluding,
-                            )?
-                            .into(),
+                            crate::series_identity::series_identity_without(identity, excluding)?
+                                .into(),
                         ));
                     }
                     Value::Map(entries) => {
@@ -470,9 +468,7 @@ impl Expression {
                     }
                     _ => return Err(invalid("label identity requires a map or series identity")),
                 }
-                Value::Utf8(
-                    crate::physical_planner::promql_rows::encode_series_identity(&labels)?.into(),
-                )
+                Value::Utf8(crate::series_identity::encode_series_identity(&labels)?.into())
             }
             Column(i) => row[*i].clone(),
             Literal { value, .. } => value.clone(),

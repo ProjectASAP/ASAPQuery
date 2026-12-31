@@ -104,7 +104,7 @@ async fn exact_aggregate_and_sketch_share_one_scan() {
 // Problem 3: a summary can sit below a set operator — each side of the
 // UNION ALL holds its own SummaryEstimate.
 #[tokio::test]
-#[ignore = "plan selection picks the exact plan: a query-time summary on each side never costs less than the exact aggregate until Pass 2 shares it (#580)"]
+#[ignore = "plan selection picks the exact plan: a query-time summary on each side never costs less than the exact aggregate until Pass 2 shares it (ProjectASAP/ASAPPlanner#580)"]
 async fn each_side_of_union_all_holds_a_summary_estimate() {
     let root = plan(
         "SELECT approx_distinct(l_partkey) FROM lineitem \

@@ -11,16 +11,15 @@ use asap_executor::operators::Operator;
 use asap_executor::plan::PhysicalDAG;
 use asap_executor::planner::ir::schema::DataType;
 use asap_executor::planner::ir::schema::{Field, FieldDataType, Schema};
-use asap_executor::planner::stages::Lifetime;
+use asap_executor::planner::plan::Lifetime;
 use asap_executor::planner::summary_type::{
     ExactKind, ExactParams, SketchAlgorithm, SketchParams, SketchStatistic,
 };
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::summary_kernels::exact::ExactAccumulator;
 use asap_executor::summary_kernels::CountMinSketchAccumulator;
-use asap_executor::values::{
-    family_has_view_layout, Batch, BatchColumn, SchemaRef, StateColumn, Value,
-};
+use asap_executor::values::{SchemaRef, Value};
+use asap_executor::{family_has_view_layout, Batch, BatchColumn, StateColumn};
 use asap_executor::{AggregateCore, StateColumnUpdater};
 use futures::{executor::block_on, StreamExt};
 use std::borrow::Cow;

@@ -16,10 +16,11 @@ use asap_executor::summary_kernels::{
     exact::ExactAccumulator, univmon::UnivMonAccumulator, DDSketchAccumulator,
     DatasketchesKLLAccumulator, HllSketchAccumulator, KmvAccumulator,
 };
-use asap_executor::values::{Batch, SchemaRef, Value};
+use asap_executor::values::{SchemaRef, Value};
+use asap_executor::Batch;
 use asap_executor::{AggregateCore, StateColumnUpdater};
 use futures::{executor::block_on, StreamExt};
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;

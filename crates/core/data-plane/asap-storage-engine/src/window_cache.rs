@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
-use asap_executor::values::Batch;
+use asap_executor::Batch;
 use asap_executor::Error;
 
 /// One view's window, by the end of its range and its revision.
@@ -433,7 +433,7 @@ mod tests {
         cache.evict_idle(t0 + Duration::from_secs(61));
         assert_eq!(cache.stats().entries, 0);
 
-        // An explicit idle time (`--view-cache-idle-ms 60000`): every view
+        // An explicit idle time (`view_cache_retention_period_ms: 60000`): every view
         // leaves after 60 s.
         let cache = WindowCache::new(None, Some(Duration::from_secs(60)));
         cache.set_view_idle(1, Some(Duration::from_secs(120)));
@@ -441,7 +441,7 @@ mod tests {
         cache.evict_idle(t0 + Duration::from_secs(61));
         assert_eq!(cache.stats().entries, 0);
 
-        // No idle time (`--view-cache-idle-ms 0`): nothing leaves, whatever
+        // No idle time (`view_cache_retention_period_ms: 0`): nothing leaves, whatever
         // a view's readers ask.
         let cache = WindowCache::new(None, None).idle_from_readers();
         cache.set_view_idle(1, Some(Duration::from_secs(120)));

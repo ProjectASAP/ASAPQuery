@@ -1,6 +1,6 @@
 //! A deployment runtime installs and runs the Planner's plan with public
 //! APIs only: `asap_planner` to plan, `asap_executor` to execute (issue
-//! #749). The executor links here without its `test-support` feature, so
+//! ProjectASAP/ASAPPlanner#749). The executor links here without its `test-support` feature, so
 //! the compiler checks that no internal is used (CI runs
 //! `cargo check -p asap-planner --tests --locked` on its own for that).
 
@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use crate::time_series;
 use asap_executor::runtime::{Limits, RunContext, Scope};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_planner::{
     plan_installable, AbsoluteWindow, CandidateExclusion, CostInputs, DeploymentCapabilities,
     ExecutionTiming, FrontendInput, IngestionRefresh, InstallablePlan, OperatorKind,
@@ -28,7 +29,7 @@ const EVALUATION_MS: i64 = 3_600_000;
 
 /// Repeating PromQL `queries`, each every 10 minutes at rank error 0.01 and
 /// δ 0.01, over 1,000 ingesting `latency_ms` series sampled every second:
-/// #509 Example 4b when the one query is its p99.
+/// ProjectASAP/ASAPPlanner#509 Example 4b when the one query is its p99.
 fn workload(queries: &[&str]) -> PlanningWorkload {
     let every_10_minutes: Vec<(&str, u64)> =
         queries.iter().map(|&query| (query, 600_000)).collect();
@@ -283,9 +284,9 @@ async fn an_instant_selector_reads_the_latest_sample_per_series() {
     assert_eq!(answered[0].1, 110.0);
 }
 
-// ── A ratio of two relative-error quantiles (issue #852) ────────────────────
+// ── A ratio of two relative-error quantiles (issue ProjectASAP/ASAPPlanner#852) ────────────────────
 
-// ── Materialized views refreshed from materialized views (issue #781) ──────────────────
+// ── Materialized views refreshed from materialized views (issue ProjectASAP/ASAPPlanner#781) ──────────────────
 
 /// The MVP benchmark's p99 query: the per-series p99 of a gauge over 100 s,
 /// averaged per (region, service, job), every second, within 0.05 at
@@ -396,9 +397,9 @@ async fn check_plan_compiles_reports_the_executors_error() {
     );
 }
 
-// ── Classic-histogram `histogram_quantile` (issue #890) ─────────────────────
+// ── Classic-histogram `histogram_quantile` (issue ProjectASAP/ASAPPlanner#890) ─────────────────────
 
-// ── PromQL absent() (issue #895) ─────────────────────────────────────────────
+// ── PromQL absent() (issue ProjectASAP/ASAPPlanner#895) ─────────────────────────────────────────────
 
 // ── Tumbling-window chains built at query time ───────────────────────────────
 
@@ -893,8 +894,8 @@ async fn instant_selector_shapes_answer_from_views_without_raw_samples() {
 const STALE_MARKER: f64 = f64::from_bits(0x7ff0_0000_0000_0002);
 
 /// An instant selector served from a latest-sample state ends a series at
-/// its stale marker, as the raw-sample plan does (#1659), and of a stale
-/// marker and a value at one time keeps the first (#1689). Over
+/// its stale marker, as the raw-sample plan does (ProjectASAP/ASAPPlanner#1659), and of a stale
+/// marker and a value at one time keeps the first (ProjectASAP/ASAPPlanner#1689). Over
 /// [`instant_samples`] plus, in the 1 s lookback, series `h` (5 at T -
 /// 800 ms, then a stale marker at T - 200 ms: ended), `i` (a stale marker,
 /// then 7, both at T - 500 ms: ended) and `j` (7, then a stale marker,

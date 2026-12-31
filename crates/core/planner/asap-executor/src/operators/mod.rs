@@ -3,8 +3,8 @@ mod aligned_binary;
 use crate::plan::{Boundedness, Emission, PhysicalOperator, PlanProperties};
 use crate::{
     runtime::{Cooperative, Input, OutputStream, Reservation, RunContext},
-    values::{field, plain, Batch, SchemaRef, Value},
-    Error,
+    values::{field, plain, SchemaRef, Value},
+    Batch, Error,
 };
 use futures::StreamExt;
 use planner_types::ir::scalar::ColumnRef;
@@ -301,6 +301,10 @@ enum Kind {
     Evaluation {
         state: usize,
         query: SummaryEvaluation,
+        /// What a sketch readout's value is read as, which types it
+        /// (`SketchStatistic::output_type`); `None` for an exact readout.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_as: Option<planner_types::summary_type::ReadoutValue>,
     },
     /// A per-binding readout (built by [`Operator::summary_join`]): inputs
     /// the states (`state` their summary column), then the outer rows.

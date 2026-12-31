@@ -8,10 +8,10 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use asap_memo::{CandidateForMemoGroupId, Memo, MemoGroupId};
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
 use asap_types::ir::operator::AggIntent;
 use asap_types::ir::{NonASAPOp, Operator, QueryRoot, ScalarExpr, Slot};
-use asap_types::stages::{CandidateForMemoGroupId, Memo, MemoGroupId};
 use asap_types::summary_type::SketchStatistic;
 use asap_types::workload::{FreeVariableDomain, FreeVariableValue};
 

@@ -1,7 +1,7 @@
 //! Helpers for the Planner's own tests (`test-support`).
 
 use super::*;
-use planner_types::stages::{Lifetime, StorageMedium};
+use planner_types::plan::{Lifetime, StorageMedium};
 use std::collections::HashMap;
 
 /// Set θ on every sketch build among `nodes` (`SummaryAgg`,
@@ -62,7 +62,7 @@ pub fn views_at(
             nodes.contains(&(node.id as NodeId))
                 && !matches!(
                     node.lifetime,
-                    planner_types::stages::Lifetime::AcrossEvaluations(_)
+                    planner_types::plan::Lifetime::AcrossEvaluations(_)
                 )
         })
         .map(|node| node.id as NodeId)

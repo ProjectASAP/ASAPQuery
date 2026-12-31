@@ -82,7 +82,7 @@ use thiserror::Error;
 use super::physical_asap_dag::{PhysicalASAPDAGValidationError, PhysicalASAPNodeId, ViewCoverage};
 use super::time_window::{self, AbsoluteWindow, TimeIndexedPlan, TimeWindow};
 use crate::ir::operator::arguments::Source;
-use crate::stages::EvaluationGrid;
+use crate::plan::EvaluationGrid;
 
 /// One materialized view of a DAG: what its stored state is, what it is
 /// refreshed from, when, and for how long it is retained.

@@ -27,7 +27,7 @@ use asap_types::plan::physical_asap_dag::{
 };
 
 use super::sil_free_variables::{free_variable_relation_nodes, plan_in_mode, MODES};
-use asap_types::stages::Lifetime;
+use asap_types::plan::Lifetime;
 use asap_types::workload::{
     DataWorkload, FreeVariableDomain, FreeVariableSource, QueryRecurrence, RepeatedDemand,
     RepetitionInterval,
@@ -362,7 +362,7 @@ async fn keys_does_not_shrink_the_values_a_failure_probability_splits_over() {
     .expect("the intent lowers");
     assert_eq!(slot_rows(&lowered, "q2"), (40, Some(10)));
     let q2 = query_index(&lowered, "q2");
-    let memo = asap_stage0_memo::memo_of_queries(
+    let memo = asap_memo::Memo::from_queries(
         &lowered.parsed.roots()[q2..=q2],
         &[None],
         &data(40, 1000, 1000.0),
@@ -814,6 +814,7 @@ async fn a_plan_of_a_dag_installs_its_free_variables() {
         planned.plan.dag.clone(),
         planned.plan.query_texts.clone(),
         &lowered.parsed.query_workload().free_variables.clone(),
+        &data,
     )
     .expect("a valid plan");
     assert_eq!(rebuilt, planned.plan);
@@ -1565,9 +1566,7 @@ async fn intent_full_plans_once_under_every_cost_model() {
                 &parsed,
                 models
                     .with_deployment_capabilities(&capabilities)
-                    .with_free_variable_serving(
-                        asap_types::stages::FreeVariableServing::StaticStates,
-                    ),
+                    .with_free_variable_serving(asap_memo::FreeVariableServing::StaticStates),
             ),
         )
         .expect("the workload with free variables plans");

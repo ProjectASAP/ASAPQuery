@@ -1,6 +1,6 @@
 //! Recognition of the SQL frequency idioms at the query root.
 //!
-//! #509 Example 2 writes `L2(x)` and `Entropy(x)` as SQL idioms over grouped
+//! ProjectASAP/ASAPPlanner#509 Example 2 writes `L2(x)` and `Entropy(x)` as SQL idioms over grouped
 //! unit counts. [`recognize_frequency_idioms`] names them as
 //! `FrequencyL2` / `FrequencyEntropy` intents, so Pass 1 can offer exact and
 //! summary candidates (UnivMon among them) for each. It preserves the

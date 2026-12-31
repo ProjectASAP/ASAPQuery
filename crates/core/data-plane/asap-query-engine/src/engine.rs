@@ -20,6 +20,9 @@ use crate::result_cache::ResultCache;
 use crate::workers::InstalledQueries;
 use crate::CompiledQueries;
 
+/// How long a query-time result is kept behind the watermark.
+const QUERY_TIME_RESULTS_RETENTION_MS: i64 = 60_000;
+
 /// How the query engine compiles and runs the plan's queries. How many
 /// workers run them and which runs are shared is the installed plan's
 /// parallelism plan ([`QueryParallelism`](asap_executor::planner::plan::parallelism_plan::QueryParallelism)).
@@ -27,8 +30,6 @@ use crate::CompiledQueries;
 pub struct QueryOptions {
     /// The most bytes one query run may hold.
     pub run_memory_limit_bytes: usize,
-    /// How long a query-time result is kept after its evaluation time.
-    pub query_time_results_retention_ms: u64,
     /// The most bytes of query-time results kept.
     pub query_time_results_max_bytes: usize,
     /// Keep each planned query's final answer at each evaluation time.
@@ -38,10 +39,13 @@ pub struct QueryOptions {
     /// How much longer than the plan's retention views are kept, which
     /// bounds how far back the result cache keeps answers.
     pub view_retention_margin_ms: u64,
-    /// Every answer must come from the plan (`--no-forward`): a plan with a
-    /// query the engine cannot run is refused at install, and a query the
-    /// plan does not answer is refused, not forwarded.
-    pub no_forward: bool,
+    /// Another database answers what this engine does not. Without one, a
+    /// plan with a query the engine cannot run is refused at install.
+    pub has_existing_database: bool,
+    /// Raw reads return only the series a `Scan`'s label predicates
+    /// select; `false` reads every series in the time range (for
+    /// comparison).
+    pub label_pushdown: bool,
 }
 
 /// The query engine: answers the installed plan's queries on the `query-N`
@@ -72,8 +76,9 @@ impl ExecutorQueryEngine {
     }
 
     /// `plan`'s queries compiled, one run per task of its parallelism
-    /// plan; refused when the tasks disagree with the DAG, and under
-    /// `--no-forward` when the engine cannot run one; nothing started.
+    /// plan; refused when the tasks disagree with the DAG, and when
+    /// the engine cannot run one and no other database would answer it;
+    /// nothing started.
     fn compile(&self, plan: &InstalledPlan) -> anyhow::Result<CompiledQueries> {
         let options = &self.options;
         let views = plan.plan.materialized_views()?;
@@ -81,7 +86,7 @@ impl ExecutorQueryEngine {
             max_bytes: options.run_memory_limit_bytes,
         };
         let results = QueryTimeResults::new(
-            asap_storage_engine::millis(options.query_time_results_retention_ms),
+            QUERY_TIME_RESULTS_RETENTION_MS,
             options.query_time_results_max_bytes,
         );
         let compiled = CompiledQueries::new(
@@ -96,19 +101,21 @@ impl ExecutorQueryEngine {
                     options.result_cache_max_bytes,
                 )
             }),
-        )?;
+        )?
+        .with_label_pushdown(options.label_pushdown);
         tracing::info!(
             shared = ?compiled.shared_nodes(),
             "query-time OneEvaluation nodes shared across queries"
         );
         let unexecutable = compiled.unexecutable();
-        if options.no_forward && !unexecutable.is_empty() {
+        if !options.has_existing_database && !unexecutable.is_empty() {
             let reasons: Vec<String> = unexecutable
                 .iter()
                 .map(|(query, reason)| format!("{query:?}: {reason}"))
                 .collect();
             anyhow::bail!(
-                "--no-forward refuses a plan with queries the data plane cannot run: {}",
+                "AsapDB cannot run these queries of the plan: {}. Remove them from the workload, or set \
+                 `existing_database` to a database that answers them",
                 reasons.join("; ")
             );
         }
@@ -182,8 +189,8 @@ impl ExecutorQueryEngine {
     }
 
     /// Whether [`Self::install`] would take `plan`, without starting
-    /// anything: no plan installed yet, and its queries compile (and, under
-    /// `--no-forward`, the engine can run every one).
+    /// anything: no plan installed yet, and its queries compile
+    /// (and, without an existing database, the engine can run every one).
     pub(crate) fn check(&self, plan: &InstalledPlan) -> Result<(), InstallError> {
         self.refuse_a_second_plan()?;
         self.compile(plan)
@@ -271,12 +278,12 @@ mod tests {
     async fn the_query_engine_installs_once_and_reports_not_ready() {
         let options = QueryOptions {
             run_memory_limit_bytes: 1 << 30,
-            query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 20,
             result_cache: true,
             result_cache_max_bytes: 1 << 20,
             view_retention_margin_ms: 60_000,
-            no_forward: false,
+            has_existing_database: true,
+            label_pushdown: true,
         };
         let engine = ExecutorQueryEngine::new(
             options,
@@ -355,12 +362,12 @@ mod tests {
     fn engine() -> ExecutorQueryEngine {
         let options = QueryOptions {
             run_memory_limit_bytes: 1 << 30,
-            query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 20,
             result_cache: false,
             result_cache_max_bytes: 0,
             view_retention_margin_ms: 0,
-            no_forward: false,
+            has_existing_database: true,
+            label_pushdown: true,
         };
         ExecutorQueryEngine::new(
             options,
@@ -368,7 +375,7 @@ mod tests {
         )
     }
 
-    /// #509 Example 1 with raw data kept, installed as plan 1 with the
+    /// ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept, installed as plan 1 with the
     /// planner's parallelism plan for `inputs`: `sum by (job)
     /// (rate(m[1m]))` and `topk by (job) (10, sum_over_time(m[1m]))`, both
     /// reading one query-time `OneEvaluation` `TimeRange` over the scan of
@@ -482,7 +489,7 @@ mod tests {
                         .iter_mut()
                         .find(|n| n.id == shared)
                         .unwrap();
-                    node.lifetime = asap_executor::planner::stages::Lifetime::None;
+                    node.lifetime = asap_executor::planner::plan::Lifetime::None;
                 }),
                 "but only query-time OneEvaluation nodes are shared",
             ),

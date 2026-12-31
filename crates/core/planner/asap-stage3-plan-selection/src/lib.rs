@@ -1,5 +1,5 @@
 //! Stage 3, plan selection
-//! (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+//! (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
 //! section 3, "Stage 3: baseline selection and plan output", and sections
 //! 4 and 5).
 //!
@@ -38,9 +38,9 @@ use asap_cost::{
     request_overhead_cost_per_second, ClusterObjective, CostInputs, CostModel, LatencyCalibration,
     ResourceUnitCost,
 };
+use asap_memo::{MemoGroupId, PhysicalASAPMemoCandidates, PruneReason, PrunedCandidate};
 use asap_types::deployment_capabilities::FinalResultsCache;
 use asap_types::plan::physical_asap_dag::PhysicalASAPDAG;
-use asap_types::stages::{MemoGroupId, PhysicalASAPMemoCandidates, PruneReason, PrunedCandidate};
 use asap_types::workload::{DataWorkload, GroupLatencyBound, QueryDependency, QueryWorkloadEntry};
 
 use crate::cost::{execution_costs, execution_quantities, Quantity};
@@ -81,7 +81,7 @@ pub use report::{
 /// `PhysicalASAPDAG` node per selected execution, its inputs from the
 /// selected edges, each node's `selected_physical_candidate` set and each
 /// materialized view node's `view_coverage` from its memo group
-/// (`asap_types::plan::view_coverage`).
+/// (`asap_memo::view_coverage`).
 /// `entries[q]` is query `q`'s workload entry; `latency_targets` the
 /// workload's group latency bounds and which queries start after which
 /// ([`LatencyTargets`]). Cost model 1
@@ -473,7 +473,7 @@ pub fn select_plan(
                 candidate,
                 reason: match costs
                     .short_of_source_rows
-                    .get(&asap_types::stages::PhysicalCandidateId(v))
+                    .get(&asap_types::plan::PhysicalCandidateId(v))
                 {
                     Some(short) => PruneReason::ReadsFewerSourceRowsThanItsRange {
                         rows: short.rows,

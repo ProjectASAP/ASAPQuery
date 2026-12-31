@@ -7,7 +7,8 @@
 use asap_executor::physical_planner::{compile, test_support::views_at};
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::InMemoryDataStore;
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{AtModifier, Reduction, TimeShift};
 use planner_types::ir::scalar::ColumnRef;
@@ -513,7 +514,7 @@ fn chain_over_shift_and_raw_scan_answers(
 }
 
 // A chain of 1-minute windows built for its readers over `TimeShift(s)`
-// (#1336), at query time or as an unbound ingestion-time view, read by
+// (ProjectASAP/ASAPPlanner#1336), at query time or as an unbound ingestion-time view, read by
 // `TimeRange(5m)`: the query reads the raw window `(T - s - 5m, T - s]`,
 // so the chain builds its windows from those rows. Samples are on whole
 // minutes, so at T = 4 h with s = 30 s the window holds the samples at
@@ -682,7 +683,7 @@ fn raw_scan_answer(shift_ms: i64, evaluation_time_ms: i64) -> BTreeMap<String, f
 }
 
 // A chain of 1-minute windows stored at ingestion time over `TimeShift(s)`
-// (#1704), with `s` below, equal to and above the window width and at
+// (ProjectASAP/ASAPPlanner#1704), with `s` below, equal to and above the window width and at
 // refresh phases 0 and 30 s, read by `TimeRange(5m)` at whole-minute and
 // other evaluation times, with the retention the planner sizes: the query
 // reads the raw window `(T - s - 5m, T - s]`. The chain's windows are
@@ -828,7 +829,7 @@ fn wider_windows_merged_from_a_chain_over_a_time_shift_are_refused() {
     }
 }
 
-// A query-time chain reads `TimeShift(s)` through a `Filter` (#1704): a
+// A query-time chain reads `TimeShift(s)` through a `Filter` (ProjectASAP/ASAPPlanner#1704): a
 // `Filter` passes its rows on with their own times, so the shift still
 // moves the window the chain reads, and each answer equals the raw-scan
 // plan's over the same shift (the `Filter` keeps every row). Before, the

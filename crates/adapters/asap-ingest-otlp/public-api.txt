@@ -21,7 +21,7 @@ pub fn asap_ingest_otlp::Decoded<Sample, Series>::rejection_message(&self) -> co
 pub struct asap_ingest_otlp::LabelOptions
 pub asap_ingest_otlp::LabelOptions::promote_resource_attributes: alloc::vec::Vec<alloc::string::String>
 impl asap_ingest_otlp::LabelOptions
-pub fn asap_ingest_otlp::LabelOptions::from_flag(&[alloc::string::String]) -> Self
+pub fn asap_ingest_otlp::LabelOptions::from_setting(&[alloc::string::String]) -> Self
 pub struct asap_ingest_otlp::Limits
 pub asap_ingest_otlp::Limits::max_compressed_bytes: usize
 pub asap_ingest_otlp::Limits::max_decompressed_bytes: usize
@@ -35,6 +35,8 @@ pub fn asap_ingest_otlp::Status::fmt(&self, &mut core::fmt::Formatter<'_>) -> co
 impl prost::message::Message for asap_ingest_otlp::Status
 pub fn asap_ingest_otlp::Status::clear(&mut self)
 pub fn asap_ingest_otlp::Status::encoded_len(&self) -> usize
+pub const asap_ingest_otlp::METRICS_PATH: &str
 pub fn asap_ingest_otlp::decode_samples(&[u8], core::option::Option<&str>, &asap_ingest_otlp::LabelOptions, &asap_ingest_otlp::Limits) -> core::result::Result<asap_ingest_otlp::Decoded<asap_storage_engine::store::RawSample, &'static asap_storage_engine::series_ids::Series>, asap_ingest_otlp::OtlpError>
+pub async fn asap_ingest_otlp::refuse_grpc(impl core::ops::function::Fn() -> &'static str + core::clone::Clone + core::marker::Send + core::marker::Sync + 'static, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn asap_ingest_otlp::router(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_otlp::Limits, asap_ingest_otlp::LabelOptions) -> axum::routing::Router
 pub async fn asap_ingest_otlp::serve_grpc(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_otlp::Limits, asap_ingest_otlp::LabelOptions, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>

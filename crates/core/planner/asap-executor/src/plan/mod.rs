@@ -1,15 +1,14 @@
 //! Immutable physical DAG, operator contracts and pre-execution validation.
-use crate::{
-    runtime::{IngestionOutputs, Input, OutputStream, RunContext},
-    Error,
-};
-use planner_types::stages::Lifetime;
+use crate::runtime::{IngestionOutputs, Input, OutputStream, RunContext};
+pub use crate::values::error::NodeId;
+use crate::values::Error;
+use planner_types::plan::Lifetime;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Debug,
 };
-pub type NodeId = u64;
 mod properties;
+mod run;
 pub use properties::{Boundedness, Emission, PlanProperties};
 /// Operators own computation. The runtime provides already-connected inputs;
 /// an operator must not recursively execute another plan node itself.
@@ -182,7 +181,7 @@ impl<'a, V: 'a, S: Clone + PartialEq + Debug + 'a> PhysicalDAG<'a, V, S> {
     where
         'a: 'r,
     {
-        crate::runtime::execute(self, roots, context)
+        run::execute(self, roots, context)
     }
     /// An ingestion run: one future that resolves to every root's batches,
     /// in `roots` order, for the caller to write. Rejects a query scope (run
@@ -195,6 +194,6 @@ impl<'a, V: 'a, S: Clone + PartialEq + Debug + 'a> PhysicalDAG<'a, V, S> {
     where
         'a: 'r,
     {
-        crate::runtime::execute_ingestion(self, roots, context)
+        run::execute_ingestion(self, roots, context)
     }
 }

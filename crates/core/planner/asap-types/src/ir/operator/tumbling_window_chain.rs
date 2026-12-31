@@ -173,7 +173,7 @@ fn cover_into(
 /// over 5 min and 15 s: `[11.05, 19.0]`; every 60 s: `[11.2, 16.0]`.
 pub fn mean_cover_windows_per_level(
     range_ms: u64,
-    grid: crate::stages::EvaluationGrid,
+    grid: crate::plan::EvaluationGrid,
     level_widths_ms: &[u64],
 ) -> Vec<f64> {
     let period = grid.period_ms.max(1);

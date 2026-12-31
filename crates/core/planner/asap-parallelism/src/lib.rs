@@ -15,11 +15,14 @@
 //! The engines execute the plan and decide none of it. The rules are the
 //! ones the ingest engine applied itself before: the thread counts are the
 //! server's flags, and no rule reads a cost. Where ASAPPlanner's operator
-//! mergeability ([`mergeability`]) gives the same answer as those rules, the
-//! rule asks it; the other operators keep the rule they had (listed at
-//! [`computes_each_series_alone`],
-//! [`carries_state_across_windows`] and
-//! [`holds_order_sensitive_state`]).
+//! mergeability gives the same answer as those rules, the rule asks it; the
+//! other operators keep the rule they had (listed at
+//! [`computes_each_series_alone`] and
+//! [`carries_state_across_windows`]). Whether a view's windows are computed
+//! again when late samples come is not a mergeability question (see
+//! `PartitionKey::ByTime`): it is [`needs_consecutive_samples`], by the kind
+//! of state the view holds, the rule the ingest engine checks again at
+//! install.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -27,9 +30,8 @@ use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::operator::parallel_execution::{
     carries_state_across_windows, computes_each_series_alone,
 };
-use asap_types::ir::operator::{mergeability, Mergeability, NotMergeableReason, PartitionKey};
-use asap_types::ir::schema::Schema;
-use asap_types::ir::{ASAPOp, NonASAPOp, Operator};
+use asap_types::ir::schema::{needs_consecutive_samples, Schema};
+use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::installable_plan::InstallablePlan;
 use asap_types::plan::materialized_view::{
     IngestionRefresh, IngestionRefreshGroup, MaterializedView,
@@ -48,21 +50,21 @@ use asap_types::plan::time_window::{windows_computed_from, TimeWindow};
 /// execution switches, and the views the source builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParallelismInputs {
-    /// Ingest shard threads (`--ingest-threads`).
+    /// Ingest shard threads (`threads.ingest`).
     pub ingest_shards: u32,
     /// Threads building tasks when their window closes
-    /// (`--precompute-threads`).
+    /// (`threads.precompute`).
     pub close_time_workers: u32,
     /// Whether a task may be built as samples arrive
-    /// (`--precompute-mode=push`).
+    /// (`precompute.mode: push`).
     pub build_as_samples_arrive: bool,
     /// The views the source builds before ingest (the roots of the source
     /// phase's sub-DAG, `SourceAssignment::dag`).
     pub source_views: BTreeSet<PhysicalASAPNodeId>,
-    /// Query worker threads (`--query-threads`).
+    /// Query worker threads (`threads.query`).
     pub query_workers: u32,
     /// Whether a query-time `OneEvaluation` node several queries read is
-    /// computed once per evaluation time (off: `--no-shared-results`).
+    /// computed once per evaluation time.
     pub share_one_evaluation_results: bool,
 }
 
@@ -94,7 +96,7 @@ pub struct ParallelismError(pub String);
 /// task over view 1 (a per-series KLL over 10 s windows), `BySeries {
 /// copies: 4 }`, built as samples arrive, waiting for no task.
 ///
-/// Its two queries' runs, for #509 Example 1 with raw data kept
+/// Its two queries' runs, for ProjectASAP/ASAPPlanner#509 Example 1 with raw data kept
 /// (`sum by (job) (rate(m[1m]))` and `topk by (job) (10,
 /// sum_over_time(m[1m]))`, both reading the `OneEvaluation` `TimeRange`
 /// node 1 over the scan of `m`), with 4 query workers: a shared task
@@ -296,7 +298,7 @@ fn task(
             .all(|id| computes_each_series_alone(index.operator(*id), index.schema(*id)));
     let order_sensitive = views
         .iter()
-        .any(|id| holds_order_sensitive_state(index.operator(*id), index.schema(*id)));
+        .any(|id| needs_consecutive_samples(index.schema(*id)));
     // Why the task is not built as samples arrive, first reason first.
     let not_as_samples_arrive = match () {
         _ if !read.is_empty() => Some("reads other views"),
@@ -379,32 +381,6 @@ fn scans_exactly_its_window(index: &DagIndex, group: &IngestionRefreshGroup) -> 
         })
 }
 
-/// Whether a view computed by `operator`, of output `schema`, holds a state
-/// whose value depends on the order of its samples: its windows are
-/// computed again from raw samples when late ones come. For a summary
-/// state's build or wider window, ASAPPlanner's mergeability by time
-/// (`NotMergeable { OrderSensitive }`: a counter or instant-rate state).
-/// For every other operator, [`asap_types::ir::schema::holds_order_sensitive_state`] of its
-/// output schema, as before, where mergeability differs: it calls a
-/// `Filter`, `TimeRange` or `TimeShift` over such states, or a rollup
-/// `SummaryMerge` of them, not order-sensitive, and a plain per-series
-/// `rate` or `changes` `Aggregate` order-sensitive.
-fn holds_order_sensitive_state(operator: &Operator<PhysicalASAPNodeId>, schema: &Schema) -> bool {
-    match operator {
-        Operator::ASAP(
-            ASAPOp::SummaryAgg { .. }
-            | ASAPOp::SummaryTumblingWindowChain { .. }
-            | ASAPOp::SummaryMergeWindows { .. },
-        ) => matches!(
-            mergeability(operator, schema, PartitionKey::ByTime),
-            Mergeability::NotMergeable {
-                reason: NotMergeableReason::OrderSensitive
-            }
-        ),
-        _ => asap_types::ir::schema::holds_order_sensitive_state(schema),
-    }
-}
-
 /// `groups` with each group that mixes order-sensitive views with others
 /// run as two tasks of the same window: the order-sensitive views, whose
 /// windows are computed again from raw samples kept for them, and the
@@ -422,13 +398,10 @@ fn split_order_sensitive_views(
             continue;
         }
         let ids: Vec<PhysicalASAPNodeId> = group.views.iter().map(|v| v.node_id).collect();
-        let (sensitive, others): (Vec<MaterializedView>, Vec<MaterializedView>) =
-            group.views.into_iter().partition(|view| {
-                holds_order_sensitive_state(
-                    index.operator(view.node_id),
-                    index.schema(view.node_id),
-                )
-            });
+        let (sensitive, others): (Vec<MaterializedView>, Vec<MaterializedView>) = group
+            .views
+            .into_iter()
+            .partition(|view| needs_consecutive_samples(index.schema(view.node_id)));
         let reads_from = |readers: &[MaterializedView], read: &[MaterializedView]| {
             readers.iter().any(|reader| {
                 reader

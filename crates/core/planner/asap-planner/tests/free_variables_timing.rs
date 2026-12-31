@@ -13,8 +13,14 @@ use asap_accuracy::NoMeasuredGuarantees;
 use asap_executor::physical_planner::compile;
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::sources::{BoundFreeVariableRelations, InMemoryDataStore};
-use asap_executor::values::{Batch, Value};
+use asap_executor::values::Value;
+use asap_executor::Batch;
 use asap_frontend_sil::parse_intents;
+use asap_memo::{
+    BindingTime, FreeVariableServing, LogicalASAPMemoCandidates, MemoGroupId,
+    OriginOfCandidateForMemoGroup, PhysicalASAPMemoCandidates, PhysicalCandidate, PruneReason,
+    SearchSpacePruning,
+};
 use asap_planner::intent::IntentPlanningMode;
 use asap_planner::{
     optimize, OptimizationInput, OptimizationInputError, OptimizeError, PlanningModels,
@@ -22,15 +28,15 @@ use asap_planner::{
 };
 use asap_stage2_physical_optimization::generate_physical_asap_memo_candidates;
 use asap_types::accuracy::{AccuracyMetric, AccuracyTarget};
-use asap_types::deployment_capabilities::{CandidateExclusion, DeploymentCapabilities};
+use asap_types::deployment_capabilities::{
+    CandidateExclusion, DeploymentCapabilities, ExclusionSource,
+};
 use asap_types::ir::operator::arguments::Source;
 use asap_types::ir::properties::ExecutionTiming;
-use asap_types::ir::{FreeVariableId, NonASAPOp, QueryRoot};
+use asap_types::ir::schema::FieldDataType;
+use asap_types::ir::{ASAPOp, FreeVariableId, NonASAPOp, Operator, QueryRoot};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPOperatorPayload};
-use asap_types::stages::{
-    BindingTime, FreeVariableServing, LogicalASAPMemoCandidates, OriginOfCandidateForMemoGroup,
-    PhysicalASAPMemoCandidates, SearchSpacePruning,
-};
+use asap_types::summary_type::{SketchAlgorithm, StatisticKind};
 use asap_types::workload::parsed_workload::ParsedWorkload;
 use asap_types::workload::{
     DataWorkload, FreeVariableDomain, FreeVariableValue, PlanningWorkload, Predictability, Query,
@@ -42,8 +48,8 @@ use futures::{executor::block_on, TryStreamExt};
 use super::free_variables_lift::triage;
 use super::sil_free_variables::{
     catalog, data, free_variable_relation_nodes, intent_text, passes_1_and_2_serving, plan_in_mode,
-    table_schema, with_choice_free_variables, with_free_variables, ChoiceAt, Lowered, MODES,
-    TRIAGE_Q1, TRIAGE_Q2, WINDOW_CHOICE,
+    sized_with_targets, table_schema, with_choice_free_variables, with_free_variables, ChoiceAt,
+    Lowered, MODES, THR_Q1, TRIAGE_Q1, TRIAGE_Q2, WINDOW_CHOICE,
 };
 use super::sil_intents::data as ingesting;
 use super::sil_intents::round_query_of;
@@ -74,7 +80,7 @@ fn groups_reading_free_variables(logical: &LogicalASAPMemoCandidates) -> Vec<usi
 fn alternatives_of(
     physical: &PhysicalASAPMemoCandidates,
     group: usize,
-) -> Vec<asap_types::stages::PhysicalProperties> {
+) -> Vec<asap_types::plan::PhysicalProperties> {
     physical
         .physical_candidates
         .iter()
@@ -339,7 +345,7 @@ async fn a_workload_with_free_variables_plans() {
     assert_eq!(relation.output_state.timing, ExecutionTiming::QueryTime);
     assert!(!matches!(
         relation.lifetime,
-        asap_types::stages::Lifetime::AcrossEvaluations(_)
+        asap_types::plan::Lifetime::AcrossEvaluations(_)
     ));
 }
 
@@ -490,8 +496,8 @@ async fn on_demand_free_variables_keeps_no_lift_candidate() {
 /// Each group of `memo` named by its expression, each child group by its
 /// own name, so a group two memos both hold has one name in both however
 /// each numbered its groups.
-fn group_names(memo: &asap_types::stages::Memo) -> Vec<String> {
-    fn name(group: usize, memo: &asap_types::stages::Memo, names: &mut [Option<String>]) -> String {
+fn group_names(memo: &asap_memo::Memo) -> Vec<String> {
+    fn name(group: usize, memo: &asap_memo::Memo, names: &mut [Option<String>]) -> String {
         if let Some(name) = &names[group] {
             return name.clone();
         }
@@ -697,6 +703,184 @@ async fn a_per_binding_readout_of_a_missing_or_empty_binding_counts_zero() {
         };
         assert_eq!(count_of(row), 0.0, "{hosts:?}");
     }
+}
+
+// ── Readouts the executor does not support ──────────────────────────────
+
+/// The default deployment over the executor's summaries, with `algorithm`'s
+/// `statistic` readout left out, and the caller's `excluded_candidates`.
+fn executor_without_readout(
+    algorithm: SketchAlgorithm,
+    statistic: StatisticKind,
+    excluded_candidates: Vec<CandidateExclusion>,
+) -> DeploymentCapabilities {
+    let mut supported = asap_executor::supported_summary_families();
+    for summary in &mut supported {
+        if summary.summary_type == algorithm {
+            summary.readouts.retain(|readout| *readout != statistic);
+        }
+    }
+    DeploymentCapabilities {
+        supported_summaries: Some(supported),
+        excluded_candidates,
+        ..DeploymentCapabilities::default()
+    }
+}
+
+/// Whether `operator` reads `statistic` from a state of `algorithm`: a
+/// `SummaryEstimate` from its input, a `SummaryJoin` from its `inner`
+/// states. `state_type` gives an input's state type.
+fn reads_readout<C: Copy>(
+    operator: &Operator<C>,
+    state_type: impl Fn(C) -> Option<FieldDataType>,
+    algorithm: SketchAlgorithm,
+    statistic: StatisticKind,
+) -> bool {
+    let Operator::ASAP(operator) = operator else {
+        return false;
+    };
+    operator
+        .read_state_and_statistic()
+        .is_some_and(|(input, read)| {
+            read == statistic && state_type(*input) == Some(FieldDataType::Sketch(algorithm))
+        })
+}
+
+/// With `algorithm`'s `statistic` readout left out of the executor's
+/// summaries, Stage 2 prunes every candidate reading it (a per-binding
+/// `SummaryJoin` among them) as `ReadoutNotSupported`, and `lowered`
+/// (query `i` under `targets[i]`) still plans over `data`, with no node
+/// reading it. `excluded_candidates_for_plan` are further exclusions for
+/// the planning step only; the Stage 2 checks run without them.
+fn assert_unsupported_readout_is_never_read(
+    lowered: &Lowered,
+    targets: &[AccuracyTarget],
+    data: DataWorkload,
+    algorithm: SketchAlgorithm,
+    statistic: StatisticKind,
+    excluded_candidates_for_plan: Vec<CandidateExclusion>,
+) {
+    let capabilities = executor_without_readout(algorithm, statistic, Vec::new());
+    let logical = sized_with_targets(lowered, targets, &data, &NoMeasuredGuarantees);
+    let physical = generate_physical_asap_memo_candidates(
+        &logical,
+        &data,
+        &capabilities.exclusions(),
+        SearchSpacePruning::default(),
+    );
+    let memo = &physical.logical_candidates.memo;
+    let operator = |candidate: &PhysicalCandidate| {
+        &memo
+            .candidate(candidate.logical_candidate_id)
+            .expression
+            .operator
+    };
+    let reads = |candidate: &PhysicalCandidate| {
+        reads_readout(
+            operator(candidate),
+            |group: MemoGroupId| {
+                memo.groups()[group.0 as usize]
+                    .group_properties
+                    .schema
+                    .summary_state_type()
+                    .cloned()
+            },
+            algorithm,
+            statistic,
+        )
+    };
+    let kept: Vec<_> = physical
+        .physical_candidates
+        .iter()
+        .filter(|candidate| reads(candidate))
+        .map(operator)
+        .collect();
+    assert!(kept.is_empty(), "kept readouts of {statistic:?}: {kept:#?}");
+    assert!(
+        physical.pruned_candidates.iter().any(|pruned| {
+            reads(&pruned.candidate)
+                && matches!(
+                    operator(&pruned.candidate),
+                    Operator::ASAP(ASAPOp::SummaryJoin { .. })
+                )
+                && pruned.reason
+                    == PruneReason::ExcludedByDeployment(ExclusionSource::ReadoutNotSupported)
+        }),
+        "no per-binding readout of {statistic:?} was pruned"
+    );
+    let capabilities = executor_without_readout(algorithm, statistic, excluded_candidates_for_plan);
+    let plan = plan_of(
+        lowered,
+        targets,
+        &data,
+        PlanningModels::builtin().with_deployment_capabilities(&capabilities),
+    );
+    let state_type = |id| {
+        plan.nodes
+            .iter()
+            .find(|node| node.id == id)
+            .and_then(|node| node.output_schema.summary_state_type().cloned())
+    };
+    assert!(
+        !plan.nodes.iter().any(|node| reads_readout(
+            &node.payload,
+            state_type,
+            algorithm,
+            statistic
+        )),
+        "{plan:#?}"
+    );
+}
+
+/// KLL `Rank` left out: `count(*) … WHERE bytes > $T` (`$T` one row) is
+/// not read as the KLL's per-binding count above `$T` (its rank at +Inf
+/// less its rank at `$T`), and plans without it.
+#[tokio::test]
+async fn an_unsupported_kll_rank_is_never_read_by_a_per_binding_readout() {
+    let lowered = with_free_variables(
+        "thr",
+        &format!(
+            "{THR_Q1}\nq2: SELECT count(*) AS n FROM auth WHERE bytes > $T
+                REQUIRE ERROR abs <= 0.01 DELTA 0.05;"
+        ),
+    )
+    .await;
+    let absolute = AccuracyTarget::max_error(0.01)
+        .failure_probability(0.05)
+        .accuracy_metric(AccuracyMetric::ABSOLUTE_STREAM_L1);
+    assert_unsupported_readout_is_never_read(
+        &lowered,
+        &[AccuracyTarget::exact(), absolute],
+        data_at_rest(),
+        SketchAlgorithm::KLL,
+        StatisticKind::Rank,
+        Vec::new(),
+    );
+}
+
+/// Count-Min `ItemFrequency` left out: `count(*) … WHERE host = $H` is not
+/// read as the Count-Min's per-binding count of `$H`, and plans as the
+/// exact count over the raw rows. The key-selection merge is excluded from
+/// the planning step only (Stage 2 is checked with it): costing it next to
+/// the exact per-host count trips a debug assertion in Stage 3 for this
+/// query, with or without any exclusion (#1010).
+#[tokio::test]
+async fn an_unsupported_count_min_item_frequency_is_never_read_by_a_per_binding_readout() {
+    let lowered = with_free_variables(
+        "triage",
+        "q2 EVERY 10s: SELECT count(*) AS n FROM auth WHERE host = $H AND ts > $now - INTERVAL '10 minutes' REQUIRE ERROR abs <= 0.01 DELTA 0.05;",
+    )
+    .await;
+    assert_unsupported_readout_is_never_read(
+        &lowered,
+        &[AccuracyTarget::max_error(0.01)
+            .failure_probability(0.05)
+            .accuracy_metric(AccuracyMetric::ABSOLUTE_STREAM_L1)],
+        data(),
+        SketchAlgorithm::CountMinSketch,
+        StatisticKind::ItemFrequency,
+        serde_json::from_value(serde_json::json!([{"operator": "SummaryMerge"}])).unwrap(),
+    );
 }
 
 // ── Scans selected by a free variable, and the answers ───────────────────────────
@@ -997,7 +1181,7 @@ GROUP (q1, q2, q3) LATENCY <= 2000ms;",
 /// query); the modes' costs nest as in
 /// [`an_intent_mode_never_costs_more_than_a_narrower_one`].
 #[tokio::test]
-#[ignore = "the intent modes cost more when a dependent query has WITH RATE (#1629)"]
+#[ignore = "the intent modes cost more when a dependent query has WITH RATE (ProjectASAP/ASAPPlanner#1629)"]
 async fn an_intent_mode_never_costs_more_with_two_free_variables_in_one_query() {
     modes_nest(
         "INTENT errspike EVERY 10s;

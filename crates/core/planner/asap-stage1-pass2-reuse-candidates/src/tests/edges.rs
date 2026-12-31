@@ -2,19 +2,17 @@
 //! and the metric rule themselves are tested in `asap_accuracy`).
 
 use asap_accuracy::{ErrorAtFailureProbability, MeasuredAccuracyEntry, MeasuredSketchAccuracy};
+use asap_memo::{CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy, RootPruneReason};
 use asap_types::accuracy::{AccuracyMetric, AccuracyScope, AccuracyTarget};
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::{ASAPOp, Operator};
-use asap_types::stages::{
-    CandidateForMemoGroupId, Memo, MemoGroupId, RequiredAccuracy, RootPruneReason,
-};
 use asap_types::summary_type::parameter_list;
 use asap_types::summary_type::{SketchAlgorithm, SketchParams, SketchStatistic};
 use asap_types::workload::DataWorkload;
 
 use crate::test_fixtures::*;
-use asap_types::test_support::memo_builders::*;
-use asap_types::test_support::memo_fixtures::arithmetic;
+use asap_memo::test_support::memo_builders::*;
+use asap_memo::test_support::memo_fixtures::arithmetic;
 
 /// Without accuracy targets (accuracy not enforced) readouts get no
 /// requirement and no metric rule applies: every edge is admissible.

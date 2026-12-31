@@ -22,7 +22,7 @@
 #   CONCURRENT     1: all arms at once on one feed start (shorter, but memory bandwidth is shared) [0]
 #   MONITORING     docker | binaries | none [docker when `sudo -n docker` works, else binaries]
 #   PROFILE        1: CPU-profile VM and the data plane in each query phase [0]; PROFILE_SECONDS [60]
-#   BACKEND_DIR    ASAPQuery-backend checkout: builds asapdb-server/asapdb-cli into BIN_DIR when
+#   BACKEND_DIR    AsapDB checkout: builds asapdb into BIN_DIR when
 #                  missing, and its crates/benchmarks/scripts/profile.sh profiles the data plane [$ASAPQ_BENCH/backend]
 #   RUN_TAG        prefix of run directories [vmdemo]
 #   SCREENSHOTS    1: render the asap-vs-vm dashboard (whole page and every panel) over each run's
@@ -32,8 +32,8 @@
 #   RANGE          range group's STEP_S:SPAN_S[:REFRESH_S], as a Grafana panel [15:3600 = 1h span,
 #                  15 s step, refreshed every 15 s]; ASAP plans it with range_evaluation {step, span}.
 #                  The ingest phase grows by the span (the first request reads span + window).
-#   ASAP_PERSIST_FLAG  asapdb-server flag naming its materialized-view directory [detected from --help];
-#                  the directory is in the arm's run directory, the same disk as VictoriaMetrics' data
+#   NO_VIEW_PERSISTENCE  1: AsapDB keeps its views in memory only [0: in the arm's run directory, the
+#                  same disk as VictoriaMetrics' data]
 #   QUERY_DELAY_S  seconds after an evaluation time its query is sent, every arm alike [6]
 #   IGNORE_ACCURACY_GUARANTEES  1: plan on cost alone (earlier MVP runs) [unset: guarantees enforced]
 #   REMOTE_WRITE_SHAPE  feeder's --remote-write-shape: per-sample (as Prometheus sends) | per-series [per-sample]
@@ -87,9 +87,7 @@ build() {  # dir, cargo args..., then copies the named binaries
 }
 [ -x "$BIN_DIR/paced_feeder" ] || build "$BASE/ASAPQuery/asap-tools/data-sources/paced-feeder" paced_feeder
 if [[ ",$ARMS," == *",asap,"* ]]; then
-  if [ ! -x "$BIN_DIR/asapdb-server" ] || [ ! -x "$BIN_DIR/asapdb-cli" ]; then
-    build "$BACKEND_DIR" "asapdb-server asapdb-cli" -p asapdb-server -p asapdb-cli
-  fi
+  [ -x "$BIN_DIR/asapdb" ] || build "$BACKEND_DIR" asapdb -p asapdb
 fi
 
 # 2. Monitoring.
@@ -113,7 +111,8 @@ case $MONITORING in
 esac
 log "monitoring: $MONITORING (Grafana http://127.0.0.1:${GRAFANA_PORT:-13000}/d/asap-vs-vm)"
 
-# 3. Each workload: prepare, run, report.
+# 3. Each workload: prepare, run, report. A failed one does not stop the others.
+FAILED=0
 cd "$BASE/harness"
 for SERIES_N in $SERIES; do
 LABEL0=$(( SERIES_N / 200 ))
@@ -128,7 +127,7 @@ for w in $WORKLOADS; do
   log "prepare $w ($SERIES_N series)"
   skip_plan=(); [[ ",$ARMS," == *",asap,"* ]] || skip_plan=(--skip-plan)
   python3 prepare.py --set "$set_name" --workload "$workload" --label0 "$LABEL0" --out "$P" "${skip_plan[@]}" "${range_arg[@]}" \
-    > "$R.prepare.log" 2>&1 || { log "prepare failed for $w: see $R.prepare.log"; continue; }
+    > "$R.prepare.log" 2>&1 || { log "prepare failed for $w: see $R.prepare.log"; FAILED=1; continue; }
   if [[ ",$ARMS," == *",asap,"* ]] && [ ! -f "$P/backend/plan.json" ]; then
     log "no joint plan for $w (see $P/backend/plan_joint_summary.json); skipping"; continue
   fi
@@ -141,7 +140,7 @@ for w in $WORKLOADS; do
   run_from_ms=$(( $(date +%s) * 1000 ))
   python3 run.py --prep "$P" --out "$R" --arms "$ARMS" --query-phase-s "$QUERY_PHASE_S" "${conc[@]}" \
     --arm-cores "$ARM_CORES" ${ARM_CPUS:+--arm-cpus "$ARM_CPUS"} \
-    --metrics-port "$HARNESS_METRICS_PORT" --metrics-linger-s 15 > "$R.log" 2>&1 || log "run.py failed: see $R.log"
+    --metrics-port "$HARNESS_METRICS_PORT" --metrics-linger-s 15 > "$R.log" 2>&1 || { log "run.py failed: see $R.log"; FAILED=1; }
   [ "$PROFILE" = 1 ] && { kill "$PROFILER" 2>/dev/null || true; }
   if [[ ",$ARMS," == *",asap,"* && ",$ARMS," == *",victoriametrics,"* ]]; then
     # Ground truth from VictoriaMetrics: its answers, and for rate/increase its
@@ -169,4 +168,5 @@ for w in $WORKLOADS; do
 done
 done
 done
+[ "$FAILED" = 0 ] || { log "VM_DEMO_FAILED: at least one workload did not run"; exit 1; }
 log VM_DEMO_DONE

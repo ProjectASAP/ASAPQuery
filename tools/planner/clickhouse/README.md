@@ -1,4 +1,4 @@
-# ClickHouse function-catalog extraction (issue #225, item 3)
+# ClickHouse function-catalog extraction (issue ProjectASAP/ASAPPlanner#225, item 3)
 
 `extract_functions.py` is a **dev-only, manual discovery tool**. It compares
 ClickHouse's own aggregate-function list (`system.functions`) against
@@ -17,7 +17,7 @@ and reports:
   misreported as stale.
 
 It **only reports**. It never edits `crates/core/planner/asap-sql-function-catalog/src/lib.rs` --
-existence (+ arity) is all issue #225 asks the catalog to track, and deciding
+existence (+ arity) is all issue ProjectASAP/ASAPPlanner#225 asks the catalog to track, and deciding
 each new entry's `RewriteKind` / canonical semantic is a human judgment call,
 not something this script attempts.
 
@@ -26,7 +26,7 @@ not something this script attempts.
 ClickHouse's function surface can only be introspected against an actual
 ClickHouse (`system.functions` isn't documented data, it's a live catalog
 table). This repo has no ClickHouse service anywhere in CI, and the project
-decided deliberately not to add one just for this — see issue #225's own
+decided deliberately not to add one just for this — see issue ProjectASAP/ASAPPlanner#225's own
 "needs a decision on where such extraction tooling would actually run" open
 question. So: a maintainer runs this locally, by hand, whenever they want to
 check for drift or discover new candidates. It's never invoked automatically.

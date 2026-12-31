@@ -1,5 +1,5 @@
 //! Acceptance and regression tests of cost model 3's `lowest_mean_latency`
-//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+//! (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, section
 //! 6.1 and 6.3): Stage 3 selects the plan with the smallest
 //! frequency-weighted mean query latency (freshness wait plus query
 //! execution) among the plans within the cluster's limits.
@@ -731,7 +731,7 @@ async fn a18_a_candidate_over_every_readers_bound_is_pruned_before_the_milp() {
         || !node.is_view()));
 }
 
-/// A19 (#1460). Memory and disk rows enter the selection MILP only when a
+/// A19 (ProjectASAP/ASAPPlanner#1460). Memory and disk rows enter the selection MILP only when a
 /// solve without them selects a plan over a limit: a bound of 10^15 bytes
 /// (the unlimited cluster) beside coefficients of 5e-6 to 1e7 can keep
 /// HiGHS at the root node, where neither a node limit nor a time limit
@@ -798,7 +798,7 @@ async fn a19_memory_and_disk_rows_enter_only_when_a_limit_binds() {
     );
 }
 
-/// A20 (#1460). Under a disk limit, the plan and its tie-breaks keep within
+/// A20 (ProjectASAP/ASAPPlanner#1460). Under a disk limit, the plan and its tie-breaks keep within
 /// it. `max_over_time(m[5m])` and `max_over_time(n[5m])` every 10 s, 1,000
 /// series each, raw data retained, every price 0 except a query-time scan
 /// of the raw store, a hair (1e-9 ns per row) slower than raw rows kept in

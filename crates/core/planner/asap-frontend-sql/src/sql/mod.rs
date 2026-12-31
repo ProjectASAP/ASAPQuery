@@ -4,7 +4,7 @@
 //!
 //! Parses SQL via DataFusion (over the catalog's registered tables), then
 //! walks the unoptimized `LogicalPlan` and emits `UnresolvedOp` nodes with
-//! unresolved `ColumnRef`s directly (issue #179) — the same tree shape
+//! unresolved `ColumnRef`s directly (issue ProjectASAP/ASAPPlanner#179) — the same tree shape
 //! [`resolve_root`](asap_frontend_common::resolve_root) binds into the
 //! positional, unified `OperatorNode` IR. Unlike PromQL's front end, SQL's
 //! Ordinary SQL `Aggregate` nodes are `Reduction::Reduce`. The explicit
@@ -19,7 +19,7 @@
 //!
 //! Heavy-hitter `topk` recognition (`ORDER BY count(...) DESC LIMIT k`) is
 //! *not* done here: SQL emits a plain `Sort`/`Limit`, and the shared
-//! `canonicalize` pass (issue #34, run by `resolve_root`) recognises the
+//! `canonicalize` pass (issue ProjectASAP/ASAPPlanner#34, run by `resolve_root`) recognises the
 //! count-ranked shape positionally, so a SQL `ORDER BY`/`LIMIT` and a PromQL
 //! `topk(...)` converge without either front end special-casing the other's
 //! syntax.
@@ -303,7 +303,7 @@ impl<'a> SqlLowerer<'a> {
         // during `SqlToRel` conversion), but with no rewrite step to follow:
         // `lower_expr`'s `Expr::ScalarFunction` arm already lowers any
         // scalar call generically to `UnresolvedScalar::FunctionCall { name,
-        // args }`, so registering the stub is the entire fix (issue #230).
+        // args }`, so registering the stub is the entire fix (issue ProjectASAP/ASAPPlanner#230).
         for builtin in asap_sql_function_catalog::CLICKHOUSE_SCALAR_BUILTINS {
             ctx.register_udf(clickhouse_scalar_builtin_stub_udf(
                 builtin.name,
@@ -324,7 +324,7 @@ impl<'a> SqlLowerer<'a> {
         // Register a stub `WindowUDF` for every catalog-listed ClickHouse-only
         // *window* builtin — same reason as the two loops above, but with no
         // rewrite step to follow: `lower_window_func_kind` already maps each
-        // name directly to its own `WindowFuncKind` variant (issue #267).
+        // name directly to its own `WindowFuncKind` variant (issue ProjectASAP/ASAPPlanner#267).
         for builtin in asap_sql_function_catalog::CLICKHOUSE_WINDOW_BUILTINS {
             ctx.register_udwf(clickhouse_window_builtin_stub_udwf(
                 builtin.name,
@@ -397,7 +397,7 @@ impl<'a> SqlLowerer<'a> {
                     // with the alias so `t.col` resolves to *this* relation — and,
                     // critically, so a join over two derived tables disambiguates
                     // its keys instead of both binding to the first bare-name
-                    // match (issue #66). The inner column *names* are unchanged;
+                    // match (issue ProjectASAP/ASAPPlanner#66). The inner column *names* are unchanged;
                     // only the qualifier is stamped.
                     other => {
                         let alias_name = alias.alias.to_string();
@@ -441,7 +441,7 @@ impl<'a> SqlLowerer<'a> {
     }
 
     /// `WHERE` — a conjunction of ordinary predicates plus, possibly, subquery
-    /// predicates (issue #111).
+    /// predicates (issue ProjectASAP/ASAPPlanner#111).
     ///
     /// A trailing window on a bare table `Scan`'s time index
     /// ([`trailing_window_of_scan`]) becomes a range `TimeRange` over that
@@ -542,7 +542,7 @@ impl<'a> SqlLowerer<'a> {
     }
 
     /// `[NOT] EXISTS (SELECT … WHERE inner.k = outer.k)` → a semi- / anti-join
-    /// on the correlation predicate (issue #111).
+    /// on the correlation predicate (issue ProjectASAP/ASAPPlanner#111).
     fn lower_correlated_exists(
         &self,
         ex: &logical_expr::expr::Exists,
@@ -863,7 +863,7 @@ impl<'a> SqlLowerer<'a> {
 
         // `GROUPING SETS`/`ROLLUP`/`CUBE` emit several grouping levels from one
         // scan. `Aggregate.by` is a single key set, so each level becomes its own
-        // `Aggregate` and they are merged (issue #118).
+        // `Aggregate` and they are merged (issue ProjectASAP/ASAPPlanner#118).
         if let Some(gs) = agg.group_expr.iter().find_map(as_grouping_set) {
             if measure_filters.iter().any(Option::is_some) {
                 return Err(LoweringError::UnsupportedFeature(
@@ -876,7 +876,7 @@ impl<'a> SqlLowerer<'a> {
         // `Aggregate.by` and the reducers index *columns*, so a grouping or
         // reducer expression (`GROUP BY date_trunc(…)`, `SUM(a * 8)`) has no
         // slot. Materialize each one as a derived column in a `Project` beneath
-        // the aggregate, then group/reduce over that column (issue #110).
+        // the aggregate, then group/reduce over that column (issue ProjectASAP/ASAPPlanner#110).
         let mut derived = DerivedCols::new(self);
 
         // DataFusion strips `AS m` from a grouping expression, so the aggregate
@@ -1113,7 +1113,7 @@ impl<'a> SqlLowerer<'a> {
         })
     }
 
-    /// `GROUP BY ROLLUP/CUBE/GROUPING SETS` — multi-level grouping (issue #118).
+    /// `GROUP BY ROLLUP/CUBE/GROUPING SETS` — multi-level grouping (issue ProjectASAP/ASAPPlanner#118).
     ///
     /// One scan produces several grouping levels; `Aggregate.by` holds a single
     /// key set. So each level becomes its own `Aggregate`, and the levels are
@@ -1124,7 +1124,7 @@ impl<'a> SqlLowerer<'a> {
     /// schema from the first child).
     ///
     /// `Aggregate.child` is duplicated per level — the same trade
-    /// `histogram_quantiles` makes (#109); a future workload-level reuse pass
+    /// `histogram_quantiles` makes (ProjectASAP/ASAPPlanner#109); a future workload-level reuse pass
     /// could hoist it back into a single producer.
     ///
     /// DataFusion's `__grouping_id` discriminator is dropped: it only exists to
@@ -1171,7 +1171,7 @@ impl<'a> SqlLowerer<'a> {
             .map(|f| f.name().to_string())
             .collect();
 
-        // Reducer arguments still materialize as derived columns (#110); the
+        // Reducer arguments still materialize as derived columns (ProjectASAP/ASAPPlanner#110); the
         // grouping keys are plain columns, so they only need carrying through.
         let mut derived = DerivedCols::new(self);
         for e in &distinct {
@@ -1234,17 +1234,17 @@ impl<'a> SqlLowerer<'a> {
             .collect::<Result<Vec<_>, LoweringError>>()?;
 
         // `Concat` claims no unique key; see
-        // `docs/planner/design_docs/decisions/concat-unique-keys.md`.
+        // `docs/design/planner/decisions/concat-unique-keys.md`.
         Ok(Unresolved::concat(branches))
     }
 
     fn lower_sort(&self, sort: &logical_expr::Sort) -> Result<Unresolved, LoweringError> {
         // A count-ranked `ORDER BY … LIMIT k` is the frequency heavy-hitter the
         // `TopK` intent represents, but that promotion now happens in the shared
-        // `canonicalize` pass (issue #34) — the same one both front ends run —
+        // `canonicalize` pass (issue ProjectASAP/ASAPPlanner#34) — the same one both front ends run —
         // so SQL emits a plain `Sort` (+ `Limit`) here and lets canonicalization
         // recognise the count-ranked shape positionally. This removes the gate's
-        // alias blind spot (#20).
+        // alias blind spot (ProjectASAP/ASAPPlanner#20).
         let keys = sort
             .expr
             .iter()
@@ -1267,7 +1267,7 @@ impl<'a> SqlLowerer<'a> {
 
     fn lower_limit(&self, limit: &logical_expr::Limit) -> Result<Unresolved, LoweringError> {
         // Count-ranked `LIMIT k` over a `Sort` is promoted to the heavy-hitter
-        // `TopK` by the shared `canonicalize` pass (issue #34), not here.
+        // `TopK` by the shared `canonicalize` pass (issue ProjectASAP/ASAPPlanner#34), not here.
         Ok(Unresolved::Limit {
             // No fetch is offset-only.
             n: eval_fetch(&limit.fetch)?,
@@ -1428,12 +1428,12 @@ fn float_literal(expr: &Expr) -> Option<f64> {
 // ── ClickHouse-builtin compatibility, taught to DataFusion itself ──────────────
 //
 // Generalized over `asap_sql_function_catalog::CLICKHOUSE_BUILTINS` (issue
-// #225): adding support for one more ClickHouse-only builtin DataFusion
+// ProjectASAP/ASAPPlanner#225): adding support for one more ClickHouse-only builtin DataFusion
 // doesn't know at all is a catalog data entry (name, arity, `RewriteKind`)
 // plus, only if its rewrite target is a genuinely new shape, one match arm
 // in `ClickHouseBuiltinRewrite::rewrite` below — never a new stub-UDAF
 // constructor or a new `FunctionRewrite`-implementing type. `uniqExact`
-// (issue #221) and `countIf` both go through this one mechanism.
+// (issue ProjectASAP/ASAPPlanner#221) and `countIf` both go through this one mechanism.
 
 /// A stub `AggregateUDF` for one `CLICKHOUSE_BUILTINS` entry, registered
 /// purely so DataFusion's planner can resolve the function name during
@@ -1593,7 +1593,7 @@ impl ScalarUDFImpl for ClickHouseScalarBuiltinStub {
 // registered purely so DataFusion's planner accepts the call name during
 // `SqlToRel` conversion. No rewrite step follows — `lower_window_func_kind`
 // already maps each `asap_sql_function_catalog::CLICKHOUSE_WINDOW_BUILTINS`
-// name directly to its own `WindowFuncKind` variant (issue #267).
+// name directly to its own `WindowFuncKind` variant (issue ProjectASAP/ASAPPlanner#267).
 
 /// A stub `WindowUDF` for one `CLICKHOUSE_WINDOW_BUILTINS` entry, registered
 /// purely so DataFusion's planner can resolve the function name inside an
@@ -1676,7 +1676,7 @@ impl FunctionRewrite for ClickHouseBuiltinRewrite {
         let rewritten = match builtin.rewrite {
             // No native DataFusion shape to become — leave the call exactly
             // as DataFusion's planner parsed it. `lower_agg_intent` handles
-            // the ClickHouse name (`argMax`/`argMin`) directly (issue #232).
+            // the ClickHouse name (`argMax`/`argMin`) directly (issue ProjectASAP/ASAPPlanner#232).
             RewriteKind::PassThrough => return Ok(Transformed::no(Expr::AggregateFunction(f))),
             // `f(args...)` -> `count(args...) DISTINCT` — `lower_agg_intent`
             // already maps `count` + `DISTINCT` to `AggIntent::Cardinality`,
@@ -1691,7 +1691,7 @@ impl FunctionRewrite for ClickHouseBuiltinRewrite {
             ),
             // `f(cond)` -> `sum(CASE WHEN cond THEN 1 ELSE 0 END)` — see
             // `RewriteKind::CountIfToSum`'s doc; moving the `-If` family onto
-            // `Aggregate.filters` (issue #466) is a follow-up.
+            // `Aggregate.filters` (issue ProjectASAP/ASAPPlanner#466) is a follow-up.
             RewriteKind::CountIfToSum => {
                 let cond = f.params.args.into_iter().next().expect(
                     "countif's stub signature fixes its arity at 1 -- the planner \
@@ -1718,7 +1718,7 @@ impl FunctionRewrite for ClickHouseBuiltinRewrite {
 
 // ── Aggregate / group-key helpers ───────────────────────────────────────────────
 
-/// The row predicate one aggregate call carries (issue #466): its explicit
+/// The row predicate one aggregate call carries (issue ProjectASAP/ASAPPlanner#466): its explicit
 /// `FILTER (WHERE p)`, plus — for a plain `count(expr)`, which canonical
 /// `AggIntent::Count` lowers to a row count that never looks at `expr` — the
 /// NULL-skipping SQL gives it. `count(CASE WHEN p THEN x END)` is the
@@ -1780,10 +1780,10 @@ fn conditional_count_arm(expr: &Expr) -> Option<(&Expr, &Expr)> {
 }
 
 /// Map a DataFusion aggregate expression directly to the canonical
-/// [`AggIntent<ColumnRef>`] — issue #179's "dedicated function → canonical
+/// [`AggIntent<ColumnRef>`] — issue ProjectASAP/ASAPPlanner#179's "dedicated function → canonical
 /// intent directly" front-end construction, no `AggFunc` intermediate. The
 /// name → semantic mapping itself lives in `asap_sql_function_catalog`
-/// (issue #225) as flat data (`NATIVE_FUNCTIONS`); what stays here is
+/// (issue ProjectASAP/ASAPPlanner#225) as flat data (`NATIVE_FUNCTIONS`); what stays here is
 /// call-site logic that isn't a function of the name alone — the DISTINCT
 /// modifier rule, the "reducer argument must be a bare column" rule
 /// (`reducer_col`) and φ extraction from a literal argument. `resolve_root`
@@ -1800,7 +1800,7 @@ fn lower_agg_intent(expr: &Expr) -> Result<AggIntent<ColumnRef>, LoweringError> 
             // PassThrough` in the catalog, so the call reaches here under its
             // own name rather than a native DataFusion aggregate. Handled
             // before the `NATIVE_FUNCTIONS` lookup below since neither name
-            // is in that table (issue #232).
+            // is in that table (issue ProjectASAP/ASAPPlanner#232).
             if let Some(intent) = lower_arg_selector(&name, &agg_fn.params.args)? {
                 return Ok(intent);
             }
@@ -1832,7 +1832,7 @@ fn lower_agg_intent(expr: &Expr) -> Result<AggIntent<ColumnRef>, LoweringError> 
             // and CountDistinct reduce a column too, so they take the same path:
             // `col` is `Option<ColumnId>` once resolved, where `None` means "the
             // PromQL sample value", which a SQL query never has. Taking an
-            // expression here would set `col: None` and silently drop it (#115).
+            // expression here would set `col: None` and silently drop it (ProjectASAP/ASAPPlanner#115).
             let col = |args: &[Expr]| -> Result<Option<ColumnRef>, LoweringError> {
                 reducer_col(&name, args).map(Some)
             };
@@ -1897,7 +1897,7 @@ fn lower_agg_intent(expr: &Expr) -> Result<AggIntent<ColumnRef>, LoweringError> 
                 // `approx_` prefix does not force an approximation: the
                 // sketch-vs-exact choice is the AccuracyTarget's (see
                 // `plan::boundary`), so both spellings share one intent
-                // (#111).
+                // (ProjectASAP/ASAPPlanner#111).
                 AggSemantic::Quantile { fixed_q } => AggIntent::Quantile {
                     col: col(&agg_fn.params.args)?,
                     q: match fixed_q {
@@ -1987,9 +1987,9 @@ fn scalar_positive_u64(value: &DfScalarValue) -> Option<u64> {
 /// a repo-wide search (PromQL front end, the other SQL dialects, docs) found
 /// no second deployment model wanting this shape, so this lowers to
 /// `AggIntent::Extension` rather than earning a first-class `ArgMax`/`ArgMin`
-/// core variant (issue #232). Core treats `Extension` opaquely: both columns
+/// core variant (issue ProjectASAP/ASAPPlanner#232). Core treats `Extension` opaquely: both columns
 /// are kept only as validated bare-column names in `payload` (`reducer_col`'s
-/// same "no expression arguments" rule, issue #115) — they are **not** run
+/// same "no expression arguments" rule, issue ProjectASAP/ASAPPlanner#115) — they are **not** run
 /// through `resolve_agg_intent`'s positional `ColumnRef` -> `ColumnId`
 /// binding the way a real reducer's `col` is, since `Extension` carries no
 /// typed column field for core to resolve. Shared `arg_selector_columns` validates
@@ -2027,7 +2027,7 @@ fn lower_arg_selector(
 /// (a `WHERE` directly over a table), otherwise wrap it in an ordinary
 /// `Filter` — canonical's invariant that a `Filter` never sits directly over a
 /// `Scan`. A front end emitting the canonical shape directly is responsible
-/// for maintaining that invariant itself (issue #179).
+/// for maintaining that invariant itself (issue ProjectASAP/ASAPPlanner#179).
 fn filter_or_fold(pred: Scalar, child: Unresolved) -> Unresolved {
     match child {
         Unresolved::Scan {
@@ -2531,7 +2531,7 @@ fn as_grouping_set(expr: &Expr) -> Option<&logical_expr::GroupingSet> {
     }
 }
 
-/// The grouping levels a `GroupingSet` stands for, widest first (issue #118).
+/// The grouping levels a `GroupingSet` stands for, widest first (issue ProjectASAP/ASAPPlanner#118).
 ///
 /// `ROLLUP(a, b)` → `(a,b), (a), ()` — the prefixes.
 /// `CUBE(a, b)`   → `(a,b), (a), (b), ()` — the power set.
@@ -2560,7 +2560,7 @@ fn expand_grouping_set(gs: &logical_expr::GroupingSet) -> Vec<Vec<Expr>> {
     }
 }
 
-/// Derived columns materialized in a `Project` beneath an `Aggregate` (#110).
+/// Derived columns materialized in a `Project` beneath an `Aggregate` (ProjectASAP/ASAPPlanner#110).
 ///
 /// `Aggregate.by` holds positional `ColumnId`s and each reducer holds one input
 /// column, so neither can hold an expression. `GROUP BY date_trunc('minute', t)`
@@ -2856,7 +2856,7 @@ fn lower_window_func_kind(fun: &WindowFunctionDefinition) -> Result<WindowFuncKi
             "dense_rank" => Ok(WindowFuncKind::DenseRank),
             "lag" => Ok(WindowFuncKind::Lag),
             "lead" => Ok(WindowFuncKind::Lead),
-            // ClickHouse: frame-respecting variants, not plain Lag/Lead (#267).
+            // ClickHouse: frame-respecting variants, not plain Lag/Lead (ProjectASAP/ASAPPlanner#267).
             "laginframe" => Ok(WindowFuncKind::LagInFrame),
             "leadinframe" => Ok(WindowFuncKind::LeadInFrame),
             "first_value" => Ok(WindowFuncKind::FirstValue),
@@ -2875,7 +2875,7 @@ fn lower_window_func_kind(fun: &WindowFunctionDefinition) -> Result<WindowFuncKi
     }
 }
 
-/// Map DataFusion's resolved `WindowFrame` (issue #268) to the canonical
+/// Map DataFusion's resolved `WindowFrame` (issue ProjectASAP/ASAPPlanner#268) to the canonical
 /// [`WindowFrame`]. DataFusion's planner always fills in the SQL-standard
 /// default frame before the logical plan is built, so this never sees an
 /// "absent" frame — only `ROWS`/`RANGE`/`GROUPS` with concrete bounds.
@@ -2948,7 +2948,7 @@ fn lower_window_frame(
     })
 }
 
-// ── Issue #225, item 3: DataFusion registry drift detection ────────────────
+// ── Issue ProjectASAP/ASAPPlanner#225, item 3: DataFusion registry drift detection ────────────────
 //
 // `asap_sql_function_catalog::NATIVE_FUNCTIONS` is hand-maintained data
 // mirroring what DataFusion's own aggregate-function registry resolves. That

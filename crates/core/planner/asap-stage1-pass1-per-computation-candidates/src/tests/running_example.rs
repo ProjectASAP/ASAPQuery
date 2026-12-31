@@ -1,12 +1,12 @@
 use super::{memo_printout, quantile, selector, state_group};
 use crate::pass1_memo;
 use crate::test_fixtures::aggregate_group;
+use asap_memo::test_support::memo_builders::{candidates_of, group, query};
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::ir::operator::arguments::{BinaryOpKind, Reduction};
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::{ASAPOp, BinaryOperator, NonASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{parameter_list, SketchAlgorithm, SketchParams, SketchStatistic};
-use asap_types::test_support::memo_builders::{candidates_of, group, query};
 use asap_types::workload::DataWorkload;
 
 /// The doc's running example: query A reads p95 of `latency`, query B

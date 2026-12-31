@@ -2,6 +2,8 @@ use super::{quantile, selector, sum};
 use crate::computation_targets::computation_targets;
 use crate::test_fixtures::aggregate_group;
 use crate::{pass1_memo, PerComputationCandidateError};
+use asap_memo::test_support::memo_builders::{candidates_of, group, groups_where, query};
+use asap_memo::{Memo, MemoGroupId};
 use asap_types::deployment_capabilities::{
     CandidateExclusion, DeploymentCapabilities, DeploymentExclusion, ExclusionSource,
     SupportedSummary,
@@ -11,11 +13,9 @@ use asap_types::ir::operator::AggIntent;
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator, TimeRangeKind};
-use asap_types::stages::{Memo, MemoGroupId};
 use asap_types::summary_type::{
     ExactKind, SketchAlgorithm, StatisticKind, SummaryFamily, SummaryUpdate,
 };
-use asap_types::test_support::memo_builders::{candidates_of, group, groups_where, query};
 use asap_types::workload::DataWorkload;
 
 /// Each measure of a multi-measure aggregate is its own target; a measure

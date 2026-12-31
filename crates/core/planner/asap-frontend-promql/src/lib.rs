@@ -1,6 +1,6 @@
 //! PromQL front end: parse (via `promql-parser`) → the name-based
 //! [`UnresolvedOp`](asap_frontend_common::UnresolvedOp) tree, built directly
-//! in canonical shape (issue #179) →
+//! in canonical shape (issue ProjectASAP/ASAPPlanner#179) →
 //! [`resolve_root`](asap_frontend_common::resolve_root).
 //!
 //! `resolve_root` runs the frontend-common schema resolver for positional
@@ -382,7 +382,7 @@ mod tests {
     /// `TimeShift(@ start())` over the selector of
     /// `sum_over_time(data[5m] offset 1m)`, so the two share it. Instant and
     /// range-evaluated queries lower alike.
-    // `@ start()` is lowered as `@ end() offset <span>` (#1294): the span
+    // `@ start()` is lowered as `@ end() offset <span>` (ProjectASAP/ASAPPlanner#1294): the span
     // on the lifted shift, the user's own `offset` inside the subtree, which
     // is the group of the same expression without `@`. In an instant query
     // the span is 0, so `@ start()` lowers as `@ end()`.

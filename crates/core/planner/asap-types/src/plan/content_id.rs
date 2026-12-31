@@ -1,6 +1,7 @@
 //! Content ids of plan parts: a part's JSON, hashed with 128-bit FNV-1a, so
 //! two processes that hold the same part give the same id
 //! ([`ViewCoverage::definition_id`](super::physical_asap_dag::ViewCoverage),
+//! which the planner's memo computes, and
 //! [`PhysicalASAPDAG::plan_id`](super::physical_asap_dag::PhysicalASAPDAG::plan_id)).
 
 use serde::Serialize;
@@ -8,7 +9,7 @@ use serde::Serialize;
 /// The 128-bit FNV-1a hash, in hex, of `value`'s JSON (non-finite floats
 /// serialized by `serde_f64`): stable across processes and Rust versions,
 /// equal for equal serializations.
-pub(crate) fn content_id(value: &impl Serialize) -> String {
+pub fn content_id(value: &impl Serialize) -> String {
     let text = serde_json::to_string(value).expect("a plan part serializes");
     fnv1a_128_hex(&text)
 }

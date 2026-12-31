@@ -1,5 +1,5 @@
 //! Cost model 3's `lowest_mean_latency`
-//! (`docs/planner/design_docs/proposals/stage3-lowest-mean-latency.md`, section
+//! (`docs/design/planner/proposals/stage3-lowest-mean-latency.md`, section
 //! 2.5): the selection MILP's variables and constraints (A)–(F), (R), (X)
 //! and (K), with the cluster's limits as rows and the frequency-weighted
 //! mean query latency as the objective; ties by peak memory, then disk, in
@@ -33,8 +33,8 @@ use asap_cost::{
     close_together, refresh_queue, request_fixed_cost, requests_per_second, ClusterLimits,
     CostInputs,
 };
+use asap_memo::MemoGroupId;
 use asap_types::plan::materialized_view::RefreshWindow;
-use asap_types::stages::MemoGroupId;
 use asap_types::workload::{DataWorkload, GroupLatencyBound};
 
 use super::super::accuracy::AccuracyRules;
@@ -402,7 +402,7 @@ pub(crate) fn solve_cluster_selection(
     let mut start_ms = 0;
     // The limits whose rows the solves hold: at first all but memory and
     // disk, whose rows enter only when the plan selected without them is
-    // over one (#1460): a bound no plan reaches can keep HiGHS at the root
+    // over one (ProjectASAP/ASAPPlanner#1460): a bound no plan reaches can keep HiGHS at the root
     // node. A plan within them is optimal with them too (their rows only
     // shrink the feasible set), and every later solve keeps memory and disk
     // at or below this plan's.

@@ -1,8 +1,8 @@
 //! Arithmetic on complete, aligned population/window rows used by precomputation.
 use super::*;
+use crate::arrow_columns::float64_array;
 use crate::expressions::binary::BinaryOpKind;
 use crate::expressions::binary::BinaryOperator;
-use crate::values::arrow_columns::float64_array;
 
 use std::collections::BTreeSet;
 

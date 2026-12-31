@@ -1,4 +1,4 @@
-//! A deployment passes its Stage 3 cost-model settings as JSON (issue #749).
+//! A deployment passes its Stage 3 cost-model settings as JSON (issue ProjectASAP/ASAPPlanner#749).
 
 use asap_cost::{
     ClusterLimits, ClusterObjective, CostInputs, CostModel, ResourceSpeed, ResourceUnitCost,

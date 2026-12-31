@@ -1,5 +1,5 @@
-"""gen_seed862.py: harness manifests (workloads/seed862-<set>-joint.json) from ASAPPlanner's dag-viewer
-PlanningWorkloads (tools/dag-viewer/workloads/random-mixed-seed-862*/, all files of a set joined, distinct
+"""gen_seed862.py: harness manifests (workloads/seed862-<set>-joint.json) from the planner's dag-viewer
+PlanningWorkloads (tools/planner/dag-viewer/workloads/random-mixed-seed-862*/, all files of a set joined, distinct
 (query, interval) pairs): metrics data (gauge) / data_total (counter), labels region/service/job/label_0
 (SERIES=10000 -> label_0 = 50), 10 Hz.
 

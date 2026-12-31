@@ -5,10 +5,12 @@ edition = "2021"
 
 # Stage 2, physical ASAP-aware optimization: each Stage 1 candidate's
 # timing and lifetime, and the PhysicalASAPMemoCandidates Stage 3 selects
-# from. Depends only on asap-types, never on Stage 1's crate, plan selection
-# or the executor.
+# from. Depends only on asap-types and asap-memo, never on Stage 1's crate,
+# plan selection or the executor.
 [dependencies]
 asap-types = { path = "../asap-types" }
+asap-memo = { path = "../asap-memo" }
 
 [dev-dependencies]
 asap-types = { path = "../asap-types", features = ["test-support"] }
+asap-memo = { path = "../asap-memo", features = ["test-support"] }

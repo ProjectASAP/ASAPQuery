@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dev-only discovery tool for issue #225, item 3.
+"""Dev-only discovery tool for issue ProjectASAP/ASAPPlanner#225, item 3.
 
 Compares ClickHouse's own aggregate-function surface (`system.functions`)
 against `asap_sql_function_catalog::CLICKHOUSE_BUILTINS`
@@ -36,7 +36,7 @@ import re
 import sys
 from pathlib import Path
 
-# Relative to the repo root; matches the crate PR #227 introduced.
+# Relative to the repo root; matches the crate PR ProjectASAP/ASAPPlanner#227 introduced.
 CATALOG_SRC_PATH = "crates/core/planner/asap-sql-function-catalog/src/lib.rs"
 
 # ClickHouse's aggregate-combinator suffixes (-If, -Array, -Distinct, ...):

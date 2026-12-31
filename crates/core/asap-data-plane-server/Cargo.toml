@@ -3,13 +3,12 @@ name = "asap-data-plane-server"
 version.workspace = true
 edition.workspace = true
 
-# The data plane as a server, short of binding its ports: the server's flags
-# (`ServerArgs`), the startup they drive (`startup`: the plan and the files
-# installed with it read and checked, the view directory checked, the
-# storage, both engines and the adapters built), the ordered install
-# (`PlanInstaller`), and the routes (`router`). `asapdb-server` binds and
-# serves what it builds; `asapdb-cli check` runs the same startup without
-# serving; the integration tests and the micro benchmarks build it.
+# The data plane as a server, short of binding its ports: the deployment
+# settings (`Settings`), the startup they drive (`startup`: the files a server
+# starts from read and checked, then the storage, both engines and the
+# adapters built), the ordered install
+# (`PlanInstaller`), and the routes (`router`). `asapdb serve` binds and
+# serves what it builds; the integration tests and the micro benchmarks build it.
 
 [features]
 # `test-support`: the ingest engine's test waits and view state reader and
@@ -19,7 +18,7 @@ edition.workspace = true
 test-support = ["asap-ingest-engine/test-support", "asap-storage-engine/test-support"]
 
 [dependencies]
-# The plan file, and the workload `--workload` reads.
+# The plan and workload files.
 asap-executor.workspace = true
 # The collector-views file `--collector-views` reads.
 asap-collector-contract.workspace = true
@@ -28,7 +27,7 @@ asap-collector-contract.workspace = true
 asap-planner.workspace = true
 # `planning::plan_workload` waits for the planner's async call.
 futures = "0.3"
-# The `--sql-tables` file (`planning::SqlTable`).
+# The settings, and the SQL tables file (`planning::SqlTable`).
 serde.workspace = true
 thiserror.workspace = true
 asap-query-clickhouse-http.workspace = true
@@ -45,13 +44,13 @@ asap-storage-engine.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
-clap.workspace = true
+serde_yaml = "0.9"
 tokio.workspace = true
 axum.workspace = true
 # `/api/v1/precompute/watermark`'s `time_ms` parameter.
 form_urlencoded = "1"
-# `access(2)`: the startup checks `--view-dir` is writable without writing it.
-libc = "0.2"
+# The path a database reads in a request (`request_path`).
+percent-encoding = "2"
 
 [dev-dependencies]
 asap-data-plane-server = { path = ".", features = ["test-support"] }
@@ -63,6 +62,12 @@ http-body-util = "0.1"
 snap = "1.1"
 prost = "0.13"
 reqwest.workspace = true
+# A view directory removed after its test (tests/engine_threads.rs).
+tempfile = "3"
+# `posix_fadvise` (the micro benchmarks).
+libc = "0.2"
+# The tables of docs/cli-reference/configuration.md.
+schemars = "0.8"
 # The micro benchmarks' allocator, the server's.
 tikv-jemallocator = "0.6"
 

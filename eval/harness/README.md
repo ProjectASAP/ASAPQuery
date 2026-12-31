@@ -10,7 +10,7 @@ Arms, on the same data and query schedule:
 - `asapquery`: ASAPQuery's `query_engine_rust` (ASAPQuery at tag `legacy-asapquery-dec-24-2026`) with the
   workload's archived pilot plan (`workload-NN-pilot/{streaming,inference}_config.yaml`),
   forwarding what it cannot answer to its own Prometheus.
-- `backend`: ASAPQuery-backend's `asapdb-server` installing ASAPPlanner's plan
+- `backend`: `asapdb serve` installing ASAPPlanner's plan
   (per-query `InstallablePlan`s from the backend's own control plane, merged
   by `merge_plans.py`), with its own Prometheus for forwards.
 
@@ -52,14 +52,15 @@ python3 report.py --prep ../prep/seed-862.workload-01.s1000 --run ../runs/w01 \
     --arm-dir backend=../runs/w01-backend2/backend
 ```
 
-`prepare.py` declares `data` non-negative (`values_non_negative`, ASAPPlanner
-#780; its values are Pareto) only when the backend's pinned Planner has #780.
+`prepare.py` declares `data` non-negative (`values_non_negative`,
+ProjectASAP/ASAPPlanner#780; its values are Pareto) only when the backend's
+pinned Planner has it.
 
 # ASAP data plane vs VictoriaMetrics demo
 
 Two arms under test, one reference, on the same feed and query schedule:
 
-- `asap`: ASAPQuery-backend's `asapdb-server --no-forward` alone (no Prometheus
+- `asap`: `asapdb serve` alone, without an `existing_database` (no Prometheus
   beside it), installing ASAPPlanner's joint plan (`prep/.../backend/plan.json`).
   A query the plan cannot answer is refused, never forwarded.
 - `victoriametrics`: VictoriaMetrics single-node `v1.156.0` (the latest release, pinned with its
@@ -92,7 +93,7 @@ is **not** treated as an error: MetricsQL's `rate`/`increase` do not
 extrapolate to the window's edges as PromQL's do, so an exact VM answer
 differs from Prometheus' by design.
 
-Planning is offline: `prepare.py` times the backend's `asapdb-cli` on the
+Planning is offline: `prepare.py` times `asapdb plan` on the
 joint workload (wall seconds, CPU core-seconds and peak RSS from `wait4`,
 `backend/plan_joint_summary.json`) and `demo_table.py` prints it as a
 separate one-time line; it is never in an arm's CPU or RSS. Planning enforces
@@ -123,7 +124,7 @@ hits/misses/computes and backlog, VictoriaMetrics' counters), which
 SERIES="1000 10000" ARM_CORES=16 QUERY_PHASE_S=600 WORKLOADS="demo/dashboard-heavy" ../scripts/run_vm_demo.sh
 ```
 
-`run_vm_demo.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`asapdb-server`/`asapdb-cli`
+`run_vm_demo.sh` downloads missing pinned binaries into `$BIN_DIR`, builds `paced_feeder`/`asapdb`
 there when missing (from `$BACKEND_DIR`), starts the monitoring stack
 (`../../deployment/monitoring`: docker compose, or `run_binaries.sh` without docker), and
 for each workload runs prepare → run (`--metrics-port 19093`) → `report.py`
@@ -150,10 +151,8 @@ and step). `run_vm_demo.sh` runs both groups (`MODES="instant range"`,
 
 ## Disk
 
-The data plane persists materialized views in `<run>/asap/asapdb-server-data`
-(the flag is `ASAP_PERSIST_FLAG`, else detected from `asapdb-server --help`
-among `--data-dir`, `--view-dir`, `--views-dir`, `--storage-dir`,
-`--persist-dir`, `--state-dir`), the same disk as VictoriaMetrics'
+The data plane persists materialized views in `<run>/asap/asapdb-data`
+(`NO_VIEW_PERSISTENCE=1` keeps them in memory only), the same disk as VictoriaMetrics'
 `<run>/victoriametrics/victoria-metrics-data`. Every process' disk bytes
 written and read (`/proc/<pid>/io` write_bytes/read_bytes) are recorded per
 phase and shown per component; `resources.json` `storage_bytes` has each data
@@ -163,9 +162,9 @@ directory's size at the end.
 
 A long-running setup for showing the comparison in Grafana:
 one paced feeder per engine (same seed and start, real time, continuous)
-sends the same samples to the ASAP data plane (`--no-forward`, the plan of
+sends the same samples to the ASAP data plane (no `existing_database`, the plan of
 `workloads/dashboard-live.json` planned with `range_evaluation` step 15 s,
-span 1 h; views persisted in `demo/live/data/asap-views`), VictoriaMetrics (no
+span 1 h; views persisted in `demo/live/data/asapdb`), VictoriaMetrics (no
 stream aggregation) and Prometheus 3.5 (exact). Each engine runs on its own
 cpuset (`ASAP_CPUS`, `VM_CPUS`, `PROM_CPUS`; feeders and proxies on
 `AUX_CPUS`). `dashboard-live` is dashboard-heavy's query shapes aggregated to

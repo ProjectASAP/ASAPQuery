@@ -6,7 +6,8 @@ use asap_executor::{
     physical_planner::compile_node,
     plan::PhysicalDAG,
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
+    values::{SchemaRef, Value},
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{GroupKeys, Reduction};
@@ -17,7 +18,7 @@ use planner_types::ir::ASAPOp;
 use planner_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPOperatorPayload as Payload,
 };
-use planner_types::stages::Lifetime;
+use planner_types::plan::Lifetime;
 use planner_types::summary_type::*;
 use std::sync::Arc;
 

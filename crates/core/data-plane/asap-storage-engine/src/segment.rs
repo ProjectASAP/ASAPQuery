@@ -40,10 +40,9 @@ use asap_executor::planner::plan::materialized_view::STATE_FORMAT_VERSION;
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
 use asap_executor::planner::summary_type::{ExactKind, SketchAlgorithm};
 use asap_executor::summary_kernels::HydraCms;
-use asap_executor::values::{
-    family_has_view_layout, Batch, BatchColumn, SchemaRef, StateColumn, Value,
-};
+use asap_executor::values::{SchemaRef, Value};
 use asap_executor::Error;
+use asap_executor::{family_has_view_layout, Batch, BatchColumn, StateColumn};
 use serde::{Deserialize, Serialize};
 
 use crate::persist::{decode_stored_state, encode_state, Grids, StoredValue};
@@ -1687,7 +1686,7 @@ fn decode_fragment(
 fn one_column(
     field: &asap_executor::planner::ir::schema::Field,
     rows: Vec<Vec<Value>>,
-) -> Result<(ArrayRef, Option<Arc<asap_executor::values::StateColumn>>), Error> {
+) -> Result<(ArrayRef, Option<Arc<asap_executor::StateColumn>>), Error> {
     let schema = Arc::new(Schema::new(vec![field.clone()]));
     let batch = Batch::try_new(schema, rows)?;
     Ok((batch.column(0).clone(), batch.state_column(0).cloned()))

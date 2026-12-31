@@ -6,7 +6,7 @@ edition = "2021"
 # The (SQL function name, arity) -> canonical AggIntent-shaped semantic
 # catalog `asap-frontend-sql` consults when lowering an aggregate call, plus
 # the ClickHouse-only-builtin -> native-DataFusion-shape rewrite table
-# (issue #225). No internal deps -- like `asap-types`, this is meant to be
+# (issue ProjectASAP/ASAPPlanner#225). No internal deps -- like `asap-types`, this is meant to be
 # consultable on its own (a future extraction tool populating it, a test
 # asserting a name is covered, ...) without pulling in DataFusion or the
 # front end that uses it. `asap-frontend-sql` depends on this crate, never

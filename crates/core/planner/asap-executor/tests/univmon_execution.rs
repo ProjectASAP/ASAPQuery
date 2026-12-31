@@ -1,12 +1,12 @@
-//! One native UnivMon build supplies the three statistics of #509 Example 2:
+//! One native UnivMon build supplies the three statistics of ProjectASAP/ASAPPlanner#509 Example 2:
 //! a distinct count, an entropy and an L2 norm of one identity column.
 use asap_executor::{
-    operators::{Operator, SummaryEvaluation},
+    operators::Operator,
     physical_planner::compile_node,
     plan::{PhysicalDAG, PhysicalOperator},
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
-    Error,
+    values::{SchemaRef, Value},
+    Batch, Error,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::{GroupKeys, Reduction};
@@ -16,7 +16,7 @@ use planner_types::ir::schema::{DataType, Schema};
 use planner_types::ir::schema::{Field, FieldDataType};
 use planner_types::ir::ASAPOp;
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPOperatorPayload};
-use planner_types::stages::{Lifetime, StorageMedium};
+use planner_types::plan::{Lifetime, StorageMedium};
 use planner_types::summary_type::{
     SketchAlgorithm, SketchStatistic, SummaryInputExpr, SummaryUpdate,
 };
@@ -49,7 +49,9 @@ fn context() -> RunContext {
 fn value(row: &[Value]) -> f64 {
     match row {
         [Value::Float64(value)] => *value,
-        other => panic!("expected one floating point result, got {other:?}"),
+        // A distinct count, a whole number (`SketchStatistic::output_type`).
+        [Value::Int64(value)] => *value as f64,
+        other => panic!("expected one numeric result, got {other:?}"),
     }
 }
 
@@ -77,7 +79,12 @@ fn three_statistics(batch: Batch, build: Operator) -> Result<Vec<f64>, Error> {
         dag.add(
             id,
             vec![1],
-            Operator::evaluation(state.clone(), 0, SummaryEvaluation::Sketch(statistic))?,
+            Operator::sketch_evaluation(
+                state.clone(),
+                0,
+                statistic,
+                planner_types::summary_type::ReadoutValue::Column,
+            )?,
             Lifetime::None,
         )?;
     }

@@ -1,9 +1,9 @@
 //! Pruning after expansion: alternatives that cannot be built or that no
 //! query output reads, and logical candidates Pass 2 eliminated.
+use asap_memo::{PruneCause, PruneReason, PrunedLogicalCandidate, RootPruneReason};
 use asap_types::ir::scalar::expr_ir::ArithmeticOpKind;
 use asap_types::ir::scalar::ScalarValue;
 use asap_types::ir::{ExprSemantics, QueryRoot, ScalarExpr};
-use asap_types::stages::{PruneCause, PruneReason, PrunedLogicalCandidate, RootPruneReason};
 
 use super::{generate, offered, physical_properties_list, pruned, pruned_with};
 use crate::test_fixtures::{

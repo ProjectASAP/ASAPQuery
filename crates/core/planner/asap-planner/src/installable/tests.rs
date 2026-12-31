@@ -50,7 +50,13 @@ async fn view_refreshes_compile_only_the_nodes_below_them() {
     // Measure one installation and one `check_plan_compiles`, independently of
     // how many candidates the optimizer explored before selecting this DAG.
     COMPILED_NODES.with(|count| count.set(0));
-    let rebuilt = InstallablePlan::of_dag(plan.dag.clone(), plan.query_texts.clone(), &[]).unwrap();
+    let rebuilt = InstallablePlan::of_dag(
+        plan.dag.clone(),
+        plan.query_texts.clone(),
+        &[],
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(rebuilt.materialized_views().unwrap().len(), views);
     check_plan_compiles(&rebuilt).unwrap();
     check_plan_compiles(&plan).unwrap();
@@ -101,7 +107,7 @@ fn chain_plan(
     use asap_types::ir::schema::FieldDataType;
     use asap_types::ir::{ASAPOp, NonASAPOp, Operator, QueryRoot, TimeRangeKind};
     use asap_types::plan::physical_asap_dag::ViewCoverage;
-    use asap_types::stages::{Lifetime, StorageMedium};
+    use asap_types::plan::{Lifetime, StorageMedium};
     use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     let scan = latency_scan();
     let chain = node(Operator::ASAP(ASAPOp::SummaryTumblingWindowChain {
@@ -200,7 +206,7 @@ fn producer_of(dag: &PhysicalASAPDAG, consumer: PhysicalASAPNodeId) -> PhysicalA
 #[test]
 fn a_chain_is_installed_as_one_view() {
     let (dag, chain) = chain_plan(Some(3_600_000), None);
-    let plan = installable_plan_of(dag.clone(), &[entry()], &[]).unwrap();
+    let plan = installable_plan_of(dag.clone(), &[entry()], &[], &Default::default()).unwrap();
     assert_eq!(plan.dag, dag);
     let views = plan.materialized_views().unwrap();
     assert_eq!(views.len(), 1);
@@ -230,13 +236,18 @@ fn a_chain_is_installed_as_one_view() {
 fn installation_checks_the_retention_stage3_set() {
     let entries = [entry()];
     assert!(matches!(
-        installable_plan_of(chain_plan(None, None).0, &entries, &[]),
+        installable_plan_of(chain_plan(None, None).0, &entries, &[], &Default::default()),
         Err(InstallablePlanError::Uninstallable(
             InstallableDagError::ViewWithoutRetention { .. }
         ))
     ));
     assert!(matches!(
-        installable_plan_of(chain_plan(Some(3_000_000), None).0, &entries, &[]),
+        installable_plan_of(
+            chain_plan(Some(3_000_000), None).0,
+            &entries,
+            &[],
+            &Default::default()
+        ),
         Err(InstallablePlanError::Uninstallable(
             InstallableDagError::ViewRetentionTooShort { .. }
         ))
@@ -253,12 +264,12 @@ fn a_time_shift_view_keeps_its_offset_more() {
     let entries = [entry()];
     let shifted = |retention_ms| chain_plan(Some(600_000), Some((3_600_000, retention_ms))).0;
     assert!(matches!(
-        installable_plan_of(shifted(3_600_000), &entries, &[]),
+        installable_plan_of(shifted(3_600_000), &entries, &[], &Default::default()),
         Err(InstallablePlanError::Uninstallable(
             InstallableDagError::ViewRetentionTooShort { .. }
         ))
     ));
-    let views = installable_plan_of(shifted(7_200_000), &entries, &[])
+    let views = installable_plan_of(shifted(7_200_000), &entries, &[], &Default::default())
         .unwrap()
         .materialized_views()
         .unwrap();
@@ -417,14 +428,15 @@ async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it
     .await
     .expect("Stages 1-3 plan absent_over_time");
     let query_texts = vec!["absent_over_time(data[1m])".to_owned()];
-    let plan = InstallablePlan::of_dag(output.plan.clone(), query_texts, &[])
+    let plan = InstallablePlan::of_dag(output.plan.clone(), query_texts, &[], &Default::default())
         .expect("validated without the executor's compile check");
     plan.validate().unwrap();
     // Precondition: an executor-only gap. Once the executor runs
     // `absent_over_time`, pick another query it plans but cannot compile.
     assert!(check_plan_compiles(&plan).is_err());
     let entries: Vec<_> = workload.query_workload.entries().collect();
-    let refused = installable_plan_of(output.plan.clone(), &entries, &[]).unwrap_err();
+    let refused =
+        installable_plan_of(output.plan.clone(), &entries, &[], &Default::default()).unwrap_err();
     assert!(
         matches!(
             refused,
@@ -435,7 +447,7 @@ async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it
     );
     // Still validated: one query text per root.
     assert!(matches!(
-        InstallablePlan::of_dag(output.plan, Vec::new(), &[]),
+        InstallablePlan::of_dag(output.plan, Vec::new(), &[], &Default::default()),
         Err(InstallablePlanError::QueriesDoNotMatchRoots { roots: 1 })
     ));
 }
@@ -528,7 +540,7 @@ fn views_over_latency(
 ) -> (PhysicalASAPDAG, Vec<PhysicalASAPNodeId>) {
     use asap_types::ir::QueryRoot;
     use asap_types::plan::physical_asap_dag::ViewCoverage;
-    use asap_types::stages::{Lifetime, StorageMedium};
+    use asap_types::plan::{Lifetime, StorageMedium};
     let (mut dag, nodes) =
         asap_types::test_support::forwarders::physical_asap_dag_at_query_time_with_node_ids(&[
             QueryRoot::Operator(root),
@@ -707,7 +719,7 @@ fn views_of_raw_rows_outside_a_window_are_refused() {
 /// times, it is refused (`UnsupportedRawDataWindow`), as every range under
 /// `@` was before: the executor does not run that shape under an anchor.
 /// (The DAG is built by hand: planning such a subquery panics in Stage 3,
-/// #1679.)
+/// ProjectASAP/ASAPPlanner#1679.)
 #[test]
 fn a_range_under_an_anchor_installs_except_under_a_subquery() {
     use asap_types::ir::{NonASAPOp, Operator, QueryRoot, Slot, TimeRangeKind};

@@ -1,32 +1,38 @@
 #![doc = include_str!("../README.md")]
 
-pub mod summary_kernels;
+// Three layers, each reading only the layers below it (checked by
+// `tests/layering.rs`): `values` (the data that flows at run time),
+// `summaries` (how each summary is maintained), then execution (batches,
+// expressions, operators, the physical planner, the plan, the runtime and
+// sources). This file only declares them and re-exports their public paths.
+
+pub mod values;
+
+mod summaries;
+pub use summaries::{
+    capability, evaluation, factory, family_has_view_layout, summary_kernels,
+    supported_summary_families, StateColumn, StateColumnUpdater,
+};
 pub use summary_kernels::traits;
+pub use traits::{AggregateCore, KernelError};
+pub use values::error::Error;
 
-pub use traits::*;
-
+mod arrow_columns;
+mod batch;
+pub use batch::{Batch, BatchColumn};
 pub use expressions::arithmetic;
-pub mod capability;
-mod supported_summaries;
-pub use summary_kernels::factory;
-pub use summary_kernels::state_column_updater::StateColumnUpdater;
-pub use supported_summaries::supported_summary_families;
 
 /// The exact Planner contract used by these kernels.
 pub use planner_types as planner;
 
 /// The Arrow version batches are built with, for runtimes that build or read
-/// columns ([`values::Batch::try_from_columns`], [`values::Batch::column`]).
+/// columns ([`Batch::try_from_columns`], [`Batch::column`]).
 pub use arrow;
 
-pub mod evaluation;
-
-mod error;
-pub use error::Error;
 pub mod expressions;
 pub mod operators;
 pub mod physical_planner;
 pub mod plan;
 pub mod runtime;
+mod series_identity;
 pub mod sources;
-pub mod values;

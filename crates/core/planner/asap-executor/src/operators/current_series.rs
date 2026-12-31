@@ -1,6 +1,6 @@
 //! A bounded instant-vector snapshot: select latest before removing stale markers.
 use super::*;
-use crate::values::arrow_columns::{float64_array, timestamp_array};
+use crate::arrow_columns::{float64_array, timestamp_array};
 use crate::values::is_stale_marker;
 
 impl Operator {

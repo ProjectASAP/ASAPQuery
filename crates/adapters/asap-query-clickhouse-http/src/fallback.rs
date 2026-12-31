@@ -23,15 +23,15 @@ pub struct ClickHouseHttpFallback {
 
 impl ClickHouseHttpFallback {
     /// A client of the server at `base_url` that runs queries in
-    /// `database`, each request bounded by `timeout`, from sending it to
-    /// reading the whole response.
+    /// `database` and may take `timeout` until its response begins, and then
+    /// for each next part of it.
     pub fn new(base_url: &str, database: &str, timeout: Duration) -> Self {
         let database: String = form_urlencoded::byte_serialize(database.as_bytes()).collect();
         Self {
             query_url: format!("{}/?database={database}", base_url.trim_end_matches('/')),
             by_get: false,
             client: reqwest::Client::builder()
-                .timeout(timeout)
+                .read_timeout(timeout)
                 .build()
                 .expect("reqwest client with only a timeout set"),
         }
@@ -88,10 +88,9 @@ impl FallbackClient for ClickHouseHttpFallback {
                 upstream = upstream.header(name, value);
             }
         }
-        let upstream = upstream
-            .send()
-            .await
-            .map_err(|error| FallbackError::new(format!("forwarding to ClickHouse: {error}")))?;
+        let upstream = upstream.send().await.map_err(|error| {
+            FallbackError::new(format!("forwarding to the existing database: {error}"))
+        })?;
         let status_code = upstream.status().as_u16();
         // A server that names no type sent bytes of unknown type (RFC 9110
         // section 8.3).
@@ -101,10 +100,9 @@ impl FallbackClient for ClickHouseHttpFallback {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("application/octet-stream")
             .to_string();
-        let body = upstream
-            .bytes()
-            .await
-            .map_err(|error| FallbackError::new(format!("reading ClickHouse response: {error}")))?;
+        let body = upstream.bytes().await.map_err(|error| {
+            FallbackError::new(format!("reading the existing database's response: {error}"))
+        })?;
         Ok(FallbackResponse {
             status_code,
             content_type,
@@ -252,7 +250,9 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            error.message.starts_with("forwarding to ClickHouse: "),
+            error
+                .message
+                .starts_with("forwarding to the existing database: "),
             "{error}"
         );
     }

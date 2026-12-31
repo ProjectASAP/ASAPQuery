@@ -4,7 +4,8 @@ use asap_executor::{
     operators::{Expression, Operator, Reduction, SortKey},
     plan::PhysicalDAG,
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
+    values::{SchemaRef, Value},
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::Source;
@@ -18,7 +19,7 @@ use planner_types::plan::physical_asap_dag::{
     EdgeRole, GroupingEdgeCompatibility, PhysicalASAPDAG, PhysicalASAPDAGEdge, PhysicalASAPDAGNode,
     PhysicalASAPOperatorPayload, WindowEdgeCompatibility,
 };
-use planner_types::stages::{Lifetime, StorageMedium};
+use planner_types::plan::{Lifetime, StorageMedium};
 use planner_types::summary_type::{ExactKind, ExactParams};
 use std::sync::Arc;
 fn schema(fields: &[(&str, DataType, bool)]) -> SchemaRef {
@@ -198,18 +199,16 @@ fn summary_construction_merge_and_evaluation_at_both_phases() {
     dag.add(
         4,
         vec![3],
-        Operator::evaluation(
+        Operator::exact_evaluation(
             state,
             0,
-            asap_executor::operators::SummaryEvaluation::Exact(
-                asap_executor::summary_kernels::exact::ExactEvaluation {
-                    statistic: ExactKind::Sum,
-                    counter_readout: None,
-                    lookback_ms: None,
-                    offset_ms: 0,
-                    anchored_at_ms: None,
-                },
-            ),
+            asap_executor::summary_kernels::exact::ExactEvaluation {
+                statistic: ExactKind::Sum,
+                counter_readout: None,
+                lookback_ms: None,
+                offset_ms: 0,
+                anchored_at_ms: None,
+            },
         )
         .unwrap(),
         Lifetime::None,
@@ -370,12 +369,11 @@ fn binding_rejects_unsupported_operations() {
         vec![],
     )
     .unwrap();
-    assert!(Operator::evaluation(
+    assert!(Operator::sketch_evaluation(
         sum.schema(),
         0,
-        asap_executor::operators::SummaryEvaluation::Sketch(
-            planner_types::summary_type::SketchStatistic::Quantile { q: 0.5 }
-        )
+        planner_types::summary_type::SketchStatistic::Quantile { q: 0.5 },
+        planner_types::summary_type::ReadoutValue::Column
     )
     .is_err());
     assert!(Operator::filter(schema, Expression::Column(0)).is_err());
@@ -481,12 +479,11 @@ fn kll_raw_partial_and_precomputed_are_native_dags() {
         dag.add(
             5,
             vec![4],
-            Operator::evaluation(
+            Operator::sketch_evaluation(
                 state.clone(),
                 0,
-                asap_executor::operators::SummaryEvaluation::Sketch(
-                    planner_types::summary_type::SketchStatistic::Quantile { q: 0.5 },
-                ),
+                planner_types::summary_type::SketchStatistic::Quantile { q: 0.5 },
+                planner_types::summary_type::ReadoutValue::Column,
             )
             .unwrap(),
             Lifetime::None,
@@ -538,18 +535,16 @@ fn exact_state_and_family_validation() {
     dag.add(
         1,
         vec![0],
-        Operator::evaluation(
+        Operator::exact_evaluation(
             schema.clone(),
             0,
-            asap_executor::operators::SummaryEvaluation::Exact(
-                asap_executor::summary_kernels::exact::ExactEvaluation {
-                    statistic: ExactKind::Sum,
-                    counter_readout: None,
-                    lookback_ms: None,
-                    offset_ms: 0,
-                    anchored_at_ms: None,
-                },
-            ),
+            asap_executor::summary_kernels::exact::ExactEvaluation {
+                statistic: ExactKind::Sum,
+                counter_readout: None,
+                lookback_ms: None,
+                offset_ms: 0,
+                anchored_at_ms: None,
+            },
         )
         .unwrap(),
         Lifetime::None,
@@ -670,18 +665,16 @@ fn empty_exact_count_is_an_integer_state_evaluation() {
     .unwrap()
     .with_emit_empty_global(true, None)
     .unwrap();
-    let read = Operator::evaluation(
+    let read = Operator::exact_evaluation(
         build.schema(),
         0,
-        asap_executor::operators::SummaryEvaluation::Exact(
-            asap_executor::summary_kernels::exact::ExactEvaluation {
-                statistic: ExactKind::Count,
-                counter_readout: None,
-                lookback_ms: None,
-                offset_ms: 0,
-                anchored_at_ms: None,
-            },
-        ),
+        asap_executor::summary_kernels::exact::ExactEvaluation {
+            statistic: ExactKind::Count,
+            counter_readout: None,
+            lookback_ms: None,
+            offset_ms: 0,
+            anchored_at_ms: None,
+        },
     )
     .unwrap();
     let mut dag = PhysicalDAG::default();

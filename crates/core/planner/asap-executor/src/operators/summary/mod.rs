@@ -1,8 +1,8 @@
 use super::group_table::GroupTable;
 use super::*;
-use crate::values::arrow_columns::ColumnDepth;
-use crate::values::arrow_columns::{float64_array, timestamp_array};
-use crate::values::StateColumn;
+use crate::arrow_columns::ColumnDepth;
+use crate::arrow_columns::{float64_array, timestamp_array};
+use crate::StateColumn;
 use crate::StateColumnUpdater;
 use arrow::array::{Array, BooleanArray, UInt32Array};
 use planner_types::summary_type::{MergeInputRule, SummaryTypeCapability};
@@ -48,7 +48,7 @@ impl Operator {
     ) -> Result<Self, Error> {
         use crate::summary_kernels::weighted_frequency::WeightedFrequency;
         use planner_types::summary_type::SketchAlgorithm as A;
-        crate::values::validate_family(&family)?;
+        crate::capability::validate_native_family(&family)?;
         let SummaryFamilyType::Sketch(
             algorithm @ (A::CountMinSketchWithHeap | A::CountSketchWithHeap | A::CountMinSketch),
         ) = &family
@@ -62,10 +62,10 @@ impl Operator {
         // kernel; the heap families through the weighted-frequency kernel.
         match algorithm {
             A::CountMinSketch => {
-                crate::summary_kernels::factory::create_planner_accumulator(
+                crate::factory::create_planner_accumulator(
                     &family,
                     Some(theta),
-                    &crate::summary_kernels::state_column_updater::sketch_update(&family),
+                    &crate::summaries::state_column_updater::sketch_update(&family),
                 )
                 .map_err(Error::Invalid)?;
             }
@@ -134,7 +134,7 @@ impl Operator {
         row_weight: RowWeight,
         groups: Vec<usize>,
     ) -> Result<Self, Error> {
-        crate::values::validate_family(&family)?;
+        crate::capability::validate_native_family(&family)?;
         // The grid's shape only: the grid itself is allocated when it runs.
         crate::capability::hydra_cms_shape(&family, parameters.as_ref()).map_err(Error::Invalid)?;
         validate_groups(&input, &groups)?;
@@ -213,7 +213,7 @@ impl Operator {
     ) -> Result<Self, Error> {
         use planner_types::summary_type::SketchAlgorithm as A;
         let family = &field(&input, state)?.dtype;
-        crate::values::validate_family(family)?;
+        crate::capability::validate_native_family(family)?;
         if !matches!(
             family,
             SummaryFamilyType::Sketch(A::CountMinSketchWithHeap | A::CountSketchWithHeap)
@@ -231,7 +231,7 @@ impl Operator {
                 "keyed evaluation must preserve partitions and return a Float64 score",
             ));
         }
-        crate::values::validate_schema(&output)?;
+        crate::summaries::capability::validate_schema(&output)?;
         Ok(Self {
             kind: Kind::KeyedEvaluation { state, k },
             inputs: vec![input],
@@ -251,7 +251,7 @@ impl Operator {
         time: Option<usize>,
         groups: Vec<usize>,
     ) -> Result<Self, Error> {
-        crate::values::validate_family(&family)?;
+        crate::capability::validate_native_family(&family)?;
         validate_groups(&input, &groups)?;
         if !accepts_update_type(&family, plain(&input, value)?.0) {
             return Err(invalid("summary update type is unsupported by its family"));
@@ -319,7 +319,7 @@ impl Operator {
         groups: Vec<usize>,
     ) -> Result<Self, Error> {
         validate_groups(&input, &groups)?;
-        crate::values::validate_family(&field(&input, state)?.dtype)?;
+        crate::capability::validate_native_family(&field(&input, state)?.dtype)?;
         if matches!(field(&input, state)?.dtype, SummaryFamilyType::Plain(_)) {
             return Err(invalid("summary state required"));
         }
@@ -340,45 +340,69 @@ impl Operator {
             output: schema(fields),
         })
     }
-    pub fn evaluation(
+    /// Read `statistic` from each state in column `state` of `input`, read
+    /// as `read_as`: the value replaces the state column, typed by the
+    /// statistic's one definition
+    /// ([`SketchStatistic::output_type`](planner_types::summary_type::SketchStatistic::output_type)).
+    /// A count read into a column (Int64) is the estimate made whole
+    /// ([`whole_estimate`]).
+    pub fn sketch_evaluation(
         input: SchemaRef,
         state: usize,
-        query: SummaryEvaluation,
+        statistic: planner_types::summary_type::SketchStatistic,
+        read_as: planner_types::summary_type::ReadoutValue,
     ) -> Result<Self, Error> {
         let family = &field(&input, state)?.dtype;
-        crate::values::validate_family(family)?;
-        match &query {
-            SummaryEvaluation::Sketch(query) => {
-                crate::capability::validate_sketch_evaluation(family, query)?
-            }
-            SummaryEvaluation::Exact(evaluation) => {
-                crate::capability::validate_exact_evaluation(family, evaluation)?
-            }
+        crate::capability::validate_native_family(family)?;
+        crate::capability::validate_sketch_evaluation(family, &statistic)?;
+        let result_type = statistic.output_type(read_as);
+        if !matches!(result_type, DataType::Float64 | DataType::Int64) {
+            return Err(invalid("a sketch evaluation reads a number"));
         }
         let mut fields = input.fields.clone();
-        let result_type = if matches!(
-            fields[state].dtype,
-            SummaryFamilyType::ExactAggregate(planner_types::summary_type::ExactKind::Count, _)
-        ) || integral_count(family, &query)
-        {
-            DataType::Int64
-        } else {
-            DataType::Float64
+        fields[state] = result_field("value", result_type, false);
+        Ok(Self {
+            kind: Kind::Evaluation {
+                state,
+                query: SummaryEvaluation::Sketch(statistic),
+                read_as: Some(read_as),
+            },
+            inputs: vec![input],
+            output: schema(fields),
+        })
+    }
+
+    /// Read `evaluation` from each exact state in column `state` of
+    /// `input`: a count is Int64, any other value Float64
+    /// ([`Self::with_whole_exact_value`] types a sum, min or max Int64).
+    pub fn exact_evaluation(
+        input: SchemaRef,
+        state: usize,
+        evaluation: crate::summary_kernels::exact::ExactEvaluation,
+    ) -> Result<Self, Error> {
+        use planner_types::summary_type::ExactKind;
+        let family = &field(&input, state)?.dtype;
+        crate::capability::validate_native_family(family)?;
+        crate::capability::validate_exact_evaluation(family, &evaluation)?;
+        let mut fields = input.fields.clone();
+        let result_type = match fields[state].dtype {
+            SummaryFamilyType::ExactAggregate(ExactKind::Count, _) => DataType::Int64,
+            _ => DataType::Float64,
         };
         // A state-only row represents the global population. Its extrema may
         // be empty, just like an ordinary ungrouped MIN/MAX aggregate.
         let nullable = fields.len() == 1
             && matches!(
                 fields[state].dtype,
-                SummaryFamilyType::ExactAggregate(
-                    planner_types::summary_type::ExactKind::Min
-                        | planner_types::summary_type::ExactKind::Max,
-                    _
-                )
+                SummaryFamilyType::ExactAggregate(ExactKind::Min | ExactKind::Max, _)
             );
         fields[state] = result_field("value", result_type, nullable);
         Ok(Self {
-            kind: Kind::Evaluation { state, query },
+            kind: Kind::Evaluation {
+                state,
+                query: SummaryEvaluation::Exact(evaluation),
+                read_as: None,
+            },
             inputs: vec![input],
             output: schema(fields),
         })
@@ -411,31 +435,7 @@ fn accepts_update_type(family: &SummaryFamilyType, dtype: &DataType) -> bool {
 }
 
 impl Operator {
-    /// This distinct-count evaluation ([`Self::evaluation`] of
-    /// `Cardinality`) with an Int64 value, its estimate rounded to the
-    /// nearest whole number: SQL `COUNT(DISTINCT)` is Int64, while a PromQL
-    /// sample value stays Float64.
-    pub fn with_whole_distinct_count(mut self) -> Result<Self, Error> {
-        let Kind::Evaluation {
-            state,
-            query:
-                SummaryEvaluation::Sketch(planner_types::summary_type::SketchStatistic::Cardinality),
-        } = &self.kind
-        else {
-            return Err(invalid(
-                "a whole distinct count requires a cardinality evaluation",
-            ));
-        };
-        let mut fields = self.output.fields.clone();
-        let nullable = fields[*state].nullable;
-        fields[*state] = result_field("value", DataType::Int64, nullable);
-        self.output = schema(fields);
-        Ok(self)
-    }
-}
-
-impl Operator {
-    /// This exact SUM, MIN or MAX evaluation ([`Self::evaluation`] of an
+    /// This exact SUM, MIN or MAX evaluation ([`Self::exact_evaluation`] of an
     /// exact family) with an Int64 value, as SQL types the aggregate of an
     /// Int64 column. Execution refuses a sum outside Int64, and a min or max
     /// that is not a whole number within ±2^53 (beyond it the state's
@@ -445,6 +445,7 @@ impl Operator {
         let Kind::Evaluation {
             state,
             query: SummaryEvaluation::Exact(evaluation),
+            ..
         } = &self.kind
         else {
             return Err(invalid("a whole exact value requires an exact evaluation"));
@@ -463,20 +464,51 @@ impl Operator {
     }
 }
 
-/// The Planner reads a Count-Min bare count only for count intents, whose
-/// output is Int64 and whose updates have unit weight; execution rejects a
-/// non-integral total rather than rounding it.
-fn integral_count(family: &SummaryFamilyType, query: &SummaryEvaluation) -> bool {
-    matches!(family, SummaryFamilyType::Sketch(kind)
-        if kind == &planner_types::summary_type::SketchAlgorithm::CountMinSketch)
-        && matches!(
-            query,
-            SummaryEvaluation::Sketch(planner_types::summary_type::SketchStatistic::PointCount {
-                value: None,
-                ..
-            })
-        )
+/// A count estimate of `kind` from a state of `family`, read into an Int64
+/// column, made whole.
+///
+/// - A `Total` or an item's frequency (`ItemFrequency`) from a Count-Min or
+///   a HydraCms is floored. These never underestimate a count of integer
+///   weights: a Count-Min's point or total is a minimum over its rows'
+///   counters, each at least the true count, and HydraCms's point is the
+///   median of its rows' Count-Min estimates (with an even number of rows
+///   the mean of the two middle ones, whose floor is at least the lower
+///   one). With integer weights the floor stays at or above the true count
+///   and within the bound. With fractional weights the true count need not
+///   be whole, and the floor can fall below it (a true 2.5 reads 2).
+/// - Every other estimate is rounded to the nearest whole number: a signed
+///   sketch's frequency (a Count Sketch, a UnivMon), which can be off either
+///   way, a distinct count, the values above a threshold. Its error grows
+///   from `b` to at most `b + 0.5`. An exact count (a UnivMon's `Total`) is
+///   already whole, and rounding leaves it unchanged.
+///
+/// A value that is not a finite number in 0..2^53 once made whole is refused.
+pub(super) fn whole_estimate(
+    value: f64,
+    kind: planner_types::summary_type::StatisticKind,
+    family: &SummaryFamilyType,
+) -> Result<i64, Error> {
+    use planner_types::summary_type::{SketchAlgorithm, StatisticKind};
+    let never_underestimates =
+        matches!(
+            family,
+            SummaryFamilyType::Sketch(
+                SketchAlgorithm::CountMinSketch | SketchAlgorithm::HydraCountMinSketch
+            )
+        ) && matches!(kind, StatisticKind::Total | StatisticKind::ItemFrequency);
+    let whole = match never_underestimates {
+        true => value.floor(),
+        false => value.round(),
+    };
+    if !(0.0..9.007_199_254_740_992e15).contains(&whole) {
+        return Err(Error::Operator(format!(
+            "{family:?} {kind:?} estimate {value} is not a count in 0..2^53: it is negative, \
+             too large or not a number"
+        )));
+    }
+    Ok(whole as i64)
 }
+
 pub(super) fn execute<'a>(
     operator: &'a Operator,
     mut inputs: Vec<Input<'a, Batch>>,
@@ -569,7 +601,7 @@ pub(super) fn execute<'a>(
         Kind::KeyedEvaluation { state, k } => Ok(input
             .map(move |batch| keyed_evaluation(&*batch?, *state, *k, &output))
             .boxed_local()),
-        Kind::Evaluation { state, query } => Ok(input
+        Kind::Evaluation { state, query, .. } => Ok(input
             .map(move |batch| evaluate_states(&*batch?, *state, query, range_ms, &output))
             .boxed_local()),
         _ => unreachable!(),
@@ -731,11 +763,8 @@ async fn build_per_group_summary(
                 else {
                     return Err(invalid("summary values are plain"));
                 };
-                let values = crate::values::arrow_columns::decode(
-                    values.as_ref(),
-                    dtype,
-                    ColumnDepth::BatchColumn,
-                );
+                let values =
+                    crate::arrow_columns::decode(values.as_ref(), dtype, ColumnDepth::BatchColumn);
                 for (row, &group) in groups.iter().enumerate() {
                     if !kept(&mask, row) || matches!(values[row], Value::Null) {
                         continue;
@@ -777,7 +806,7 @@ impl RowWeights {
                 let SummaryFamilyType::Plain(dtype) = &batch.schema().fields[column].dtype else {
                     unreachable!("validated weight column")
                 };
-                Self::Column(crate::values::arrow_columns::decode(
+                Self::Column(crate::arrow_columns::decode(
                     batch.column(column).as_ref(),
                     dtype,
                     ColumnDepth::BatchColumn,
@@ -795,7 +824,7 @@ fn decoded_columns(batch: &Batch, columns: &[usize]) -> Vec<Vec<Value>> {
             let SummaryFamilyType::Plain(dtype) = &batch.schema().fields[column].dtype else {
                 unreachable!("validated item column")
             };
-            crate::values::arrow_columns::decode(
+            crate::arrow_columns::decode(
                 batch.column(column).as_ref(),
                 dtype,
                 ColumnDepth::BatchColumn,
@@ -981,8 +1010,8 @@ async fn merge_summary(
     output: &SchemaRef,
     context: &RunContext,
 ) -> Result<Batch, Error> {
+    use crate::summaries::state_column::StateStorage;
     use crate::summary_kernels::exact::ScalarState;
-    use crate::values::StateStorage;
     let family = &input_schema.fields[state_column].dtype;
     // Every family but the counter merges in any order: fold the input
     // batch by batch, holding one batch at a time. Counter states join
@@ -1175,8 +1204,8 @@ impl ObjectMerger {
         group_count: usize,
         seed: &dyn Fn() -> Result<u64, Error>,
     ) -> Result<(), Error> {
+        use crate::summaries::state_column::StateStorage;
         use crate::summary_kernels::HydraCmsGroup;
-        use crate::values::StateStorage;
         if self.merged.len() < group_count {
             self.merged.resize(group_count, None);
         }
@@ -1348,8 +1377,8 @@ async fn merge_summary_streaming(
     output: &SchemaRef,
     context: &RunContext,
 ) -> Result<Batch, Error> {
+    use crate::summaries::state_column::StateStorage;
     use crate::summary_kernels::exact::{ExactAccumulator, ScalarState};
-    use crate::values::StateStorage;
     let family = &input_schema.fields[state_column].dtype;
     let exact_family = matches!(family, SummaryFamilyType::ExactAggregate(..));
     let mut table = GroupTable::new(groups.to_vec());
@@ -1482,8 +1511,8 @@ fn evaluate_states(
     range_ms: Option<(i64, i64)>,
     output: &SchemaRef,
 ) -> Result<Batch, Error> {
+    use crate::summaries::state_column::StateStorage;
     use crate::summary_kernels::exact::{statistic_of, ExactAccumulator, ScalarState};
-    use crate::values::StateStorage;
     let (states, indices) = state_indices(batch, state)?;
     let field = &output.fields[state];
     let integral = field.dtype == SummaryFamilyType::Plain(DataType::Int64);
@@ -1618,27 +1647,12 @@ fn evaluate_states(
                 };
                 // A filtered or NULL-only group's quantile is SQL NULL.
                 if let Some(value) = value {
-                    if integral
-                        && *query == planner_types::summary_type::SketchStatistic::Cardinality
-                    {
-                        // A distinct count is a whole number: the estimate
-                        // rounded to the nearest one.
-                        let rounded = value.round();
-                        if !(0.0..9.223_372_036_854_775e18).contains(&rounded) {
-                            return Err(Error::Operator(format!(
-                                "distinct count estimate {value} is not an Int64"
-                            )));
-                        }
-                        Some(Value::Int64(rounded as i64))
-                    } else if integral {
-                        // Below 2^53 an f64 sum of unit updates is exact.
-                        if value.fract() != 0.0 || !(0.0..9.007_199_254_740_992e15).contains(&value)
-                        {
-                            return Err(Error::Operator(
-                                "Count-Min count is not an exact integer".into(),
-                            ));
-                        }
-                        Some(Value::Int64(value as i64))
+                    if integral {
+                        Some(Value::Int64(whole_estimate(
+                            value,
+                            query.kind(),
+                            states.family(),
+                        )?))
                     } else {
                         Some(Value::Float64(value))
                     }
@@ -1672,7 +1686,7 @@ fn evaluate_states(
         .iter()
         .map(|value| value.as_ref().unwrap_or(&Value::Null))
         .collect::<Vec<_>>();
-    arrays[state] = crate::values::arrow_columns::encode(dtype, ColumnDepth::BatchColumn, &cells)?;
+    arrays[state] = crate::arrow_columns::encode(dtype, ColumnDepth::BatchColumn, &cells)?;
     columns[state] = None;
     Batch::from_parts(output.clone(), arrays, columns, kept.num_rows())
 }
@@ -1735,7 +1749,7 @@ fn keyed_evaluation(
         let SummaryFamilyType::Plain(dtype) = &field.dtype else {
             return Err(invalid("top-k items are plain"));
         };
-        arrays.push(crate::values::arrow_columns::encode(
+        arrays.push(crate::arrow_columns::encode(
             dtype,
             ColumnDepth::BatchColumn,
             &values.iter().collect::<Vec<_>>(),
@@ -1762,6 +1776,56 @@ fn keyed_weight(value: &Value) -> Result<f64, Error> {
 mod tests {
     use super::*;
     use planner_types::ir::schema::{Field, FieldDataType, Schema};
+
+    // A Count-Min's or HydraCms's `Total` or item frequency is floored;
+    // every other estimate (a signed sketch's frequency, a distinct count)
+    // is rounded; a value outside 0..2^53 once made whole, or not a number,
+    // is refused.
+    #[test]
+    fn whole_estimate_floors_frequencies_rounds_other_counts_and_refuses_the_rest() {
+        use planner_types::summary_type::{SketchAlgorithm, StatisticKind};
+        let family = SummaryFamilyType::Sketch(SketchAlgorithm::HydraCountMinSketch);
+        let whole = |value: f64, kind| whole_estimate(value, kind, &family);
+        // A signed sketch's frequency can be off either way: rounded, so
+        // -0.4 reads 0 and 22.5 reads 23.
+        for signed in [
+            SketchAlgorithm::CountSketch,
+            SketchAlgorithm::HydraCountSketch,
+            SketchAlgorithm::UnivMon,
+        ] {
+            let family = SummaryFamilyType::Sketch(signed);
+            for kind in [StatisticKind::ItemFrequency, StatisticKind::Total] {
+                assert_eq!(whole_estimate(22.5, kind, &family).unwrap(), 23);
+                assert_eq!(whole_estimate(-0.4, kind, &family).unwrap(), 0);
+            }
+        }
+        let count_min = SummaryFamilyType::Sketch(SketchAlgorithm::CountMinSketch);
+        assert_eq!(
+            whole_estimate(2.5, StatisticKind::ItemFrequency, &count_min).unwrap(),
+            2
+        );
+        const TWO_TO_53: f64 = 9_007_199_254_740_992.0;
+        for kind in [StatisticKind::Total, StatisticKind::ItemFrequency] {
+            assert_eq!(whole(22.5, kind).unwrap(), 22);
+            assert_eq!(whole(22.0, kind).unwrap(), 22);
+            assert_eq!(whole(0.4, kind).unwrap(), 0);
+            assert!(whole(-0.4, kind).is_err());
+        }
+        assert_eq!(whole(22.5, StatisticKind::Distinct).unwrap(), 23);
+        assert_eq!(whole(22.4, StatisticKind::Rank).unwrap(), 22);
+        assert_eq!(whole(-0.4, StatisticKind::Distinct).unwrap(), 0);
+        for kind in [StatisticKind::Total, StatisticKind::Distinct] {
+            assert_eq!(whole(-0.0, kind).unwrap(), 0);
+            assert_eq!(whole(TWO_TO_53 - 1.0, kind).unwrap(), (1 << 53) - 1);
+            for refused in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, TWO_TO_53] {
+                let error = whole(refused, kind).unwrap_err().to_string();
+                assert!(
+                    error.contains("not a count in 0..2^53"),
+                    "{refused}: {error}"
+                );
+            }
+        }
+    }
 
     fn table_of(rows: Vec<Vec<Value>>, dtypes: &[DataType]) -> GroupTable {
         let schema = Arc::new(Schema {

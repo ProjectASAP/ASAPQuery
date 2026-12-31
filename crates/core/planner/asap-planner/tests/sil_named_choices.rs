@@ -11,15 +11,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use asap_frontend_sil::parse_intents;
+use asap_memo::Memo;
 use asap_planner::intent::{
     lower_intents_with_free_variables, IntentPlanningMode, IntentPlanningOptions,
     IntentsWithFreeVariables,
 };
 use asap_planner::PlanningModels;
-use asap_stage0_memo::memo_of_queries;
 use asap_types::ir::schema::{DataType, Field, Schema};
 use asap_types::ir::{FreeVariableId, NonASAPOp, Operator, OperatorNode, QueryRoot, Slot};
-use asap_types::stages::Memo;
 use asap_types::workload::{FreeVariable, FreeVariableDomain, FreeVariableSource, RepeatedDemand};
 
 use super::sil_free_variables::{
@@ -336,7 +335,7 @@ fn memo(p: &Lowered) -> Memo {
         .iter()
         .map(|q| QueryRoot::Operator(q.root.clone()))
         .collect();
-    memo_of_queries(&roots, &vec![None; roots.len()], &data(), &p.free_variables)
+    Memo::from_queries(&roots, &vec![None; roots.len()], &data(), &p.free_variables)
         .expect("a valid memo")
 }
 

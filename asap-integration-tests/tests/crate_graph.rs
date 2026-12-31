@@ -1,7 +1,7 @@
 //! The workspace crate graph follows the dependency rules listed in
-//! docs/developer-guide/repo-layout.md (why the data plane is split this
-//! way: docs/developer-guide/architecture.md), and the folders follow the
-//! layout. One test for the whole workspace: the planner library
+//! docs/developer-guide/architecture/crate-graph.md (why the data plane is
+//! split this way: docs/developer-guide/architecture/data-plane.md), and the
+//! folders follow the layout. One test for the whole workspace: the planner library
 //! (`crates/core/planner/`) and the data plane.
 //!
 //! The test reads `cargo metadata --format-version 1 --no-deps` and checks
@@ -16,17 +16,25 @@
 //! the integration tests, and dev-dependencies on devtools and the
 //! integration tests checked too):
 //!
-//! - **stage crates** (the frontends, Stage 0's memo, Stage 1's Pass 1 and
-//!   Pass 2, Stage 2's physical optimization, Stage 3's plan selection, and
-//!   the phases after it, `asap-source-pushdown` and `asap-parallelism`)
-//!   never depend on each other, and their tests never call another stage
-//!   crate or the facade; they may depend on the shared crates;
-//! - **asap-accuracy** and **asap-cost** depend only on asap-types;
+//! - **stage crates** (the frontends, Stage 1's Pass 1 and Pass 2, Stage
+//!   2's physical optimization, Stage 3's plan selection, and the phases
+//!   after it, `asap-source-pushdown` and `asap-parallelism`) never depend
+//!   on each other, and their tests never call another stage crate or the
+//!   facade; they may depend on the shared crates, asap-memo included;
+//! - **asap-memo** (the memo and the types one stage hands the next, the
+//!   planner's internal working state; Stage 0 is its `Memo::from_queries`)
+//!   depends only on asap-types, and its tests never call a stage crate, the
+//!   shared models or the facade; the frontends never depend on it, in tests
+//!   either (they lower queries before the memo exists);
+//! - **asap-accuracy** and **asap-cost** depend only on asap-types and
+//!   asap-memo;
 //! - **asap-types** depends on no workspace crate;
 //! - the **frontend helpers** (`asap-frontend-common`,
 //!   `asap-sql-function-catalog`, `metricsql_common`) depend only on
 //!   asap-types and each other;
-//! - the **executor** (`asap-executor`) depends only on asap-types;
+//! - the **executor** (`asap-executor`) depends only on asap-types, and
+//!   never on asap-memo, in tests either: it reads the plan contract
+//!   (`asap_types::plan`), not the planner's working state;
 //! - the **facade** (`asap-planner`) may depend on every planner crate but
 //!   the CLI, devtools and the planner's integration tests;
 //! - the **CLI** (`asap-planner-cli`) may depend on every planner crate but
@@ -79,12 +87,11 @@
 //!   other or on an adapter. Each depends on
 //!   `asap-self-instrumentation` directly, not through `asap-storage-engine`; an edge
 //!   to `asap-storage-engine` comes from real store reads or writes;
-//! - the **data plane server** (`asap-data-plane-server`: the server's flags,
-//!   startup, install and routes, short of binding its ports) depends on
+//! - the **data plane server** (`asap-data-plane-server`: the server's
+//!   settings, startup, install and routes, short of binding its ports) depends on
 //!   every library crate: `asap-installed-plan`, `asap-self-instrumentation`, the
 //!   engines and the adapters;
-//! - the **binaries** (`bins/*`: `asapdb-server`, which binds and serves,
-//!   and `asapdb-cli`, the data plane's command line), the **integration
+//! - the **binary** (`bins/asapdb`, the command line), the **integration
 //!   tests** (`asap-integration-tests`) and the **examples** (`asap-examples`) may
 //!   depend on every library crate, `asap-data-plane-server` included;
 //! - in tests, any crate may depend on any pinned external crate; nothing
@@ -113,13 +120,16 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
     // The planner library, crates/core/planner/.
-    /// `asap-types`: the shared IR, plan and stage-boundary types.
+    /// `asap-types`: the shared contract, the IR and the plan types.
     PlannerTypes,
+    /// `asap-memo`: the memo and the types one planning stage hands the
+    /// next, the planner's internal working state.
+    PlannerMemo,
     /// `asap-accuracy`, `asap-cost`: the shared accuracy and cost models.
     PlannerSharedModel,
     /// Helper crates of the frontends that are no stage themselves.
     PlannerFrontendHelper,
-    /// A stage crate: a frontend, Stage 0 (memo), Stage 1 (Pass 1 or Pass 2),
+    /// A stage crate: a frontend, Stage 1 (Pass 1 or Pass 2),
     /// Stage 2 (physical optimization), Stage 3 (plan selection) or a phase
     /// after it (the source phase, the parallelism phase).
     PlannerStage,
@@ -149,11 +159,10 @@ enum Role {
     StorageEngine,
     /// The ingest engine and the query engine, over the store.
     Engine,
-    /// `asap-data-plane-server`: the server's flags, startup, install and
-    /// routes, which both binaries build on.
+    /// `asap-data-plane-server`: the server's settings, startup, install and
+    /// routes, which the binary builds on.
     DataPlaneServer,
-    /// A binary crate in `bins/`: `asapdb-server` (binds and serves) and
-    /// `asapdb-cli` (the data plane's command line).
+    /// A binary crate in `bins/`: `asapdb`, the command line.
     Bin,
     /// `asap-integration-tests`: the end-to-end tests.
     IntegrationTests,
@@ -168,6 +177,7 @@ impl Role {
         matches!(
             self,
             PlannerTypes
+                | PlannerMemo
                 | PlannerSharedModel
                 | PlannerFrontendHelper
                 | PlannerStage
@@ -183,6 +193,7 @@ impl Role {
 fn role_of(name: &str) -> Option<Role> {
     Some(match name {
         "asap-types" => Role::PlannerTypes,
+        "asap-memo" => Role::PlannerMemo,
         "asap-accuracy" | "asap-cost" => Role::PlannerSharedModel,
         "asap-frontend-common" | "asap-sql-function-catalog" | "metricsql_common" => {
             Role::PlannerFrontendHelper
@@ -191,7 +202,6 @@ fn role_of(name: &str) -> Option<Role> {
         | "asap-frontend-sql"
         | "asap-frontend-sil"
         | "asap-frontend-metricsql"
-        | "asap-stage0-memo"
         | "asap-stage1-pass1-per-computation-candidates"
         | "asap-stage1-pass2-reuse-candidates"
         | "asap-stage2-physical-optimization"
@@ -213,7 +223,7 @@ fn role_of(name: &str) -> Option<Role> {
         "asap-storage-engine" => Role::StorageEngine,
         "asap-ingest-engine" | "asap-query-engine" => Role::Engine,
         "asap-data-plane-server" => Role::DataPlaneServer,
-        "asapdb-server" | "asapdb-cli" => Role::Bin,
+        "asapdb" => Role::Bin,
         "asap-integration-tests" => Role::IntegrationTests,
         "asap-examples" => Role::Examples,
         _ => return None,
@@ -225,6 +235,10 @@ fn role_of(name: &str) -> Option<Role> {
 /// `[dev-dependencies]` edge.
 fn rule_violated(from: (&str, Role), to: (&str, Role), dev: bool) -> Option<&'static str> {
     match (from.1.is_planner(), to.1.is_planner()) {
+        (true, true) if from.0.starts_with("asap-frontend-") && to.1 == Role::PlannerMemo => Some(
+            "the frontends never use asap-memo, in tests either: they lower queries before \
+             the memo exists",
+        ),
         (true, true) => planner_rule_violated(from.1, to.1, dev),
         (true, false) => Some(
             "the planner stays a standalone library: no crate under crates/core/planner \
@@ -251,6 +265,13 @@ fn planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str
                 "a stage crate's tests never call another stage crate, directly or through \
                  the facade",
             ),
+            (PlannerRuntime, PlannerMemo) => Some(
+                "asap-executor never uses asap-memo, the planner's working state, in tests \
+                 either",
+            ),
+            (PlannerMemo, PlannerStage | PlannerSharedModel | PlannerFacade) => {
+                Some("asap-memo's tests never call a stage crate, the shared models or the facade")
+            }
             _ => None,
         };
     }
@@ -264,14 +285,20 @@ fn planner_rule_violated(from: Role, to: Role, dev: bool) -> Option<&'static str
             Some("only asap-devtools and asap-planner-integration-tests depend on the CLI")
         }
         (PlannerTypes, _) => Some("asap-types depends on no workspace crate"),
-        (PlannerSharedModel, PlannerTypes) => None,
-        (PlannerSharedModel, _) => Some("asap-accuracy and asap-cost depend only on asap-types"),
+        (PlannerMemo, PlannerTypes) => None,
+        (PlannerMemo, _) => Some("asap-memo depends only on asap-types"),
+        (PlannerSharedModel, PlannerTypes | PlannerMemo) => None,
+        (PlannerSharedModel, _) => {
+            Some("asap-accuracy and asap-cost depend only on asap-types and asap-memo")
+        }
         (PlannerFrontendHelper, PlannerTypes | PlannerFrontendHelper) => None,
         (PlannerFrontendHelper, _) => {
             Some("a frontend helper crate depends only on asap-types and other helpers")
         }
         (PlannerStage, PlannerStage) => Some("stage crates never depend on each other"),
-        (PlannerStage, PlannerTypes | PlannerSharedModel | PlannerFrontendHelper) => None,
+        (PlannerStage, PlannerTypes | PlannerMemo | PlannerSharedModel | PlannerFrontendHelper) => {
+            None
+        }
         (PlannerStage, _) => Some("a stage crate depends only on the shared crates"),
         (PlannerFacade, _) => None,
         (PlannerRuntime, PlannerTypes) => None,
@@ -378,7 +405,7 @@ fn pinned_crates_allowed(role: Role) -> &'static [&'static str] {
 type Exception = (&'static str, &'static str);
 
 /// The forbidden edges the workspace has today, each with its reason and the
-/// step that removes it (also listed in docs/developer-guide/repo-layout.md).
+/// step that removes it (also listed in docs/developer-guide/architecture/crate-graph.md).
 const EXCEPTIONS: &[Exception] = &[
     // The store encodes sketch states itself, naming executor kernels and
     // sketch types. Removed by A6: the planner encodes and decodes each
@@ -845,7 +872,7 @@ fn planning_crates_read_no_environment_variables() {
     let planner = concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/core/planner");
     let mut pending: Vec<std::path::PathBuf> = [
         "asap-types",
-        "asap-stage0-memo",
+        "asap-memo",
         "asap-stage1-pass1-per-computation-candidates",
         "asap-stage1-pass2-reuse-candidates",
         "asap-stage2-physical-optimization",
@@ -996,8 +1023,13 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
     let metadata = serde_json::json!({"packages": [
         package("asap-types", &[], &[]),
         package("asap-executor", &["asap-types"], &[]),
-        package("asap-stage0-memo", &["asap-types"], &[]),
-        package("asap-planner", &["asap-types", "asap-executor", "asap-stage0-memo"], &[]),
+        package("asap-memo", &["asap-types"], &[]),
+        package("asap-stage2-physical-optimization", &["asap-types", "asap-memo"], &[]),
+        package(
+            "asap-planner",
+            &["asap-types", "asap-executor", "asap-memo", "asap-stage2-physical-optimization"],
+            &[],
+        ),
         // Allowed: asap-installed-plan on asap-types; external crates are not checked.
         package("asap-installed-plan", &["asap-types", "serde"], &[]),
         // Allowed: engine tests plan through the facade and use any pinned
@@ -1013,11 +1045,11 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
             &[],
         ),
         // Forbidden: a query adapter on the facade, on a stage crate, and its
-        // tests on a stage crate.
+        // tests on a stage crate and on the memo.
         package(
             "asap-query-clickhouse-http",
-            &["asap-planner", "asap-stage0-memo"],
-            &["asap-stage0-memo"],
+            &["asap-planner", "asap-stage2-physical-optimization"],
+            &["asap-stage2-physical-optimization", "asap-memo"],
         ),
     ]});
     assert_eq!(
@@ -1028,11 +1060,17 @@ fn checker_lets_data_plane_crates_reach_the_planner_through_types_executor_and_f
              use the planner facade (asap-planner); the engines and the storage engine in \
              tests only"
                 .to_string(),
-            "forbidden [dependencies] edge asap-query-clickhouse-http -> asap-stage0-memo: \
-             a data-plane crate reaches the planner only through asap-types, asap-executor \
-             and the facade (asap-planner), never a stage or another planner crate"
+            "forbidden [dependencies] edge asap-query-clickhouse-http -> \
+             asap-stage2-physical-optimization: a data-plane crate reaches the planner only \
+             through asap-types, asap-executor and the facade (asap-planner), never a stage \
+             or another planner crate"
                 .to_string(),
-            "forbidden [dev-dependencies] edge asap-query-clickhouse-http -> asap-stage0-memo: \
+            "forbidden [dev-dependencies] edge asap-query-clickhouse-http -> \
+             asap-stage2-physical-optimization: a data-plane crate reaches the planner only \
+             through asap-types, asap-executor and the facade (asap-planner), never a stage \
+             or another planner crate"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-query-clickhouse-http -> asap-memo: \
              a data-plane crate reaches the planner only through asap-types, asap-executor \
              and the facade (asap-planner), never a stage or another planner crate"
                 .to_string(),
@@ -1156,18 +1194,72 @@ fn checker_ignores_external_crates_and_non_stage_planner_dev_dependencies() {
     assert!(crate_graph_violations(&metadata, &[]).is_empty());
 }
 
+/// The memo is shared by the stage crates (not the frontends) and the
+/// models and depends only on asap-types, in tests too; the executor never
+/// uses it, in tests either.
+#[test]
+fn checker_keeps_the_memo_inside_planning() {
+    let metadata = serde_json::json!({"packages": [
+        package("asap-types", &[], &[]),
+        // Allowed: stage crates, the models and the facade on the memo, and
+        // a stage crate's tests on its test support.
+        package("asap-stage3-plan-selection", &["asap-types", "asap-memo"], &["asap-memo"]),
+        package("asap-cost", &["asap-types", "asap-memo"], &[]),
+        package("asap-planner", &["asap-memo", "asap-stage3-plan-selection"], &[]),
+        // Forbidden: the memo on a stage crate, its tests on a stage crate,
+        // a model and the facade; the executor on the memo, in tests too; a
+        // frontend on the memo, in tests too.
+        package(
+            "asap-memo",
+            &["asap-types", "asap-stage3-plan-selection"],
+            &["asap-stage3-plan-selection", "asap-cost", "asap-planner"],
+        ),
+        package("asap-executor", &["asap-types", "asap-memo"], &["asap-memo"]),
+        package("asap-frontend-promql", &["asap-types", "asap-memo"], &["asap-memo"]),
+    ]});
+    assert_eq!(
+        crate_graph_violations(&metadata, &[]),
+        vec![
+            "forbidden [dependencies] edge asap-memo -> asap-stage3-plan-selection: \
+             asap-memo depends only on asap-types"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-memo -> asap-stage3-plan-selection: \
+             asap-memo's tests never call a stage crate, the shared models or the facade"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-memo -> asap-cost: asap-memo's tests \
+             never call a stage crate, the shared models or the facade"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-memo -> asap-planner: asap-memo's tests \
+             never call a stage crate, the shared models or the facade"
+                .to_string(),
+            "forbidden [dependencies] edge asap-executor -> asap-memo: asap-executor depends \
+             only on asap-types"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-executor -> asap-memo: asap-executor never \
+             uses asap-memo, the planner's working state, in tests either"
+                .to_string(),
+            "forbidden [dependencies] edge asap-frontend-promql -> asap-memo: the frontends \
+             never use asap-memo, in tests either: they lower queries before the memo exists"
+                .to_string(),
+            "forbidden [dev-dependencies] edge asap-frontend-promql -> asap-memo: the frontends \
+             never use asap-memo, in tests either: they lower queries before the memo exists"
+                .to_string(),
+        ]
+    );
+}
+
 #[test]
 fn checker_rejects_a_dev_dependency_between_stage_crates_on_the_facade_or_on_devtools() {
     let metadata = serde_json::json!({"packages": [
         package("asap-types", &[], &[]),
         package("asap-planner", &["asap-types"], &[]),
-        package("asap-stage0-memo", &["asap-types"], &[]),
-        // Forbidden: Pass 1's tests call Stage 0; the PromQL frontend's tests
+        package("asap-stage2-physical-optimization", &["asap-types"], &[]),
+        // Forbidden: Pass 1's tests call Stage 2; the PromQL frontend's tests
         // plan through the facade.
         package(
             "asap-stage1-pass1-per-computation-candidates",
             &["asap-types"],
-            &["asap-stage0-memo"],
+            &["asap-stage2-physical-optimization"],
         ),
         package("asap-frontend-promql", &["asap-types"], &["asap-planner"]),
         // Allowed: the planner's integration tests on devtools. Forbidden:
@@ -1180,8 +1272,8 @@ fn checker_rejects_a_dev_dependency_between_stage_crates_on_the_facade_or_on_dev
         crate_graph_violations(&metadata, &[]),
         vec![
             "forbidden [dev-dependencies] edge asap-stage1-pass1-per-computation-candidates -> \
-             asap-stage0-memo: a stage crate's tests never call another stage crate, \
-             directly or through the facade"
+             asap-stage2-physical-optimization: a stage crate's tests never call another \
+             stage crate, directly or through the facade"
                 .to_string(),
             "forbidden [dev-dependencies] edge asap-frontend-promql -> asap-planner: \
              a stage crate's tests never call another stage crate, directly or through \
@@ -1224,7 +1316,7 @@ fn checker_rejects_shared_model_edges_and_the_cli_under_the_facade() {
         vec![
             "forbidden [dependencies] edge asap-accuracy -> \
              asap-stage1-pass1-per-computation-candidates: \
-             asap-accuracy and asap-cost depend only on asap-types"
+             asap-accuracy and asap-cost depend only on asap-types and asap-memo"
                 .to_string(),
             "forbidden [dependencies] edge asap-planner -> asap-planner-cli: \
              only asap-devtools and asap-planner-integration-tests depend on the CLI"
@@ -1273,20 +1365,14 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
             ],
             &[],
         ),
-        package("asapdb-server", &["asap-data-plane-server"], &[]),
-        // Forbidden: one binary on the other.
-        package(
-            "asapdb-cli",
-            &["asap-data-plane-server", "asapdb-server"],
-            &[],
-        ),
+        package("asapdb", &["asap-data-plane-server"], &[]),
         // Forbidden: the integration tests on a binary.
         package(
             "asap-integration-tests",
             &[],
             &[
                 "asap-data-plane-server",
-                "asapdb-server",
+                "asapdb",
                 "asap-query-prometheus-http",
             ],
         ),
@@ -1295,20 +1381,17 @@ fn checker_lets_nothing_depend_on_a_binary_and_only_the_top_on_the_server_librar
         // the examples.
         package(
             "asap-query-clickhouse-http",
-            &["asap-query-engine", "asapdb-cli", "asap-data-plane-server", "asap-examples"],
+            &["asap-query-engine", "asapdb", "asap-data-plane-server", "asap-examples"],
             &[],
         ),
     ]});
     assert_eq!(
         crate_graph_violations(&metadata, &[]),
         vec![
-            "forbidden [dependencies] edge asapdb-cli -> asapdb-server: \
+            "forbidden [dev-dependencies] edge asap-integration-tests -> asapdb: \
              nothing depends on a binary crate (bins/)"
                 .to_string(),
-            "forbidden [dev-dependencies] edge asap-integration-tests -> asapdb-server: \
-             nothing depends on a binary crate (bins/)"
-                .to_string(),
-            "forbidden [dependencies] edge asap-query-clickhouse-http -> asapdb-cli: \
+            "forbidden [dependencies] edge asap-query-clickhouse-http -> asapdb: \
              nothing depends on a binary crate (bins/)"
                 .to_string(),
             "forbidden [dependencies] edge asap-query-clickhouse-http -> asap-data-plane-server: \

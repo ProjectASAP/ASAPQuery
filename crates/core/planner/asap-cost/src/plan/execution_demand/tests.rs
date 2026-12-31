@@ -327,7 +327,7 @@ fn at_end_offset(offset_ms: i64, child: PhysicalASAPNodeId) -> Operator<Physical
 /// `m[5m]` below `@ end() offset <offset_ms>`, the shift a `OneEvaluation`
 /// result read by every query (`roots`).
 fn anchored_dag(offset_ms: i64, roots: Vec<PhysicalASAPNodeId>) -> PhysicalASAPDAG {
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     let query_time = ExecutionTiming::QueryTime;
     PhysicalASAPDAG::new(
         vec![
@@ -376,7 +376,7 @@ fn a_shared_one_evaluation_at_end_shift_runs_its_input_once_per_request() {
 /// A range query every 60 s at a 30 s step over 90 s, its `@ start()`
 /// lowered as `@ end() offset 90s`: its input runs once per request, at
 /// `k · 60 s − 90 s`, on the grid gcd(60 s, 90 s) = 30 s. The same query
-/// twice runs it once per request (#1294).
+/// twice runs it once per request (ProjectASAP/ASAPPlanner#1294).
 #[test]
 fn an_offset_at_end_input_runs_once_per_request_on_its_request_time_grid() {
     let entry = QueryWorkloadEntry {
@@ -414,7 +414,7 @@ fn an_offset_at_end_input_runs_once_per_request_on_its_request_time_grid() {
 /// range query of span 600 s: two shifts over one `m[5m]`, `@ end()` and
 /// `@ end() offset 600s`. Their inputs are computed at two times of each
 /// request, so `consumers` keeps the query once per shift, and `m[5m]` is
-/// computed in two contexts, each once per request (#1294).
+/// computed in two contexts, each once per request (ProjectASAP/ASAPPlanner#1294).
 #[test]
 fn consumers_separate_two_shifts_of_one_query_by_offset() {
     use asap_types::ir::operator::TimeShift;
@@ -514,7 +514,7 @@ fn an_ingestion_time_reader_of_raw_rows_kept_at_ingestion_reads_one_batch() {
     use asap_types::ir::operator::Reduction;
     use asap_types::ir::scalar::ColumnRef;
     use asap_types::ir::schema::FieldDataType;
-    use asap_types::stages::StorageMedium;
+    use asap_types::plan::StorageMedium;
     use asap_types::summary_type::{ExactKind, ExactParams, SummaryUpdate};
     use asap_types::workload::{DataWorkload, DurationMs};
     let ingestion = ExecutionTiming::IngestionTime;
@@ -585,8 +585,8 @@ fn a_query_time_node_runs_at_the_steps_a_request_computes() {
         retention_margin_ms: 60_000,
         max_bytes: None,
     });
-    let one_evaluation = Lifetime::OneEvaluation(asap_types::stages::StorageMedium::Memory);
-    let across = Lifetime::AcrossEvaluations(asap_types::stages::StorageMedium::Memory);
+    let one_evaluation = Lifetime::OneEvaluation(asap_types::plan::StorageMedium::Memory);
+    let across = Lifetime::AcrossEvaluations(asap_types::plan::StorageMedium::Memory);
     let rate = |lifetime, answer_cache| {
         executions_per_second(
             ExecutionTiming::QueryTime,

@@ -1,10 +1,10 @@
 //! The metric of a readout's error: what a `SummaryEstimate` of a sketch
 //! state, or a per-binding readout (`SummaryJoin`), may be off in.
 
+use asap_memo::{CandidateForMemoGroup, Memo, MemoGroupId};
 use asap_types::accuracy::AccuracyMetric;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, Operator};
-use asap_types::stages::{CandidateForMemoGroup, Memo, MemoGroupId};
 use asap_types::summary_type::{parameter_list, SketchStatistic, StatisticKind};
 
 use crate::guarantee::guarantee_before_failure_probability_check;

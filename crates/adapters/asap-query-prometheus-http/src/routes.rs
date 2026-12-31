@@ -1,62 +1,68 @@
 //! `GET`/`POST /api/v1/query` and `/api/v1/query_range`: a planned query
-//! answered by the query engine, anything else forwarded to the Prometheus
-//! server ([`PrometheusHttpFallback`]), or refused under `--no-forward`.
+//! answered by the query engine, anything else forwarded to the existing
+//! database ([`PrometheusHttpFallback`]), or refused without one.
 
 use std::sync::Arc;
 
 use asap_query_engine::{
     forward_reason_header_text, Fallback, NotAnswered, QueryEngine, QueryRunError,
-    EXECUTION_HEADER, FORWARD_REASON_HEADER,
+    ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
-use axum::body::Bytes;
-use axum::extract::{OriginalUri, RawQuery, State};
+use axum::body::{Body, Bytes, HttpBody};
+use axum::extract::{DefaultBodyLimit, OriginalUri, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 
-use crate::fallback::PrometheusHttpFallback;
+use crate::fallback::{ForwardError, PrometheusHttpFallback};
+use crate::passed_on_body::RequestBody;
 use crate::{InstantQuery, RangeQuery};
 
 /// What the Prometheus query routes need: the query engine, and the
-/// server that answers what it does not.
+/// existing database that answers what it does not.
 struct QueryState {
     query_engine: Arc<QueryEngine>,
-    fallback: PrometheusHttpFallback,
+    /// `None`: a query the plan does not answer is refused.
+    fallback: Option<PrometheusHttpFallback>,
 }
 
-/// The Prometheus query routes over `query_engine`, forwarding to
-/// `fallback`. With `proxy_other_paths` (forward mode), any path no route
-/// of the merged router serves (labels, series, metadata, the raw store's
-/// UI) is proxied to `fallback` too.
-pub fn router(
-    query_engine: Arc<QueryEngine>,
-    fallback: PrometheusHttpFallback,
-    proxy_other_paths: bool,
-) -> Router {
-    let router = Router::new()
+/// The longest body of a query, which is read whole to look the query up in
+/// the plan: Prometheus' own limit for the parameters of a request.
+const MAX_QUERY_BYTES: usize = 10 << 20;
+
+/// The Prometheus query routes over `query_engine`, forwarding what the plan
+/// does not answer to `fallback`, or refusing it without one. With one,
+/// every request no route of the merged router serves (labels, series,
+/// metadata) is passed on to it too, whatever its size. A query of more than
+/// [`MAX_QUERY_BYTES`] gets 413.
+pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<PrometheusHttpFallback>) -> Router {
+    let mut router = Router::new()
         .route("/api/v1/query", get(query).post(query))
-        .route("/api/v1/query_range", get(query_range).post(query_range));
-    let router = if proxy_other_paths {
-        router.fallback(proxy)
-    } else {
-        router
-    };
+        .route("/api/v1/query_range", get(query_range).post(query_range))
+        .layer(DefaultBodyLimit::max(MAX_QUERY_BYTES));
+    if fallback.is_some() {
+        router = router.fallback(proxy);
+    }
     router.with_state(Arc::new(QueryState {
         query_engine,
         fallback,
     }))
 }
 
-/// Forward mode: proxies a request the data plane does not serve to the raw
-/// store, with `x-asap-execution: forwarded`.
+/// Passes a request on to the existing database, its body as it arrives,
+/// with `x-asap-execution: forwarded`.
 async fn proxy(
     State(state): State<Arc<QueryState>>,
     method: Method,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
+    let body = match body.size_hint().exact() {
+        Some(0) => RequestBody::InMemory(Bytes::new()),
+        _ => RequestBody::Arriving(body),
+    };
     forward_path(&state, uri.path(), method, uri.query(), &headers, body).await
 }
 
@@ -70,7 +76,7 @@ async fn query(
 ) -> Response {
     let instant = match InstantQuery::parse(query.as_deref(), &body) {
         Ok(Some(instant)) => instant,
-        Ok(None) if state.query_engine.no_forward() => {
+        Ok(None) if state.fallback.is_none() => {
             return not_answered(
                 "the request has no query parameter, or names Prometheus' min or max time",
             );
@@ -91,12 +97,13 @@ async fn query(
             let mut response = axum::Json(response).into_response();
             response
                 .headers_mut()
-                .insert(EXECUTION_HEADER, HeaderValue::from_static("plan"));
+                .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
             return response;
         }
         Err(reason) => reason,
     };
-    match state.query_engine.fallback(reason, &instant.query, true) {
+    let can_forward = state.fallback.is_some();
+    match Fallback::new(reason, &instant.query, can_forward) {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -119,7 +126,7 @@ async fn query_range(
 ) -> Response {
     let range = match RangeQuery::parse(query.as_deref(), &body) {
         Ok(Some(range)) => range,
-        Ok(None) if state.query_engine.no_forward() => {
+        Ok(None) if state.fallback.is_none() => {
             return not_answered(
                 "the request lacks query, start, end or step, or names Prometheus' min or max time",
             );
@@ -142,12 +149,13 @@ async fn query_range(
                 .into_response();
             response
                 .headers_mut()
-                .insert(EXECUTION_HEADER, HeaderValue::from_static("plan"));
+                .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
             return response;
         }
         Err(reason) => reason,
     };
-    match state.query_engine.fallback(reason, &range.query, true) {
+    let can_forward = state.fallback.is_some();
+    match Fallback::new(reason, &range.query, can_forward) {
         Fallback::Refuse { reason } => not_answered(&reason),
         Fallback::Forward { reason } => {
             if let Some(reason) = &reason {
@@ -193,20 +201,20 @@ async fn answer_range(
     .map_err(|error| failed(format!("building the range response: {error}")))?
 }
 
-/// With `--no-forward`, the answer to a query the plan does not answer: a
+/// Without an existing database, the answer to a query the plan does not answer: a
 /// Prometheus `execution` error (422) with `reason`, the reason a
 /// forwarded query's `x-asap-forward-reason` would carry, and
-/// `x-asap-execution: refused`. Prometheus receives no query.
+/// `x-asap-execution: refused`.
 fn not_answered(reason: &str) -> Response {
     let body = serde_json::json!({"status": "error", "errorType": "execution", "error": reason});
     let mut response = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
     response
         .headers_mut()
-        .insert(EXECUTION_HEADER, HeaderValue::from_static("refused"));
+        .insert(EXECUTION_HEADER, HeaderValue::from_static(REFUSED));
     response
 }
 
-/// Forwards the request to Prometheus' `/api/v1/{endpoint}` ([`forward_path`]).
+/// Forwards the request to `/api/v1/{endpoint}` ([`forward_path`]).
 async fn forward(
     state: &QueryState,
     endpoint: &str,
@@ -216,37 +224,55 @@ async fn forward(
     body: Bytes,
 ) -> Response {
     let path = format!("/api/v1/{endpoint}");
+    let body = RequestBody::InMemory(body);
     forward_path(state, &path, method, query.as_deref(), headers, body).await
 }
 
-/// Forwards the request, as received, to `path` of the Prometheus (or raw
-/// store) server ([`PrometheusHttpFallback::forward`]) and answers with its
-/// status, body and `Content-Type`; 502 with the reason when the server
-/// cannot be reached or its response cannot be read.
+/// Forwards the request, as received, to `path` of the existing database
+/// ([`PrometheusHttpFallback::forward`]) and answers with its
+/// status, `Content-Type`, `Location` and body, sent on as it arrives; 502
+/// with the reason when the server cannot be reached or does not answer in
+/// time, 400 when the client did not send its body correctly.
 async fn forward_path(
     state: &QueryState,
     path: &str,
     method: Method,
     query: Option<&str>,
     headers: &HeaderMap,
-    body: Bytes,
+    body: RequestBody,
 ) -> Response {
-    let upstream = match state
-        .fallback
-        .forward(method, path, query, headers, body)
-        .await
-    {
-        Ok(upstream) => upstream,
-        Err(error) => return (StatusCode::BAD_GATEWAY, error.message).into_response(),
+    let Some(fallback) = &state.fallback else {
+        return not_answered("there is no existing database to forward the request to");
     };
-    let mut response = (upstream.status, upstream.body).into_response();
-    if let Some(content_type) = upstream.content_type {
-        response
-            .headers_mut()
-            .insert(header::CONTENT_TYPE, content_type);
+    let upstream = match fallback.forward(method, path, query, headers, body).await {
+        Ok(upstream) => upstream,
+        Err(ForwardError::Server(error)) => {
+            return (StatusCode::BAD_GATEWAY, error.message).into_response();
+        }
+        Err(ForwardError::Client(error)) => {
+            let message = format!("reading the body of the request: {error}\n");
+            return (StatusCode::BAD_REQUEST, message).into_response();
+        }
+    };
+    let status = upstream.status();
+    let copied = [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        // Of a redirect that was not followed.
+        header::LOCATION,
+        // How to log in, and when to try again.
+        header::WWW_AUTHENTICATE,
+        header::RETRY_AFTER,
+    ]
+    .map(|name| (upstream.headers().get(&name).cloned(), name));
+    let mut response = (status, Body::from_stream(fallback.body(upstream))).into_response();
+    for (value, name) in copied {
+        if let Some(value) = value {
+            response.headers_mut().insert(name, value);
+        }
     }
     response
         .headers_mut()
-        .insert(EXECUTION_HEADER, HeaderValue::from_static("forwarded"));
+        .insert(EXECUTION_HEADER, HeaderValue::from_static(FORWARDED));
     response
 }

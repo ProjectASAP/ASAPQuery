@@ -6,7 +6,8 @@ use asap_executor::{
     operators::{Expression, Operator, Reduction, SortKey},
     plan::PhysicalDAG,
     runtime::{Limits, RunContext, Scope},
-    values::{Batch, SchemaRef, Value},
+    values::{SchemaRef, Value},
+    Batch,
 };
 use futures::{executor::block_on, StreamExt};
 use planner_types::ir::operator::JoinKind;
@@ -17,7 +18,7 @@ use planner_types::ir::Predicate;
 use planner_types::ir::ScalarExpr;
 use planner_types::ir::Slot;
 use planner_types::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPOperatorPayload};
-use planner_types::stages::{Lifetime, StorageMedium};
+use planner_types::plan::{Lifetime, StorageMedium};
 use std::sync::Arc;
 
 fn schema(fields: &[(&str, DataType, bool)]) -> SchemaRef {
@@ -1116,12 +1117,11 @@ fn kll_partial_merge_and_multiple_evaluations_preserve_population() {
             dag.add(
                 id,
                 vec![build],
-                Operator::evaluation(
+                Operator::sketch_evaluation(
                     state.clone(),
                     0,
-                    asap_executor::operators::SummaryEvaluation::Sketch(
-                        planner_types::summary_type::SketchStatistic::Quantile { q },
-                    ),
+                    planner_types::summary_type::SketchStatistic::Quantile { q },
+                    planner_types::summary_type::ReadoutValue::Column,
                 )
                 .unwrap(),
                 Lifetime::None,
@@ -1236,12 +1236,11 @@ fn compacted_kll_tumbling_windows_merge_within_the_calibrated_rank_error() {
         dag.add(
             id,
             vec![union + 1],
-            Operator::evaluation(
+            Operator::sketch_evaluation(
                 state.clone(),
                 0,
-                asap_executor::operators::SummaryEvaluation::Sketch(SketchStatistic::Quantile {
-                    q,
-                }),
+                SketchStatistic::Quantile { q },
+                planner_types::summary_type::ReadoutValue::Column,
             )
             .unwrap(),
             Lifetime::None,
@@ -1395,18 +1394,16 @@ fn empty_exact_summary_extrema_agree_with_ordinary_aggregation() {
         dag.add(
             2,
             vec![1],
-            Operator::evaluation(
+            Operator::exact_evaluation(
                 state,
                 0,
-                asap_executor::operators::SummaryEvaluation::Exact(
-                    asap_executor::summary_kernels::exact::ExactEvaluation {
-                        statistic: kind,
-                        counter_readout: None,
-                        lookback_ms: None,
-                        offset_ms: 0,
-                        anchored_at_ms: None,
-                    },
-                ),
+                asap_executor::summary_kernels::exact::ExactEvaluation {
+                    statistic: kind,
+                    counter_readout: None,
+                    lookback_ms: None,
+                    offset_ms: 0,
+                    anchored_at_ms: None,
+                },
             )
             .unwrap(),
             Lifetime::None,
@@ -2287,4 +2284,154 @@ fn float_text_matches_go_format_float() {
             "{row:?} vs {text}"
         );
     }
+}
+
+/// A compiled sketch evaluation records what its value is read as, so a
+/// round trip is exact: a SQL distinct count (a column) stays Int64 and a
+/// per-series one Float64. A serialized evaluation whose output type
+/// differs from its statistic's `output_type` for the recorded read, or
+/// that records none, is refused.
+#[test]
+fn a_sketch_evaluation_round_trips_with_what_it_is_read_as() {
+    use planner_types::summary_type::{ReadoutValue, SketchAlgorithm, SketchStatistic};
+    let state: SchemaRef = Arc::new(planner_types::ir::schema::Schema::new(vec![
+        Field::plain("g", DataType::Utf8, false),
+        Field::new("state", FieldDataType::Sketch(SketchAlgorithm::HLL), false),
+    ]));
+    let distinct = |read_as| {
+        Operator::sketch_evaluation(state.clone(), 1, SketchStatistic::Cardinality, read_as)
+            .unwrap()
+    };
+    for (read_as, dtype) in [
+        (ReadoutValue::Column, DataType::Int64),
+        (ReadoutValue::SeriesSample, DataType::Float64),
+    ] {
+        let operator = round_trip(distinct(read_as));
+        assert_eq!(
+            operator.schema().fields[1].dtype,
+            FieldDataType::Plain(dtype)
+        );
+    }
+    // The column count's JSON, edited.
+    let column = serde_json::to_value(distinct(ReadoutValue::Column)).unwrap();
+    let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut json = column.clone();
+        edit(&mut json);
+        serde_json::from_value::<Operator>(json)
+    };
+    assert!(with(&|_| {}).is_ok());
+    for dtype in ["float64", "utf8"] {
+        let error = with(&|json| {
+            json["output"]["fields"][1]["dtype"] = serde_json::json!({ "Plain": dtype });
+        })
+        .err()
+        .unwrap_or_else(|| panic!("a column count declared {dtype} was accepted"));
+        assert!(
+            error.to_string().contains("native output type differs"),
+            "{dtype}: {error}"
+        );
+    }
+    let kind = column["kind"]
+        .as_object()
+        .and_then(|kind| kind.keys().next().cloned())
+        .unwrap();
+    let error = with(&|json| {
+        json["kind"][&kind]
+            .as_object_mut()
+            .unwrap()
+            .remove("read_as");
+    })
+    .err()
+    .expect("an evaluation without its read was accepted");
+    assert!(error.to_string().contains("read as"), "{error}");
+    // Read as a series sample (Float64), but declared Int64.
+    let error = with(&|json| {
+        json["kind"][&kind]["read_as"] = serde_json::json!("SeriesSample");
+    })
+    .err()
+    .expect("a series-sample count declared Int64 was accepted");
+    assert!(
+        error.to_string().contains("native output type differs"),
+        "{error}"
+    );
+    // An exact evaluation records no read.
+    use asap_executor::summary_kernels::exact::ExactEvaluation;
+    use planner_types::summary_type::{ExactKind, ExactParams};
+    let exact_state: SchemaRef = Arc::new(planner_types::ir::schema::Schema::new(vec![
+        Field::plain("g", DataType::Utf8, false),
+        Field::new(
+            "state",
+            FieldDataType::ExactAggregate(ExactKind::Count, ExactParams::Count),
+            false,
+        ),
+    ]));
+    let exact = Operator::exact_evaluation(
+        exact_state,
+        1,
+        ExactEvaluation {
+            statistic: ExactKind::Count,
+            counter_readout: None,
+            lookback_ms: None,
+            offset_ms: 0,
+            anchored_at_ms: None,
+        },
+    )
+    .unwrap();
+    let mut json = serde_json::to_value(&exact).unwrap();
+    assert!(serde_json::from_value::<Operator>(json.clone()).is_ok());
+    json["kind"][&kind]["read_as"] = serde_json::json!("Column");
+    let error = serde_json::from_value::<Operator>(json)
+        .err()
+        .expect("an exact evaluation with a read was accepted");
+    assert!(error.to_string().contains("read as"), "{error}");
+}
+
+/// A readout typed alike whichever build it reads (a quantile) compiles as
+/// one node, and a type its statistic does not give is refused; a count,
+/// whose type depends on the build, compiles only within its plan.
+#[test]
+fn a_sketch_readout_compiled_alone_takes_its_statistics_type() {
+    use asap_executor::physical_planner::compile_node;
+    use planner_types::ir::scalar::ColumnRef;
+    use planner_types::ir::ASAPOp;
+    use planner_types::summary_type::{SketchAlgorithm, SketchStatistic};
+    let compiled = |algorithm: SketchAlgorithm, query: SketchStatistic, dtype: DataType| {
+        let state: SchemaRef = Arc::new(planner_types::ir::schema::Schema::new(vec![
+            Field::plain("g", DataType::Utf8, false),
+            Field::new("state", FieldDataType::Sketch(algorithm), false),
+        ]));
+        let read = planner_node(
+            PhysicalASAPOperatorPayload::ASAP(ASAPOp::SummaryEstimate {
+                summary_input: 0,
+                query,
+            }),
+            &[
+                ("g", FieldDataType::Plain(DataType::Utf8), false),
+                ("value", FieldDataType::Plain(dtype), false),
+            ],
+        );
+        compile_node(&read, &[state], true)
+    };
+    let median = SketchStatistic::Quantile { q: 0.5 };
+    assert!(compiled(SketchAlgorithm::KLL, median.clone(), DataType::Float64).is_ok());
+    for dtype in [DataType::Int64, DataType::Utf8] {
+        let error = compiled(SketchAlgorithm::KLL, median.clone(), dtype.clone())
+            .err()
+            .unwrap_or_else(|| panic!("a quantile declared {dtype:?} was accepted"));
+        assert!(
+            error.to_string().contains("native output type differs"),
+            "{dtype:?}: {error}"
+        );
+    }
+    let total = SketchStatistic::PointCount {
+        key: ColumnRef::SampleValue,
+        value: None,
+    };
+    let error = compiled(SketchAlgorithm::CountMinSketch, total, DataType::Int64)
+        .err()
+        .expect("a count compiled without its build");
+    assert!(
+        error.to_string().contains("depends on the build"),
+        "{error}"
+    );
 }

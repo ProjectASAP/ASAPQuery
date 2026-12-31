@@ -58,8 +58,8 @@ use asap_types::ir::{ASAPOp, NonASAPOp, Operator, TimeRangeKind};
 use asap_types::plan::physical_asap_dag::{
     PhysicalASAPDAGNode, PhysicalASAPNodeId, PhysicalASAPOperatorPayload as Payload,
 };
-use asap_types::stages::EvaluationGrid;
-use asap_types::stages::{Lifetime, StorageMedium};
+use asap_types::plan::EvaluationGrid;
+use asap_types::plan::{Lifetime, StorageMedium};
 use asap_types::summary_type::{
     SamplingKind, SamplingParams, SketchParams, SketchStatistic, StatModelKind, StatModelParams,
     SummaryInputExpr, SummaryUpdate, WaveletKind, WaveletParams,
@@ -3847,7 +3847,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
         }
     }
     // Query-time memory is held only while the node computes
-    // (`docs/planner/design_docs/concepts/memo-groups-properties-requirements.md`,
+    // (`docs/design/planner/concepts/memo-groups-properties-requirements.md`,
     // section 5, "Memory held while computing"): its bytes for its work per
     // execution, at its executions per second. Query latency does not
     // enter it.
@@ -3866,7 +3866,7 @@ pub(crate) fn node_usage_and_cost_terms<'a>(
     // A query-time `OneEvaluation` output the data plane keeps after its
     // evaluation time (`DataPlaneExecution::kept_query_time_results`): one
     // per evaluation time of its readers' grid within the retention
-    // (`docs/planner/design_docs/proposals/cost-terms-from-calibration.md`, section
+    // (`docs/design/planner/proposals/cost-terms-from-calibration.md`, section
     // 2). A bound on them all is the plan's
     // (`crate::plan::kept_results::held_by_bounded_cache`).
     let mut kept_result_bytes = 0.0;

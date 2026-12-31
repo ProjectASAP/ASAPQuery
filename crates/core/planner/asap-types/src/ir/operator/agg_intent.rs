@@ -87,7 +87,7 @@ pub enum AggIntent<C = ColumnId> {
     /// the enclosing `Aggregate.by`.
     //
     // Unlike `Quantile`/`Cardinality`, `TopK` ranks by the *aggregate output*
-    // rather than a base column, so it carries no `col` — see #13 / #25.
+    // rather than a base column, so it carries no `col` — see ProjectASAP/ASAPPlanner#13 / ProjectASAP/ASAPPlanner#25.
     TopK {
         k: Slot<usize>,
     },
@@ -118,7 +118,7 @@ pub enum AggIntent<C = ColumnId> {
     IRate,
     Increase,
 
-    // ── Counter-derivative / range-vector functions (issue #44) ──────────
+    // ── Counter-derivative / range-vector functions (issue ProjectASAP/ASAPPlanner#44) ──────────
     // All per-series, label-preserving reductions of a single series' range
     // window to one value; the window rides on the enclosing `TimeRange`.
     // Each has distinct semantics and is deliberately NOT aliased to
@@ -153,7 +153,7 @@ pub enum AggIntent<C = ColumnId> {
         trend: f64,
     },
 
-    // ── Native-histogram accessors (issue #43) ───────────────────────────
+    // ── Native-histogram accessors (issue ProjectASAP/ASAPPlanner#43) ───────────────────────────
     // Per-series extractions from a native-histogram instant vector — one
     // float per series, label-preserving. (Classic `le`-bucket
     // `histogram_quantile` stays a `Quantile` over the bucketed vector.)
@@ -180,7 +180,7 @@ pub enum AggIntent<C = ColumnId> {
     /// generic [`Quantile`](Self::Quantile) the *native*-histogram form lowers
     /// to: this is exact bucket interpolation, not a sketch-able quantile, so it
     /// carries no accuracy target and is a cross-series reduction over `le`
-    /// (issue #43).
+    /// (issue ProjectASAP/ASAPPlanner#43).
     ///
     /// PromQL groups the enclosing `Aggregate` `without([le])`: one histogram
     /// is the set of series that differ only in `le`. The output drops `le`
@@ -192,13 +192,13 @@ pub enum AggIntent<C = ColumnId> {
         le: C,
     },
 
-    /// A per-sample element-wise math / trig transform (issue #45) — `abs`,
+    /// A per-sample element-wise math / trig transform (issue ProjectASAP/ASAPPlanner#45) — `abs`,
     /// `ceil`, `sqrt`, `ln`, `clamp_max`, the trig family, … Label-preserving:
     /// one value out per input sample. (`pi()` is a constant, lowered to a
     /// scalar leaf, not this.)
     Math(MathFunc),
 
-    // ── Presence functions (issue #47) ───────────────────────────────────
+    // ── Presence functions (issue ProjectASAP/ASAPPlanner#47) ───────────────────────────────────
     // `absent`/`present_over_time` — the value/emptiness of the argument
     // determines the output.
     /// PromQL `absent(v)` — a 1-sample vector of value 1 when the instant
@@ -219,14 +219,14 @@ pub enum AggIntent<C = ColumnId> {
     /// in the range (per-series).
     PresentOverTime,
 
-    /// A time / calendar accessor (issue #46) — `timestamp`, `minute`, `hour`,
+    /// A time / calendar accessor (issue ProjectASAP/ASAPPlanner#46) — `timestamp`, `minute`, `hour`,
     /// `day_of_week`, … over each sample's timestamp (or, for the no-arg forms,
     /// over the evaluation time). Label-preserving per-series value transform.
     /// (`time()` is the evaluation time itself — a `ScalarExpr::EvalTimestamp` leaf,
     /// not this.)
     TimeFn(TimeFunc),
 
-    // ── Extended aggregation operators (issue #49) ───────────────────────
+    // ── Extended aggregation operators (issue ProjectASAP/ASAPPlanner#49) ───────────────────────
     /// PromQL `group(v)` — a constant `1` per group ("group presence"). The
     /// grouping keys ride on the enclosing `Aggregate.by`. Deliberately NOT
     /// aliased to `Sum`/`Count`: the output value is always 1, independent of
@@ -243,7 +243,7 @@ pub enum AggIntent<C = ColumnId> {
         label: String,
     },
 
-    // ── Additional range-vector reducers (issue #51) ─────────────────────
+    // ── Additional range-vector reducers (issue ProjectASAP/ASAPPlanner#51) ─────────────────────
     // All per-series, label-preserving reductions of a single series' range
     // window to one value; the window rides on the enclosing `TimeRange`.
     /// PromQL `last_over_time(v[w])` — the most recent sample in the window.
@@ -294,7 +294,7 @@ pub enum AggIntent<C = ColumnId> {
     },
 }
 
-/// Time / calendar accessor functions (issue #46), evaluated over a timestamp.
+/// Time / calendar accessor functions (issue ProjectASAP/ASAPPlanner#46), evaluated over a timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fn", rename_all = "snake_case")]
 pub enum TimeFunc {
@@ -310,7 +310,7 @@ pub enum TimeFunc {
     DaysInMonth,
 }
 
-/// The element-wise math / trig functions (issue #45). Unary over the sample
+/// The element-wise math / trig functions (issue ProjectASAP/ASAPPlanner#45). Unary over the sample
 /// value unless a variant carries scalar params (`clamp*`, `round`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "fn", rename_all = "snake_case")]
@@ -649,7 +649,7 @@ impl<C: Clone> AggIntent<C> {
             AggIntent::Rate => col("rate", DataType::Float64, false),
             AggIntent::IRate => col("irate", DataType::Float64, false),
             AggIntent::Increase => col("increase", DataType::Float64, false),
-            // Counter-derivative range functions (issue #44) — all yield one
+            // Counter-derivative range functions (issue ProjectASAP/ASAPPlanner#44) — all yield one
             // float per series (PromQL values are float64), named after the
             // function so consumers can locate the column without an alias.
             AggIntent::Changes => col("changes", DataType::Float64, false),
@@ -683,7 +683,7 @@ impl<C: Clone> AggIntent<C> {
             // synthesized `label` column is added alongside it by `Aggregate`
             // schema derivation, which special-cases this intent.
             AggIntent::CountValues { .. } => col("count", DataType::Int64, false),
-            // Additional range reducers (issue #51) — one float per series,
+            // Additional range reducers (issue ProjectASAP/ASAPPlanner#51) — one float per series,
             // named after the function. The `ts_of_*` variants carry a
             // timestamp-as-float (PromQL values are float64).
             AggIntent::LastOverTime => col("last_over_time", DataType::Float64, false),
