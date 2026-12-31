@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use asap_data_plane_server::settings::{SettingOverride, Settings};
-use asap_data_plane_server::startup::{check, InputFiles, ServerInputs};
+use asap_data_plane_server::startup::{check, PlanSourceFile, ServerInputs};
 
 /// The deployment settings of a command.
 #[derive(clap::Args, Debug)]
@@ -75,11 +75,8 @@ impl ServerArgs {
 
     /// `settings` and the files named, read and checked.
     pub fn check(&self, settings: Settings) -> anyhow::Result<ServerInputs> {
-        let files = InputFiles {
-            workload: self.workload.clone(),
-            plan: self.plan.clone(),
-            collector_views: self.collector_views.clone(),
-        };
-        check(settings, files)
+        let workload = self.workload.as_deref().map(PlanSourceFile::Workload);
+        let plan = self.plan.as_deref().map(PlanSourceFile::Plan);
+        check(settings, workload.or(plan), self.collector_views.as_deref())
     }
 }

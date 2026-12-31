@@ -49,6 +49,36 @@ fn plan_prints_a_summary_for_the_configuration() {
     assert_eq!(exits_with(0, &[&args[..], &flag].concat()).0, summary);
 }
 
+/// The planner counts on cached final answers only when the server keeps
+/// them: without, the plan keeps a range request's whole span. A capability
+/// the deployment-capabilities file names wins.
+#[test]
+fn planning_follows_the_result_cache_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = dir.path().join("workload.json");
+    let example = repo("docs/examples/planner-layering-example1.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(example).unwrap()).unwrap();
+    let queries = &mut json["query_workload"]["repeating_queries"];
+    for query in queries.as_array_mut().unwrap() {
+        query["range_evaluation"] = serde_json::json!({"step_ms": 10_000, "span_ms": 600_000});
+    }
+    std::fs::write(&workload, json.to_string()).unwrap();
+    let capabilities = dir.path().join("caps.json");
+    std::fs::write(&capabilities, r#"{"final_query_results_cached": true}"#).unwrap();
+    let plan = |settings: &[&str]| {
+        let out = dir.path().join("plan.json");
+        let args = ["plan", "--workload", arg(&workload), "-o", arg(&out)];
+        exits_with(0, &[&args[..], settings].concat());
+        std::fs::read_to_string(out).unwrap()
+    };
+    let cached = plan(&[]);
+    let no_cache = ["--set", "query.result_cache=false"];
+    assert_ne!(plan(&no_cache), cached);
+    let named = ["--deployment-capabilities", arg(&capabilities)];
+    assert_eq!(plan(&[&no_cache[..], &named].concat()), cached);
+}
+
 /// `explain` takes its thread counts from the settings, and without them
 /// from `--cores`.
 #[test]

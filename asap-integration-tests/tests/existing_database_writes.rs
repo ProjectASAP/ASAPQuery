@@ -1,7 +1,7 @@
 //! `existing_database.ingest_through: asapdb`: accepted Remote Write bodies
 //! are delivered unchanged to the existing database (a recording mock here);
-//! queries the plan does not answer, and the other read requests of the
-//! Prometheus API, are proxied to it with `x-asap-execution: forwarded`; a
+//! queries the plan does not answer, and every other request AsapDB does not
+//! serve, are passed on to it with `x-asap-execution: forwarded`; a
 //! full queue refuses writes with 503 before the engine sees them, so
 //! retries duplicate nothing; failed deliveries are retried until the
 //! database takes them. Without an existing database, nothing is.
@@ -323,10 +323,10 @@ async fn accepted_writes_reach_the_existing_database_unchanged() {
 }
 
 /// Planned queries are answered by the plan (`plan`); unplanned queries
-/// and the other read requests are proxied to the existing database (`forwarded`), with
-/// their query string.
+/// and the other requests are passed on to the existing database
+/// (`forwarded`), with their query string.
 #[tokio::test(flavor = "multi_thread")]
-async fn unplanned_queries_and_other_reads_are_proxied() {
+async fn unplanned_queries_and_other_requests_are_passed_on() {
     let (raw, url) = mock(Answer::Accept).await;
     let (app, _) = data_plane(Some(forward_to(&url)));
     assert_eq!(write(&app, body(1..=40)).await, StatusCode::NO_CONTENT);

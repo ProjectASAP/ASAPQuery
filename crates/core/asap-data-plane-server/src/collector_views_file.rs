@@ -11,21 +11,15 @@ use std::path::Path;
 use anyhow::Context;
 use asap_collector_contract::view_match::ViewMatchKey;
 use asap_collector_contract::views_file::CollectorViewsFile;
+use asap_storage_engine::write_durably;
 
-use crate::saved_plan::write_durably;
+use crate::planning::read_json;
 
 /// The name of the installed collector-views file in the view directory.
 const INSTALLED_FILE_NAME: &str = "collector-views.json";
 
 /// The name of the previous collector-views file in the view directory.
 pub const PREVIOUS_FILE_NAME: &str = "previous-collector-views.json";
-
-/// The collector-views file at `path`.
-pub(crate) fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
-}
 
 /// The match keys of the collector views installed before `installed` in
 /// `view_dir`, and whether the saved file's views differ from
@@ -44,7 +38,7 @@ pub(crate) fn previous_plan_match_keys(
     let previous_path = view_dir.join(PREVIOUS_FILE_NAME);
     let saved_keys = if installed_path.try_exists()? {
         let path = installed_path.display().to_string();
-        Some(match_keys(&read(&installed_path)?, &path)?)
+        Some(match_keys(&read_json(&installed_path)?, &path)?)
     } else {
         None
     };
@@ -55,7 +49,7 @@ pub(crate) fn previous_plan_match_keys(
         Some(saved) if saved_differs => saved,
         _ if previous_path.try_exists()? => {
             let path = previous_path.display().to_string();
-            match_keys(&read(&previous_path)?, &path)?
+            match_keys(&read_json(&previous_path)?, &path)?
         }
         _ => Vec::new(),
     };
@@ -99,11 +93,8 @@ pub fn start_then_save<T>(
         std::fs::rename(&installed_path, view_dir.join(PREVIOUS_FILE_NAME))
             .with_context(|| format!("renaming {}", installed_path.display()))?;
     }
-    write_durably(
-        view_dir,
-        &installed_path,
-        &serde_json::to_vec_pretty(installed)?,
-    )?;
+    write_durably(&installed_path, &serde_json::to_vec_pretty(installed)?)
+        .with_context(|| format!("writing {}", installed_path.display()))?;
     Ok(started)
 }
 

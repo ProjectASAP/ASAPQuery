@@ -952,6 +952,7 @@ dependencies = [
  "libc",
  "opentelemetry-proto",
  "reqwest",
+ "serde",
  "serde_json",
  "tempfile",
  "tikv-jemallocator",

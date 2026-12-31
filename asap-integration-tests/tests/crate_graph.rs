@@ -87,8 +87,8 @@
 //!   other or on an adapter. Each depends on
 //!   `asap-self-instrumentation` directly, not through `asap-storage-engine`; an edge
 //!   to `asap-storage-engine` comes from real store reads or writes;
-//! - the **data plane server** (`asap-data-plane-server`: the server's flags,
-//!   startup, install and routes, short of binding its ports) depends on
+//! - the **data plane server** (`asap-data-plane-server`: the server's
+//!   settings, startup, install and routes, short of binding its ports) depends on
 //!   every library crate: `asap-installed-plan`, `asap-self-instrumentation`, the
 //!   engines and the adapters;
 //! - the **binary** (`bins/asapdb`, the command line), the **integration
@@ -159,7 +159,7 @@ enum Role {
     StorageEngine,
     /// The ingest engine and the query engine, over the store.
     Engine,
-    /// `asap-data-plane-server`: the server's flags, startup, install and
+    /// `asap-data-plane-server`: the server's settings, startup, install and
     /// routes, which the binary builds on.
     DataPlaneServer,
     /// A binary crate in `bins/`: `asapdb`, the command line.

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use asap_data_plane_server::settings::{ExistingDatabase, Settings};
-use asap_data_plane_server::startup::ServerBuild;
+use asap_data_plane_server::startup::{PlanSource, ServerBuild};
 use asap_data_plane_server::{router, starting_router, DataPlane, StartPhase};
 use asap_ingest_file::FileSource;
 use clap::ArgGroup;
@@ -34,9 +34,13 @@ pub struct ServeArgs {
 pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     let settings = args.server.settings()?;
     let level = settings.log.level.as_str();
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| level.into()))
-        .init();
+    // An empty `RUST_LOG` is as good as none.
+    let filter = std::env::var(EnvFilter::DEFAULT_ENV)
+        .ok()
+        .filter(|filter| !filter.trim().is_empty())
+        .and_then(|filter| EnvFilter::try_new(filter).ok())
+        .unwrap_or_else(|| level.into());
+    tracing_subscriber::fmt().with_env_filter(filter).init();
     let inputs = args.server.check(settings)?;
     let settings = &inputs.settings;
     let file_source = settings.file().map(|file| file.source()).transpose()?;
@@ -46,6 +50,8 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     if let Some(source) = &file_source {
         asap_ingest_file::check_first_row(source)?;
     }
+    // Held until the process ends.
+    let data_directory = inputs.open_data_directory()?;
     let runtime = tokio::runtime::Runtime::new()?;
     let context = runtime.enter();
     // Planning and the install run on this thread and cannot be
@@ -56,17 +62,20 @@ pub fn run(args: &ServeArgs) -> anyhow::Result<()> {
     if let Some(database) = &settings.existing_database {
         runtime.spawn(warn_unless_it_answers(database.clone()));
     }
-    let plan = match (&inputs.workload, &inputs.plan) {
-        (Some(workload), _) => match workload.saved_plan(server_build())? {
-            Some(plan) => plan,
-            None => {
-                tracing::info!("planning the workload");
-                refusing.phase.send_replace(StartPhase::Planning);
-                workload.make_plan(server_build())?
+    let plan = match &inputs.plan_source {
+        Some(PlanSource::Workload(workload)) => {
+            let directory = data_directory.as_ref().expect("opened to save the plan in");
+            match workload.saved_plan(directory, server_build())? {
+                Some(plan) => plan,
+                None => {
+                    tracing::info!("planning the workload");
+                    refusing.phase.send_replace(StartPhase::Planning);
+                    workload.make_plan(directory, server_build())?
+                }
             }
-        },
-        (None, Some(plan)) => plan.clone(),
-        (None, None) => anyhow::bail!("neither a workload nor a plan"),
+        }
+        Some(PlanSource::Plan(plan)) => plan.clone(),
+        None => unreachable!("clap requires --workload or --plan"),
     };
     refusing.phase.send_replace(StartPhase::Loading);
     let state = Arc::new(inputs.install(&plan)?);

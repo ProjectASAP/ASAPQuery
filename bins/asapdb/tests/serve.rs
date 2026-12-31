@@ -2,11 +2,9 @@
 //! states `asapdb status` reports, the data sources and the existing
 //! database its configuration names, and what stops its start.
 
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use opentelemetry_proto::tonic::collector::metrics::v1::metrics_service_client::MetricsServiceClient;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{any_value, AnyValue, KeyValue};
@@ -16,56 +14,12 @@ use opentelemetry_proto::tonic::metrics::v1::{
 use reqwest::Method;
 
 mod common;
-use common::{arg, asapdb, exits_with, get, plan_file, request, text, Server};
+use common::{
+    arg, asapdb, exits_with, get, plan_file, recent_s, request, text, workload_file, write, Server,
+    QUERY,
+};
 
-const QUERY: &str = "sum by (job) (sum_over_time(data[10s]))";
 const SLOW_PLANNING: [(&str, &str); 1] = [("ASAP_TEST_PLANNING_DELAY_MS", "2000")];
-
-/// A workload file of [`QUERY`] every 10 s over the gauge `data`, declared
-/// never negative.
-fn workload_file(dir: &Path) -> PathBuf {
-    let path = dir.join("workload.json");
-    let workload = serde_json::json!({
-        "query_workload": {"language": "promql", "repeating_queries": [{
-            "query": QUERY,
-            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
-            "requirements": {},
-            "predictability": {"predictable": {"known_at": null}},
-        }]},
-        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 2.0}},
-          "sources": {"data": {"series_count": 2, "sample_interval": 1000,
-            "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
-    });
-    std::fs::write(&path, workload.to_string()).unwrap();
-    path
-}
-
-/// A time a query reads windows at: two minutes ago, on a 10 s boundary.
-fn recent_s() -> i64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    now.unwrap().as_secs() as i64 / 10 * 10 - 120
-}
-
-/// Remote Writes `value` for `data{job="a"}` at each second in
-/// `(from_s, to_s]`; the HTTP status.
-fn write(url: &str, value: f64, from_s: i64, to_s: i64) -> u16 {
-    let label = |name: &str, value: &str| Label {
-        name: name.into(),
-        value: value.into(),
-    };
-    let body = encode(&WriteRequest {
-        timeseries: vec![TimeSeries {
-            labels: vec![label("__name__", "data"), label("job", "a")],
-            samples: (from_s + 1..=to_s)
-                .map(|s| Sample {
-                    timestamp: s * 1000,
-                    value,
-                })
-                .collect(),
-        }],
-    });
-    request(Method::POST, &format!("{url}/api/v1/write"), body).0
-}
 
 /// Asks [`QUERY`] at `time_s` with `asapdb query` until the plan answers
 /// `value` for job `a`.
@@ -414,11 +368,10 @@ impl Database {
     }
 }
 
-/// Without an existing database, unplanned queries and the other requests of
-/// the Prometheus API are refused. With one, on either path of the samples,
-/// it answers them; a request that writes or deletes data never reaches it,
-/// except that with `ingest_through: asapdb` it gets the accepted Remote
-/// Write requests.
+/// Without an existing database, unplanned queries and requests AsapDB does
+/// not serve are refused. With one, on either path of the samples, it answers
+/// them. Samples for a data source that is not listed never reach it, and
+/// accepted ones only with `ingest_through: asapdb`.
 #[test]
 fn an_existing_database_gets_what_the_plan_does_not_answer() {
     let dir = tempfile::tempdir().unwrap();
@@ -457,14 +410,12 @@ fn an_existing_database_gets_what_the_plan_does_not_answer() {
         assert_eq!(labels(&url), 200);
         assert!(database.received("GET /api/v1/labels"));
 
-        for (method, path) in [
-            (Method::POST, "/api/v1/admin/tsdb/delete_series"),
-            (Method::DELETE, "/api/v1/series"),
-            (Method::POST, "/api/v1/import"),
-        ] {
-            let (status, _) = request(method.clone(), &format!("{url}{path}"), Vec::new());
-            assert!([404, 405].contains(&status), "{method} {path}: {status}");
-            assert!(!database.received(&format!("{method} {path}")));
+        assert_eq!(get(&format!("{url}/any/other/path")).0, 200);
+        assert!(database.received("GET /any/other/path"));
+        for path in ["/api/v1/import", "/v1/metrics"] {
+            let (status, _) = request(Method::POST, &format!("{url}{path}"), Vec::new());
+            assert_eq!(status, 404, "{path}");
+            assert!(!database.received(&format!("POST {path}")));
         }
 
         let now_s = recent_s();
@@ -525,4 +476,79 @@ fn a_wrong_start_is_refused() {
         assert!(output.contains(expected), "{output}");
         assert!(!output.contains("planning the workload"), "{output}");
     }
+}
+
+/// One server at a time uses a data directory: a second one fails before it
+/// plans, and a killed server leaves nothing behind that stops the next.
+#[test]
+fn a_data_directory_in_use_is_refused() {
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let workload = workload_file(first.path());
+    let args = ["--workload", arg(&workload)];
+    let mut server = Server::start(first.path(), &args);
+    server.wait_ready();
+    std::os::unix::fs::symlink(first.path().join("data"), second.path().join("data")).unwrap();
+    let mut other = Server::start(second.path(), &args);
+    let (code, log) = other.wait_exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(1), "{log}");
+    assert!(log.contains("is in use by another server"), "{log}");
+    assert!(!log.contains("planning the workload"), "{log}");
+
+    // SIGKILL.
+    drop(server);
+    Server::start(second.path(), &args).wait_ready();
+}
+
+/// A data directory that exists and cannot be written stops the start
+/// before planning, which can take minutes.
+#[test]
+fn a_data_directory_that_cannot_be_written_is_refused_before_planning() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    // No user can create a file in /proc.
+    std::os::unix::fs::symlink("/proc", dir.path().join("data")).unwrap();
+    let (code, log) = Server::start(dir.path(), &["--workload", arg(&workload)]).wait_exit();
+    assert_eq!(code, Some(1), "{log}");
+    assert!(log.contains("data directory"), "{log}");
+    assert!(!log.contains("planning the workload"), "{log}");
+}
+
+/// The plan file is read once, so it may be a pipe (`--plan <(...)`).
+#[test]
+fn a_plan_can_come_from_a_pipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan_file(dir.path(), &workload_file(dir.path()));
+    let pipe = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let (text, to) = (std::fs::read(plan).unwrap(), pipe.clone());
+    // Once: a second read would wait for ever.
+    std::thread::spawn(move || std::fs::write(&to, text).unwrap());
+    Server::start(dir.path(), &["--plan", arg(&pipe)]).wait_ready();
+}
+
+/// A file whose every row breaks the metric's declared sign is reported a
+/// few times, not once per batch; and an empty `RUST_LOG` is no filter.
+#[test]
+fn repeated_warnings_are_limited() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let plan = plan_file(dir, &workload_file(dir));
+    let start_ms = recent_s() * 1000;
+    // Twenty batches of the default 1000 rows.
+    let rows: String = (0..20_000)
+        .map(|row| format!("{},-1\n", start_ms + row))
+        .collect();
+    std::fs::write(dir.join("rows.csv"), format!("ts,v\n{rows}")).unwrap();
+    let source = format!(
+        "data_sources=[{{type: file, path: '{}', metric: data, value_column: v, \
+         timestamp_column: ts}}]",
+        arg(&dir.join("rows.csv"))
+    );
+    let args = ["--plan", arg(&plan), "--set", &source];
+    let mut server = Server::start_with_env(dir, &args, &[("RUST_LOG", "")]);
+    server.wait_for_log("file ingested");
+    let (_, log) = server.terminate();
+    let warnings = log.lines().filter(|line| line.contains(" WARN ")).count();
+    assert!((1..5).contains(&warnings), "{log}");
 }

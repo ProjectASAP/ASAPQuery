@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use asap_data_plane_server::{ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, REFUSED};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, ValueEnum};
 use serde_json::Value;
@@ -64,9 +65,9 @@ pub enum AnswerFormat {
 /// Who answered the query, by the response's `x-asap-execution`.
 fn answered_by(execution: &str) -> &str {
     match execution {
-        "plan" => "the plan",
-        "forwarded" => "the existing database",
-        "refused" => "nobody: the server refused the query",
+        ANSWERED_BY_PLAN => "the plan",
+        FORWARDED => "the existing database",
+        REFUSED => "nobody: the server refused the query",
         other => other,
     }
 }
@@ -113,7 +114,7 @@ async fn query(args: &QueryArgs) -> anyhow::Result<String> {
         .await
         .map_err(|error| connection.request_error(path, error))?;
     let status = response.status();
-    let execution = response.headers().get("x-asap-execution");
+    let execution = response.headers().get(EXECUTION_HEADER);
     if let Some(execution) = execution.and_then(|value| value.to_str().ok()) {
         eprintln!("answered by: {}", answered_by(execution));
     }

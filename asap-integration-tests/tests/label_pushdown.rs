@@ -1,7 +1,7 @@
 //! Label predicate pushdown: a raw read returns only the series its
 //! `Scan`'s label predicates select, in ingestion runs (views built when a
 //! window closes) and in query runs (raw data read at query time), and
-//! `EngineOptions::label_pushdown = false` (`storage.label_pushdown`) reads
+//! `EngineOptions::label_pushdown = false` reads
 //! every series. The answers are the same either way: the executor applies
 //! every predicate. The data planes run several ingest shards, so each read
 //! takes the union of the shards' raw data.

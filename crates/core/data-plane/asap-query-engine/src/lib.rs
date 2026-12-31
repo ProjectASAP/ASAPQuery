@@ -83,8 +83,8 @@ pub use workers::InstalledQueries;
 // The forwarding seam the query adapters implement, and the headers the
 // routes set on an answer.
 pub use fallback::{
-    forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, EXECUTION_HEADER,
-    FORWARD_REASON_HEADER,
+    forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, ANSWERED_BY_PLAN,
+    EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 // Requests and results (the query adapters build and render them).
 pub use request::{QueryEval, QueryRequest};

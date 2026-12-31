@@ -207,6 +207,18 @@ async fn status_tells_no_server_from_another_server() {
         stderr.contains("is a server listening at http://127.0.0.1:1?"),
         "{stderr}"
     );
+    // Accepts the connection and closes it without an answer.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok(connection) = listener.accept().await {
+            drop(connection);
+        }
+    });
+    let (code, status, _) = outcome(&["status", "--server", &url]).await;
+    assert_eq!((code, status.as_str()), (Some(4), "unreachable\n"));
+    let (code, _, stderr) = outcome(&["status", "--server", "not a URL"]).await;
+    assert_eq!(code, Some(1), "{stderr}");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, axum::Router::new()).await.unwrap() });

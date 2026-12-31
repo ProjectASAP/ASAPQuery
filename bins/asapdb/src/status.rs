@@ -5,6 +5,8 @@ use std::fmt::Write;
 use std::process::ExitCode;
 
 use anyhow::Context;
+use asap_data_plane_server::{ServerState, STATUS_PATH};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::connection::ServerConnection;
@@ -24,32 +26,36 @@ pub struct StatusArgs {
 pub async fn run(args: &StatusArgs) -> anyhow::Result<ExitCode> {
     let connection = &args.connection;
     let client = connection.client()?;
-    let path = "/api/v1/status/asap";
-    let response = match client.get(connection.url(path)).send().await {
+    let response = match client.get(connection.url(STATUS_PATH)).send().await {
         Ok(response) => response,
-        Err(error) if error.is_connect() || error.is_timeout() => {
+        // An invalid URL.
+        Err(error) if error.is_builder() => {
+            return Err(connection.request_error(STATUS_PATH, error));
+        }
+        Err(error) => {
             println!("unreachable");
-            eprintln!("{}", connection.request_error(path, error));
+            eprintln!("{}", connection.request_error(STATUS_PATH, error));
             return Ok(ExitCode::from(4));
         }
-        Err(error) => return Err(connection.request_error(path, error)),
     };
     let http_status = response.status();
     let body = response
         .text()
         .await
-        .map_err(|error| connection.request_error(path, error))?;
+        .map_err(|error| connection.request_error(STATUS_PATH, error))?;
     let status = serde_json::from_str::<Value>(&body).unwrap_or_default();
-    let (state, code) = match status["state"].as_str() {
-        Some("running") => ("running", 0),
-        Some("planning") => ("planning", 5),
-        Some("not_ready") => ("not ready", 3),
-        _ => anyhow::bail!(
-            "{} is not an AsapDB server: {path} answered {http_status}",
+    let Ok(state) = ServerState::deserialize(&status["state"]) else {
+        anyhow::bail!(
+            "{} is not an AsapDB server: {STATUS_PATH} answered {http_status}",
             connection.server
-        ),
+        );
     };
-    println!("{state}");
+    let code = match state {
+        ServerState::Running => 0,
+        ServerState::NotReady => 3,
+        ServerState::Planning => 5,
+    };
+    println!("{}", status["state"].as_str().unwrap_or_default());
     if status.get("plan_id").is_some() {
         let metrics = connection.get_text(&client, "/metrics").await?;
         print!(

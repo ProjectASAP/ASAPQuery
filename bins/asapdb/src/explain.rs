@@ -4,9 +4,8 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use asap_data_plane_server::engine::{PrecomputeMode, ServerThreads};
 use asap_data_plane_server::planning::load_plan;
-use asap_planner::{parallelism_view, plan_parallelism, ParallelismInputs};
+use asap_planner::{parallelism_view, plan_parallelism};
 use clap::ValueEnum;
 
 use crate::server_args::SettingsArgs;
@@ -57,19 +56,15 @@ pub fn run(args: &ExplainArgs) -> anyhow::Result<()> {
     let cores = args.cores.unwrap_or_else(|| {
         std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32)
     });
-    // The server's default pools on `cores`, under the settings given.
-    let defaults = ServerThreads::defaults_for_cores(cores);
     let settings = args.settings.settings()?;
     settings.validate()?;
-    let threads = &settings.threads;
-    let inputs = ParallelismInputs {
-        ingest_shards: threads.ingest.unwrap_or(defaults.ingest).max(1),
-        close_time_workers: threads.precompute.unwrap_or(defaults.close_time).max(1),
-        build_as_samples_arrive: settings.precompute.mode == PrecomputeMode::Push,
-        source_views: Default::default(),
-        query_workers: threads.query.unwrap_or(defaults.query).max(1),
-        share_one_evaluation_results: settings.query.shared_results,
-    };
+    let threads = settings.threads_on(cores);
+    // Beside the view, whose names are the engines'.
+    eprintln!(
+        "threads.ingest: {}, threads.precompute: {}, threads.query: {}",
+        threads.ingest, threads.precompute, threads.query
+    );
+    let inputs = settings.parallelism_inputs(cores);
     let view = parallelism_view(&plan, &plan_parallelism(&plan, &inputs)?);
     let text = match args.format {
         ViewFormat::Text => view.to_text(),

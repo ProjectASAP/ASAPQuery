@@ -20,6 +20,9 @@ use crate::result_cache::ResultCache;
 use crate::workers::InstalledQueries;
 use crate::CompiledQueries;
 
+/// How long a query-time result is kept behind the watermark.
+const QUERY_TIME_RESULTS_RETENTION_MS: i64 = 60_000;
+
 /// How the query engine compiles and runs the plan's queries. How many
 /// workers run them and which runs are shared is the installed plan's
 /// parallelism plan ([`QueryParallelism`](asap_executor::planner::plan::parallelism_plan::QueryParallelism)).
@@ -27,8 +30,6 @@ use crate::CompiledQueries;
 pub struct QueryOptions {
     /// The most bytes one query run may hold.
     pub run_memory_limit_bytes: usize,
-    /// How long a query-time result is kept after its evaluation time.
-    pub query_time_results_retention_ms: u64,
     /// The most bytes of query-time results kept.
     pub query_time_results_max_bytes: usize,
     /// Keep each planned query's final answer at each evaluation time.
@@ -85,7 +86,7 @@ impl ExecutorQueryEngine {
             max_bytes: options.run_memory_limit_bytes,
         };
         let results = QueryTimeResults::new(
-            asap_storage_engine::millis(options.query_time_results_retention_ms),
+            QUERY_TIME_RESULTS_RETENTION_MS,
             options.query_time_results_max_bytes,
         );
         let compiled = CompiledQueries::new(
@@ -276,7 +277,6 @@ mod tests {
     async fn the_query_engine_installs_once_and_reports_not_ready() {
         let options = QueryOptions {
             run_memory_limit_bytes: 1 << 30,
-            query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 20,
             result_cache: true,
             result_cache_max_bytes: 1 << 20,
@@ -361,7 +361,6 @@ mod tests {
     fn engine() -> ExecutorQueryEngine {
         let options = QueryOptions {
             run_memory_limit_bytes: 1 << 30,
-            query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 20,
             result_cache: false,
             result_cache_max_bytes: 0,

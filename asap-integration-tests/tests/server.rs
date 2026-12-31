@@ -358,7 +358,7 @@ async fn stopped_engine_refuses_writes_and_readiness() {
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["state"], "not_ready");
+    assert_eq!(body["state"], "not ready");
 }
 
 /// Once the engine's threads have exited without a stop (a panic), Remote
@@ -373,7 +373,7 @@ async fn exited_engine_fails_writes_and_readiness() {
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["state"], "not_ready");
+    assert_eq!(body["state"], "not ready");
 }
 
 /// The samples the engine has routed, by `/api/v1/status/asap`: accepted,

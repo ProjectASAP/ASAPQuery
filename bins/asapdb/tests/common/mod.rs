@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
+use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+
+/// The query of [`workload_file`].
+pub const QUERY: &str = "sum by (job) (sum_over_time(data[10s]))";
+
 /// `relative`, a path in the repository.
 pub fn repo(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -50,6 +55,52 @@ pub fn plan_file(dir: &Path, workload: &Path) -> PathBuf {
     let plan = dir.join("plan.json");
     exits_with(0, &["plan", "--workload", arg(workload), "-o", arg(&plan)]);
     plan
+}
+
+/// A workload file of [`QUERY`] every 10 s over the gauge `data`, declared
+/// never negative.
+pub fn workload_file(dir: &Path) -> PathBuf {
+    let path = dir.join("workload.json");
+    let workload = serde_json::json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": QUERY,
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 2.0}},
+          "sources": {"data": {"series_count": 2, "sample_interval": 1000,
+            "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
+    });
+    std::fs::write(&path, workload.to_string()).unwrap();
+    path
+}
+
+/// A time a query reads windows at: two minutes ago, on a 10 s boundary.
+pub fn recent_s() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_secs() as i64 / 10 * 10 - 120
+}
+
+/// Remote Writes `value` for `data{job="a"}` at each second in
+/// `(from_s, to_s]`; the HTTP status.
+pub fn write(url: &str, value: f64, from_s: i64, to_s: i64) -> u16 {
+    let label = |name: &str, value: &str| Label {
+        name: name.into(),
+        value: value.into(),
+    };
+    let body = encode(&WriteRequest {
+        timeseries: vec![TimeSeries {
+            labels: vec![label("__name__", "data"), label("job", "a")],
+            samples: (from_s + 1..=to_s)
+                .map(|s| Sample {
+                    timestamp: s * 1000,
+                    value,
+                })
+                .collect(),
+        }],
+    });
+    request(reqwest::Method::POST, &format!("{url}/api/v1/write"), body).0
 }
 
 /// An `asapdb serve` process on a port of its own, killed when dropped.
@@ -134,24 +185,30 @@ impl Server {
 
     /// The exit code of a server that stops by itself, and its log.
     pub fn wait_exit(mut self) -> (Option<i32>, String) {
+        self.wait_exit_within(Duration::from_secs(60))
+    }
+
+    /// [`Self::wait_exit`], failing after `timeout`.
+    pub fn wait_exit_within(&mut self, timeout: Duration) -> (Option<i32>, String) {
         let started = Instant::now();
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return (status.code(), self.log());
             }
-            assert!(
-                started.elapsed() < Duration::from_secs(60),
-                "{}",
-                self.log()
-            );
+            assert!(started.elapsed() < timeout, "{}", self.log());
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
-    /// Stops the server with SIGTERM; its exit code and its log.
-    pub fn terminate(self) -> (Option<i32>, String) {
+    /// Sends SIGTERM.
+    pub fn sigterm(&self) {
         // SAFETY: the process is this test's child, not yet waited for.
         unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+    }
+
+    /// Stops the server with SIGTERM; its exit code and its log.
+    pub fn terminate(self) -> (Option<i32>, String) {
+        self.sigterm();
         self.wait_exit()
     }
 }

@@ -51,16 +51,18 @@ pub enum PrecomputeMode {
 
 /// The server's default thread pools on a host with `cores` cores, used
 /// for the `threads` settings left out (and by `asapdb explain`): a quarter
-/// of the cores (at least 1) for ingest shards, a quarter (1 to 4) for
-/// close-time workers, one query worker per core. 16 cores: 4, 4 and 16.
+/// of the cores (at least 1) for ingest, a quarter (1 to 4) for precompute and
+/// for persistence, one query thread per core. 16 cores: 4, 4, 4 and 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServerThreads {
     /// Ingest shard threads (`threads.ingest`).
     pub ingest: u32,
     /// Threads building tasks when their window closes (`threads.precompute`).
-    pub close_time: u32,
+    pub precompute: u32,
     /// Query worker threads (`threads.query`).
     pub query: u32,
+    /// Threads writing the view files (`threads.persist`).
+    pub persist: u32,
 }
 
 impl ServerThreads {
@@ -69,8 +71,9 @@ impl ServerThreads {
         let cores = cores.max(1);
         Self {
             ingest: (cores / 4).max(1),
-            close_time: (cores / 4).clamp(1, 4),
+            precompute: (cores / 4).clamp(1, 4),
             query: cores,
+            persist: (cores / 4).clamp(1, 4),
         }
     }
 }
@@ -133,9 +136,6 @@ pub struct EngineOptions {
     /// time range (for comparison). The answers are the same: the executor
     /// applies every predicate either way.
     pub label_pushdown: bool,
-    /// How long a query-time result is kept after its evaluation time,
-    /// counted back from the newest evaluation time computed.
-    pub query_time_results_retention_ms: u64,
     /// The most bytes of query-time results kept; the oldest are dropped
     /// first.
     pub query_time_results_max_bytes: usize,
@@ -240,18 +240,16 @@ impl Default for EngineOptions {
             max_precompute_backlog: 256,
             ingest_threads: pools.ingest as usize,
             shard_delay_ms: 0,
-            precompute_threads: pools.close_time as usize,
+            precompute_threads: pools.precompute as usize,
             slow_refreshes: Vec::new(),
             check_task_inputs: false,
-            persist_threads: std::thread::available_parallelism()
-                .map_or(1, |cores| (usize::from(cores) / 4).clamp(1, 4)),
+            persist_threads: pools.persist as usize,
             max_persist_backlog_bytes: 256 << 20,
             persist_delay_ms: 0,
             run_memory_limit_bytes: 4 << 30,
             query_threads: pools.query as usize,
             share_one_evaluation_results: true,
             label_pushdown: true,
-            query_time_results_retention_ms: 60_000,
             query_time_results_max_bytes: 1 << 30,
             result_cache: true,
             result_cache_max_bytes: 256 << 20,
@@ -571,7 +569,7 @@ impl EngineOptions {
     }
 
     /// What the planner's parallelism phase decides the parallelism plan
-    /// for, from the flags and the collector-views file: the thread counts,
+    /// for, from the settings and the collector-views file: the thread counts,
     /// whether tasks may be built as samples arrive, the views the collector
     /// builds (the source's views), and whether query-time nodes are shared.
     pub(crate) fn parallelism_inputs(&self) -> ParallelismInputs {
@@ -591,7 +589,6 @@ impl EngineOptions {
     pub(crate) fn query(&self, has_existing_database: bool) -> QueryOptions {
         QueryOptions {
             run_memory_limit_bytes: self.run_memory_limit_bytes,
-            query_time_results_retention_ms: self.query_time_results_retention_ms,
             query_time_results_max_bytes: self.query_time_results_max_bytes,
             result_cache: self.result_cache,
             result_cache_max_bytes: self.result_cache_max_bytes,
@@ -638,21 +635,26 @@ fn view_tier(options: &EngineOptions) -> ViewTier {
 mod server_threads_tests {
     use super::ServerThreads;
 
-    /// The server's default pools on 1, 2, 4, 16 and 64 cores: (shards,
-    /// close-time workers, query workers). The only source of the
+    /// The server's default pools on 1, 2, 4, 16 and 64 cores: (ingest,
+    /// precompute, query, persist). The only source of the
     /// server's defaults, so pinned here.
     #[test]
     fn defaults_for_cores_are_the_servers_pool_sizes() {
         for (cores, pools) in [
-            (1, (1, 1, 1)),
-            (2, (1, 1, 2)),
-            (4, (1, 1, 4)),
-            (16, (4, 4, 16)),
-            (64, (16, 4, 64)),
+            (1, (1, 1, 1, 1)),
+            (2, (1, 1, 2, 1)),
+            (4, (1, 1, 4, 1)),
+            (16, (4, 4, 16, 4)),
+            (64, (16, 4, 64, 4)),
         ] {
             let threads = ServerThreads::defaults_for_cores(cores);
             assert_eq!(
-                (threads.ingest, threads.close_time, threads.query),
+                (
+                    threads.ingest,
+                    threads.precompute,
+                    threads.query,
+                    threads.persist
+                ),
                 pools,
                 "{cores} cores"
             );

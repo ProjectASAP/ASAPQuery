@@ -9,11 +9,12 @@ use std::time::Duration;
 
 use anyhow::Context;
 use asap_executor::planner::workload::QueryLanguage;
-use asap_ingest_engine::{IngestionOptions, MorselBatching, RawForwardOptions};
+use asap_ingest_engine::{IngestionOptions, RawForwardOptions};
+use asap_planner::ParallelismInputs;
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
 
-use crate::engine::{EngineOptions, PrecomputeMode};
+use crate::engine::{EngineOptions, PrecomputeMode, ServerThreads};
 use crate::planning::{read_json, DeploymentInputs};
 
 #[cfg(test)]
@@ -116,46 +117,9 @@ pub struct PlanningSettings {
     /// the measured operation costs. A field left out takes the planner's
     /// default.
     pub cost_inputs: Option<PathBuf>,
-    /// The measured cost of each operation (a JSON file), in place of the
-    /// cost inputs' table. Without either, every operation is costed from
-    /// the planner's formulas.
-    pub measured_operation_costs: Option<PathBuf>,
     /// Accept every query output regardless of its accuracy guarantee:
     /// plans are compared on cost alone.
     pub ignore_accuracy_guarantees: bool,
-}
-
-impl PlanningSettings {
-    /// The planner's deployment inputs: the files the settings name, read
-    /// over this server's defaults.
-    pub fn deployment_inputs(&self) -> anyhow::Result<DeploymentInputs> {
-        let mut inputs = DeploymentInputs::default();
-        if let Some(path) = &self.deployment_capabilities {
-            // The file's fields over this server's own capabilities: a field
-            // it leaves out keeps the server's value, not the planner's
-            // default.
-            let mut capabilities = serde_json::to_value(&inputs.deployment_capabilities)?;
-            let given: serde_json::Value = read_json(path)?;
-            if let (Some(capabilities), Some(given)) =
-                (capabilities.as_object_mut(), given.as_object())
-            {
-                capabilities.extend(given.clone());
-            }
-            inputs.deployment_capabilities = serde_json::from_value(capabilities)
-                .with_context(|| format!("parsing {}", path.display()))?;
-        }
-        if let Some(path) = &self.cost_inputs {
-            inputs.cost_inputs = read_json(path)?;
-        }
-        if let Some(path) = &self.measured_operation_costs {
-            inputs.cost_inputs.measured_operation_costs = read_json(path)?;
-        }
-        inputs.ignore_accuracy_guarantees = self.ignore_accuracy_guarantees;
-        if let Some(path) = &self.sql_tables {
-            inputs.sql_tables = read_json(path)?;
-        }
-        Ok(inputs)
-    }
 }
 
 /// The addresses the server listens on.
@@ -194,6 +158,18 @@ pub enum DataSource {
     File(FileSource),
 }
 
+impl DataSource {
+    /// Its `type`.
+    fn type_name(&self) -> &'static str {
+        match self {
+            Self::PrometheusRemoteWrite {} => "prometheus_remote_write",
+            Self::VictoriaMetricsRemoteWrite {} => "victoriametrics_remote_write",
+            Self::Otlp(_) => "otlp",
+            Self::File(_) => "file",
+        }
+    }
+}
+
 /// The `otlp` data source.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -211,6 +187,9 @@ pub struct OtlpSource {
     /// `service.instance.id`).
     pub promote_resource_attributes: Vec<String>,
 }
+
+/// The rows of a `file` source handed to the engine at once.
+const FILE_BATCH_ROWS: usize = 1000;
 
 /// The `file` data source.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -239,25 +218,19 @@ pub struct FileSource {
     /// JSON only: `seconds` (the default) or `millis`.
     #[serde(default)]
     pub timestamp_unit: Option<TimestampUnit>,
-    /// CSV without a timestamp column: the first row's timestamp (ms).
+    /// CSV without a timestamp column: the first row's timestamp (ms), by
+    /// default 0.
     #[serde(default)]
-    pub start_ts_ms: i64,
+    pub start_ts_ms: Option<i64>,
     /// CSV without a timestamp column: milliseconds between rows.
     #[serde(default)]
     pub ts_step_ms: Option<i64>,
-    /// Rows handed to the engine at once (0 is 1).
-    #[serde(default = "default_file_batch_size")]
-    pub batch_size: usize,
     /// Once the file is read, raise the event-time barrier to its newest
     /// sample, so every window ending by then is refreshed at once. Only
     /// when the file is the only source: the barrier makes any other sample
     /// at or before it late.
     #[serde(default)]
     pub advance_watermark: bool,
-}
-
-fn default_file_batch_size() -> usize {
-    1000
 }
 
 /// The `file` data source's `format`.
@@ -284,6 +257,15 @@ impl FileSource {
     /// together.
     pub fn source(&self) -> anyhow::Result<asap_ingest_file::FileSource> {
         use asap_ingest_file::{CsvTimestamps, FileFormat as Format, TimestampUnit as Unit};
+        for (key, is_set) in [
+            ("start_ts_ms", self.start_ts_ms.is_some()),
+            ("ts_step_ms", self.ts_step_ms.is_some()),
+        ] {
+            anyhow::ensure!(
+                !is_set || self.timestamp_column.is_none(),
+                "`{key}` is for a CSV file without a `timestamp_column`"
+            );
+        }
         let format = match (self.format, self.timestamp_column.clone()) {
             (FileFormat::Csv, _) if self.timestamp_unit.is_some() => anyhow::bail!(
                 "`timestamp_unit` is for `format: json`: a CSV timestamp column holds milliseconds"
@@ -293,7 +275,7 @@ impl FileSource {
             },
             (FileFormat::Csv, None) => Format::Csv {
                 timestamps: CsvTimestamps::Synthesized {
-                    start_ms: self.start_ts_ms,
+                    start_ms: self.start_ts_ms.unwrap_or(0),
                     step_ms: self
                         .ts_step_ms
                         .context("`ts_step_ms` is required without `timestamp_column`")?,
@@ -316,15 +298,14 @@ impl FileSource {
             metric_name: self.metric.clone(),
             value_col: self.value_column.clone(),
             label_cols: self.label_columns.clone(),
-            batch_size: self.batch_size,
+            batch_size: FILE_BATCH_ROWS,
         })
     }
 }
 
 /// The database AsapDB sits in front of. It answers the queries the plan
-/// does not answer and, unless it is ClickHouse, the other read requests of
-/// the Prometheus API, such as `/api/v1/labels`. Without one, they are
-/// refused.
+/// does not answer and, unless it is ClickHouse, every other request AsapDB
+/// does not serve, such as `/api/v1/labels`. Without one, they are refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -451,6 +432,14 @@ impl ExistingDatabase {
             self.url
         );
         anyhow::ensure!(
+            self.timeout_seconds > 0,
+            "existing_database.timeout_seconds: needs at least 1 second"
+        );
+        anyhow::ensure!(
+            self.write_concurrency != Some(0),
+            "existing_database.write_concurrency: needs at least 1"
+        );
+        anyhow::ensure!(
             self.database.is_none() || self.database_type == DatabaseType::ClickHouse,
             "existing_database.database: only type `clickhouse` has it"
         );
@@ -567,16 +556,6 @@ pub struct StorageSettings {
     /// evaluations of the slowest query reading it, when that is longer and
     /// at most 30 min.
     pub view_cache_idle_ms: Option<u64>,
-    /// Milliseconds of windows per view file segment; segments past every
-    /// view's retention are deleted.
-    pub view_segment_ms: i64,
-    /// How cold view windows are read: `mmap` (sealed segments mapped) or
-    /// `pread`.
-    pub view_read: ViewRead,
-    /// Read only the series a query's label predicates select from the raw
-    /// samples; `false` reads every series in the time range (for
-    /// comparison; the answers are the same).
-    pub label_pushdown: bool,
 }
 
 impl StorageSettings {
@@ -601,30 +580,6 @@ impl Default for StorageSettings {
             view_sync_interval_ms: engine.view_sync_interval_ms,
             view_cache_max_bytes: None,
             view_cache_idle_ms: None,
-            view_segment_ms: engine.view_segment_ms,
-            view_read: ViewRead::Mmap,
-            label_pushdown: engine.label_pushdown,
-        }
-    }
-}
-
-/// `storage.view_read`'s values: the storage engine's `ViewRead`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "lowercase")]
-pub enum ViewRead {
-    /// Sealed segments mapped, each fragment decompressed from the
-    /// mapping; the active segment read with `pread`.
-    Mmap,
-    /// Every fragment read with `pread` into a buffer.
-    Pread,
-}
-
-impl From<ViewRead> for asap_storage_engine::ViewRead {
-    fn from(setting: ViewRead) -> Self {
-        match setting {
-            ViewRead::Mmap => Self::Mmap,
-            ViewRead::Pread => Self::Pread,
         }
     }
 }
@@ -639,11 +594,6 @@ pub struct QuerySettings {
     pub result_cache: bool,
     /// The most bytes of final query answers kept.
     pub result_cache_max_bytes: usize,
-    /// Compute a result several queries read at one evaluation time once;
-    /// `false` computes it in every query's run (for comparison).
-    pub shared_results: bool,
-    /// How long a query-time result is kept behind the watermark.
-    pub query_time_results_retention_ms: u64,
     /// The most bytes of query-time results kept.
     pub query_time_results_max_bytes: usize,
 }
@@ -654,8 +604,6 @@ impl Default for QuerySettings {
         Self {
             result_cache: engine.result_cache,
             result_cache_max_bytes: engine.result_cache_max_bytes,
-            shared_results: engine.share_one_evaluation_results,
-            query_time_results_retention_ms: engine.query_time_results_retention_ms,
             query_time_results_max_bytes: engine.query_time_results_max_bytes,
         }
     }
@@ -675,22 +623,13 @@ pub struct PrecomputeSettings {
     /// `push` only: bytes of open-window state all ingest threads may hold
     /// together. Default: no limit.
     pub memory_budget_bytes: Option<u64>,
-    /// `push` only: an ingest thread folds its pending samples once this
-    /// many are pending (0: fold every request's samples at once).
-    pub push_batch_samples: usize,
-    /// `push` only: an ingest thread also folds its pending samples once the
-    /// oldest of them is this old.
-    pub push_batch_max_ms: u64,
 }
 
 impl Default for PrecomputeSettings {
     fn default() -> Self {
-        let batching = MorselBatching::default();
         Self {
             mode: PrecomputeMode::Push,
             memory_budget_bytes: None,
-            push_batch_samples: batching.max_samples,
-            push_batch_max_ms: batching.max_age_ms,
         }
     }
 }
@@ -778,14 +717,12 @@ impl Settings {
             sql_tables,
             deployment_capabilities,
             cost_inputs,
-            measured_operation_costs,
             ignore_accuracy_guarantees: _,
         } = &mut self.planning;
         [
             sql_tables,
             deployment_capabilities,
             cost_inputs,
-            measured_operation_costs,
             &mut self.storage.data_dir,
         ]
         .into_iter()
@@ -823,6 +760,8 @@ impl Settings {
             }
             *setting = value.clone();
         }
+        // A key without a value takes its default, as in a file.
+        remove_nulls(&mut settings);
         // Read back from text, whose errors name the key they are in.
         serde_yaml::from_str(&serde_yaml::to_string(&settings)?).with_context(|| {
             let keys: Vec<&str> = overrides.iter().map(|set| set.key.as_str()).collect();
@@ -846,11 +785,58 @@ impl Settings {
         })
     }
 
-    /// The engine's options these settings give.
-    pub(crate) fn engine_options(&self) -> EngineOptions {
+    /// What the planner plans for: this server's capabilities under these
+    /// settings and the planner's defaults, under the files `planning` names.
+    pub(crate) fn deployment_inputs(&self) -> anyhow::Result<DeploymentInputs> {
+        let mut inputs = DeploymentInputs::default();
+        inputs.deployment_capabilities.final_query_results_cached = self.query.result_cache;
+        let planning = &self.planning;
+        if let Some(path) = &planning.deployment_capabilities {
+            // The file's fields over this server's own capabilities: a field
+            // it leaves out keeps the server's value, not the planner's
+            // default.
+            let mut capabilities = serde_json::to_value(&inputs.deployment_capabilities)?;
+            let given: serde_json::Value = read_json(path)?;
+            if let (Some(capabilities), Some(given)) =
+                (capabilities.as_object_mut(), given.as_object())
+            {
+                capabilities.extend(given.clone());
+            }
+            inputs.deployment_capabilities = serde_json::from_value(capabilities)
+                .with_context(|| format!("parsing {}", path.display()))?;
+        }
+        if let Some(path) = &planning.cost_inputs {
+            inputs.cost_inputs = read_json(path)?;
+        }
+        inputs.ignore_accuracy_guarantees = planning.ignore_accuracy_guarantees;
+        if let Some(path) = &planning.sql_tables {
+            inputs.sql_tables = read_json(path)?;
+        }
+        Ok(inputs)
+    }
+
+    /// The thread pools on a host with `cores` cores.
+    pub fn threads_on(&self, cores: u32) -> ServerThreads {
+        let defaults = ServerThreads::defaults_for_cores(cores);
+        ServerThreads {
+            ingest: self.threads.ingest.unwrap_or(defaults.ingest),
+            precompute: self.threads.precompute.unwrap_or(defaults.precompute),
+            query: self.threads.query.unwrap_or(defaults.query),
+            persist: self.threads.persist.unwrap_or(defaults.persist),
+        }
+    }
+
+    /// What the planner's parallelism phase parallelizes a plan for on a
+    /// host with `cores` cores: as the server does, without collector views.
+    pub fn parallelism_inputs(&self, cores: u32) -> ParallelismInputs {
+        self.engine_options(cores).parallelism_inputs()
+    }
+
+    /// The engine's options these settings give on a host with `cores`
+    /// cores.
+    pub(crate) fn engine_options(&self, cores: u32) -> EngineOptions {
         let defaults = EngineOptions::default();
-        let threads =
-            |setting: Option<u32>, default| setting.map_or(default, |n| n.max(1) as usize);
+        let threads = self.threads_on(cores);
         EngineOptions {
             ingestion: IngestionOptions {
                 allowed_lateness_ms: self.ingest.allowed_lateness_ms,
@@ -861,14 +847,11 @@ impl Settings {
             },
             max_queued_samples: self.ingest.max_queued_samples,
             max_precompute_backlog: self.ingest.max_precompute_backlog_windows,
-            ingest_threads: threads(self.threads.ingest, defaults.ingest_threads),
-            precompute_threads: threads(self.threads.precompute, defaults.precompute_threads),
-            query_threads: threads(self.threads.query, defaults.query_threads),
-            persist_threads: threads(self.threads.persist, defaults.persist_threads),
+            ingest_threads: threads.ingest as usize,
+            precompute_threads: threads.precompute as usize,
+            query_threads: threads.query as usize,
+            persist_threads: threads.persist as usize,
             run_memory_limit_bytes: self.limits.max_memory_bytes_per_run,
-            share_one_evaluation_results: self.query.shared_results,
-            label_pushdown: self.storage.label_pushdown,
-            query_time_results_retention_ms: self.query.query_time_results_retention_ms,
             query_time_results_max_bytes: self.query.query_time_results_max_bytes,
             result_cache: self.query.result_cache,
             result_cache_max_bytes: self.query.result_cache_max_bytes,
@@ -876,14 +859,8 @@ impl Settings {
             view_sync_interval_ms: self.storage.view_sync_interval_ms,
             view_cache_max_bytes: self.storage.view_cache_max_bytes,
             view_cache_idle_ms: self.storage.view_cache_idle_ms,
-            view_segment_ms: self.storage.view_segment_ms,
-            view_read: self.storage.view_read.into(),
             precompute_mode: self.precompute.mode,
             precompute_memory_budget_bytes: self.precompute.memory_budget_bytes,
-            push_batching: MorselBatching {
-                max_samples: self.precompute.push_batch_samples,
-                max_age_ms: self.precompute.push_batch_max_ms,
-            },
             ..defaults
         }
     }
@@ -900,12 +877,30 @@ impl Settings {
             let is_same = |other| std::mem::discriminant(other) == std::mem::discriminant(source);
             anyhow::ensure!(
                 !self.data_sources[..index].iter().any(is_same),
-                "data_sources: a type is listed twice"
+                "data_sources: `{}` is listed twice; list each type once",
+                source.type_name()
             );
             if let DataSource::File(file) = source {
                 file.source()
                     .with_context(|| format!("data_sources, {}", file.path.display()))?;
+                anyhow::ensure!(
+                    !file.advance_watermark || self.data_sources.len() == 1,
+                    "data_sources, {}: `advance_watermark` needs the file to be the only data \
+                     source: it makes the other sources' samples late",
+                    file.path.display()
+                );
             }
+        }
+        for (pool, threads) in [
+            ("ingest", self.threads.ingest),
+            ("precompute", self.threads.precompute),
+            ("query", self.threads.query),
+            ("persist", self.threads.persist),
+        ] {
+            anyhow::ensure!(
+                threads != Some(0),
+                "threads.{pool}: needs at least 1 thread"
+            );
         }
         listen_address("listen.http", &self.listen.http)?;
         if let Some(address) = self.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {
@@ -915,6 +910,14 @@ impl Settings {
             database.validate(&self.data_sources)?;
         }
         Ok(())
+    }
+}
+
+/// Removes the keys without a value from the groups of `settings`.
+fn remove_nulls(settings: &mut Value) {
+    if let Value::Mapping(group) = settings {
+        group.retain(|_, value| !value.is_null());
+        group.values_mut().for_each(remove_nulls);
     }
 }
 
@@ -993,6 +996,19 @@ mod tests {
             "data_sources: [{type: otlp, port: 1}]",
             "data_sources: [{type: kafka}]",
             "existing_database: {type: prometheus, url: 'http://a', databases: d}",
+            // Settings of earlier versions.
+            "storage: {label_pushdown: true}",
+            "storage: {view_read: mmap}",
+            "storage: {view_segment_ms: 1}",
+            "storage: {max_persist_backlog_bytes: 1}",
+            "query: {shared_results: true}",
+            "query: {query_time_results_retention_ms: 1}",
+            "query: {result_cache_bytes: 1}",
+            "precompute: {push_batch_samples: 1}",
+            "precompute: {push_batch_max_ms: 1}",
+            "planning: {measured_operation_costs: a}",
+            "data_sources: [{type: file, path: a, metric: m, value_column: v, batch_size: 1}]",
+            "query_fallback: {type: prometheus, url: 'http://a'}",
         ] {
             let error = format!("{:#}", read(dir.path(), text).unwrap_err());
             assert!(error.contains("unknown"), "{text}: {error}");
@@ -1041,6 +1057,22 @@ mod tests {
         assert!("threads.ingest".parse::<SettingOverride>().is_err());
     }
 
+    /// A key without a value takes its default, in the file and with `--set`.
+    #[test]
+    fn a_key_without_a_value_takes_its_default() {
+        let dir = tempfile::tempdir().unwrap();
+        for key in ["threads", "existing_database", "storage.data_dir"] {
+            let text = key.replace('.', ": {") + if key.contains('.') { ": }" } else { ":" };
+            assert_eq!(
+                read(dir.path(), &text).unwrap(),
+                Settings::default(),
+                "{text}"
+            );
+            let set = Settings::default().with_overrides(&overrides(&[&format!("{key}=")]));
+            assert_eq!(set.unwrap(), Settings::default(), "{key}=");
+        }
+    }
+
     /// What no single key says is checked: the sources listed, a file
     /// source's keys together, addresses and URLs.
     #[test]
@@ -1049,7 +1081,29 @@ mod tests {
             ("data_sources=[]", "at least one source"),
             (
                 "data_sources=[{type: otlp}, {type: otlp}]",
-                "a type is listed twice",
+                "`otlp` is listed twice",
+            ),
+            (
+                "data_sources=[{type: otlp}, {type: file, path: a, metric: m, value_column: v, \
+                 timestamp_column: t, advance_watermark: true}]",
+                "`advance_watermark` needs the file to be the only data source",
+            ),
+            (
+                "data_sources=[{type: file, path: a, metric: m, value_column: v, \
+                 timestamp_column: t, start_ts_ms: 1}]",
+                "`start_ts_ms`",
+            ),
+            (
+                "data_sources=[{type: file, path: a, metric: m, value_column: v, \
+                 timestamp_column: t, ts_step_ms: 1}]",
+                "`ts_step_ms`",
+            ),
+            ("threads.ingest=0", "threads.ingest"),
+            ("threads.persist=0", "threads.persist"),
+            (
+                "existing_database={type: prometheus, url: 'http://a', \
+                 ingest_through: existing_database, timeout_seconds: 0}",
+                "existing_database.timeout_seconds",
             ),
             (
                 "data_sources=[{type: file, path: a, metric: m, value_column: v}]",

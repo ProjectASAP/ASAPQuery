@@ -19,20 +19,23 @@
 //! first, then the query engine ([`engine::EngineHandle::spawn`]).
 //!
 //! With an existing database ([`settings::ExistingDatabase`]), that server
-//! is this database, which also answers the other read requests of the
-//! Prometheus API (labels, series, metadata). With `ingest_through: asapdb`,
+//! is this database, which also gets every other request this server does not
+//! serve (labels, series, metadata). With `ingest_through: asapdb`,
 //! every accepted Remote Write request is written to it too
 //! ([`asap_ingest_engine::RawForwarder`]).
 
 #![warn(unreachable_pub)]
 
 pub mod collector_views_file;
+mod data_directory;
 pub mod engine;
 mod installer;
 pub mod planning;
 mod saved_plan;
 pub mod settings;
 pub mod startup;
+#[cfg(feature = "test-support")]
+mod test_delays;
 #[cfg(test)]
 mod test_support;
 
@@ -44,11 +47,31 @@ use asap_query_prometheus_http::PrometheusHttpFallback;
 use axum::extract::{RawQuery, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use engine::{EngineHandle, EngineOptions};
 use settings::{DatabaseType, ExistingDatabase};
 use tokio::sync::watch;
+
+// What a client reads who answered its query from.
+pub use asap_query_engine::{ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, REFUSED};
+
+/// The route that answers a server's [`ServerState`] and, once a plan is
+/// installed, its plan and counters.
+pub const STATUS_PATH: &str = "/api/v1/status/asap";
+
+/// What a server says it does, the `state` of [`STATUS_PATH`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerState {
+    /// Planning its workload.
+    Planning,
+    /// Installing the plan and reading the stored views, or its engine has
+    /// stopped.
+    #[serde(rename = "not ready")]
+    NotReady,
+    Running,
+}
 
 /// Which HTTP ingest routes [`router`] serves; any other answers 404.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +201,7 @@ pub fn router(state: Arc<DataPlane>) -> Router {
     let query_engine = state.engine.query_engine();
     let routes = state.ingest_routes;
     let mut router = Router::new()
-        .route("/api/v1/status/asap", get(status))
+        .route(STATUS_PATH, get(status))
         .route("/metrics", get(metrics))
         .route("/api/v1/precompute/watermark", post(watermark))
         .route("/-/ready", get(ready))
@@ -193,18 +216,24 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             query_engine.clone(),
             state.clickhouse_fallback.clone(),
         ));
+    // The path of a source that is not listed answers 404 here: passed on to
+    // the existing database, its samples would bypass the plan.
     if routes.prometheus_remote_write {
         router = router.merge(asap_ingest_prometheus_remote_write::router(
             ingest.clone(),
             state.limits.clone(),
             state.raw_forward.clone(),
         ));
+    } else {
+        router = router.route("/api/v1/write", any(not_a_data_source));
     }
     if routes.victoriametrics_remote_write {
         router = router.merge(asap_ingest_victoriametrics_remote_write::router(
             ingest.clone(),
             state.limits.clone(),
         ));
+    } else {
+        router = router.route("/api/v1/import", any(not_a_data_source));
     }
     if routes.otlp {
         router = router.merge(asap_ingest_otlp::router(
@@ -212,8 +241,17 @@ pub fn router(state: Arc<DataPlane>) -> Router {
             state.otlp_limits(),
             state.otlp_label_options.clone(),
         ));
+    } else {
+        router = router.route("/v1/metrics", any(not_a_data_source));
     }
     router
+}
+
+async fn not_a_data_source() -> (StatusCode, &'static str) {
+    (
+        StatusCode::NOT_FOUND,
+        "this server's `data_sources` does not list this source\n",
+    )
 }
 
 /// `POST /api/v1/precompute/watermark?time_ms=T`: the producer states that
@@ -301,13 +339,12 @@ impl StartPhase {
 }
 
 /// The routes of a server that is still starting: `/api/v1/status/asap`
-/// answers `phase` as the `state` `planning` or `not_ready`, and every other
-/// path 503, which a Remote Write sender retries.
+/// answers `phase` as its [`ServerState`], and every other path 503, which a Remote Write sender retries.
 pub fn starting_router(phase: watch::Receiver<StartPhase>) -> Router {
     let status = |State(phase): State<watch::Receiver<StartPhase>>| async move {
         let state = match *phase.borrow() {
-            StartPhase::Planning => "planning",
-            StartPhase::Loading => "not_ready",
+            StartPhase::Planning => ServerState::Planning,
+            StartPhase::Loading => ServerState::NotReady,
         };
         Json(serde_json::json!({ "state": state }))
     };
@@ -316,20 +353,22 @@ pub fn starting_router(phase: watch::Receiver<StartPhase>) -> Router {
         (StatusCode::SERVICE_UNAVAILABLE, format!("{message}\n"))
     };
     Router::new()
-        .route("/api/v1/status/asap", get(status))
+        .route(STATUS_PATH, get(status))
         .fallback(refused)
         .with_state(phase)
 }
 
-/// The data plane's state (`running`, or `not_ready` once its engine has
-/// stopped) and counters, as JSON: the installed plan (its id and queries),
+/// The data plane's state ([`ServerState`]) and counters, as JSON: the installed plan (its id and queries),
 /// the watermark (`null` before the first sample), ingestion's sample and
 /// window counters, the samples queued for it, the windows closed and not yet
 /// refreshed.
 async fn status(State(state): State<Arc<DataPlane>>) -> Response {
-    let running = state.engine.is_running();
+    let server_state = match state.engine.is_running() {
+        true => ServerState::Running,
+        false => ServerState::NotReady,
+    };
     let body = serde_json::json!({
-        "state": if running { "running" } else { "not_ready" },
+        "state": server_state,
         "plan_id": state.engine.plan_id(),
         "queries": state.queries,
         "watermark_ms": state.engine.watermark_ms(),

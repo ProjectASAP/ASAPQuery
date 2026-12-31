@@ -5,50 +5,61 @@
 //! made now ([`WorkloadToPlan::make_plan`]). `asapdb check` stops after the
 //! first step; `asapdb serve` binds its ports before the second.
 
-use std::path::{Path, PathBuf};
-#[cfg(feature = "test-support")]
-use std::time::Duration;
+use std::path::Path;
 
 use anyhow::Context;
 use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_executor::planner::workload::{PlanningWorkload, QueryLanguage, SqlDialect};
 use asap_ingest_engine::{CollectorViewOptions, RawMetrics};
 use asap_ingest_otlp::LabelOptions;
+use asap_planner::InstallablePlan;
 
 use crate::collector_views_file;
-use crate::engine::EngineOptions;
-use crate::planning::{load_plan, read_json};
+pub use crate::data_directory::DataDirectory;
+use crate::planning::{parse_plan, read_json};
 pub use crate::saved_plan::{ServerBuild, WorkloadToPlan};
 use crate::settings::{DataSource, Settings};
 use crate::{DataPlane, IngestRoutes};
 
-/// The files a server's command line names, beside its settings.
-#[derive(Debug, Clone, Default)]
-pub struct InputFiles {
-    pub workload: Option<PathBuf>,
-    pub plan: Option<PathBuf>,
-    pub collector_views: Option<PathBuf>,
+/// The file that gives a server its plan.
+#[derive(Debug, Clone, Copy)]
+pub enum PlanSourceFile<'a> {
+    /// A workload file, which the server plans.
+    Workload(&'a Path),
+    /// A plan file, used as it is.
+    Plan(&'a Path),
+}
+
+/// What gives a server its plan, read and checked.
+pub enum PlanSource {
+    Workload(Box<WorkloadToPlan>),
+    /// A plan file's text.
+    Plan(String),
 }
 
 /// A server's settings and files, read and checked ([`check`]).
 pub struct ServerInputs {
     pub settings: Settings,
-    pub workload: Option<WorkloadToPlan>,
-    /// The text of the plan file given.
-    pub plan: Option<String>,
+    /// `None` when only a configuration was checked.
+    pub plan_source: Option<PlanSource>,
     collector_views: Option<CollectorViewsFile>,
     otlp_label_options: LabelOptions,
 }
 
-/// Reads and checks `settings` and `files`: each file parses, is valid, and
-/// fits the others. It does not plan, start the engine, contact another
-/// server or open the data a server reads, so a server may still fail to
-/// start.
-pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInputs> {
+/// Reads and checks `settings` and the files a server's command line names:
+/// each file parses, is valid, and fits the others. It does not plan, start
+/// the engine, contact another server or open the data a server reads, so a
+/// server may still fail to start.
+pub fn check(
+    settings: Settings,
+    plan_source: Option<PlanSourceFile<'_>>,
+    collector_views: Option<&Path>,
+) -> anyhow::Result<ServerInputs> {
     settings.validate()?;
-    let planning = settings.planning.deployment_inputs()?;
-    let workload = match &files.workload {
-        Some(path) => {
+    let planning = settings.deployment_inputs()?;
+    let mut plan_id = None;
+    let plan_source = match plan_source {
+        Some(PlanSourceFile::Workload(path)) => {
             let workload: PlanningWorkload = read_json(path)?;
             workload
                 .validate()
@@ -56,38 +67,37 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
             if let Some(database) = &settings.existing_database {
                 database.ensure_answers(&workload.query_workload.language, "the workload")?;
             }
-            Some(WorkloadToPlan {
+            Some(PlanSource::Workload(Box::new(WorkloadToPlan {
                 workload,
                 planning,
-                data_dir: settings.storage.data_dir().to_owned(),
-            })
+            })))
         }
-        None => None,
-    };
-    let plan = match &files.plan {
-        Some(path) => {
-            let plan = checked_plan(path)?;
+        Some(PlanSourceFile::Plan(path)) => {
+            // Read once: the file may be a pipe.
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let plan = parse_plan(&text).with_context(|| format!("the plan {}", path.display()))?;
             if let Some(database) = &settings.existing_database {
-                database.ensure_answers(&plan.language, "the plan")?;
+                database.ensure_answers(&language(&plan), "the plan")?;
             }
-            Some(plan)
+            plan_id = Some(plan.dag.plan_id().to_string());
+            Some(PlanSource::Plan(text))
         }
         None => None,
     };
-    let collector_views = match &files.collector_views {
+    let collector_views = match collector_views {
         Some(path) => {
-            let views = collector_views_file::read(path)?;
+            let views: CollectorViewsFile = read_json(path)?;
             views
                 .views_by_match_key()
                 .map_err(anyhow::Error::msg)
                 .with_context(|| format!("the views of {}", path.display()))?;
-            if let Some(plan) = &plan {
+            if let Some(plan_id) = plan_id {
                 anyhow::ensure!(
-                    views.plan_id == plan.id,
-                    "{} is of another plan: it names plan {}, and the plan is {}",
+                    views.plan_id == plan_id,
+                    "{} is of another plan: it names plan {}, and the plan is {plan_id}",
                     path.display(),
                     views.plan_id,
-                    plan.id
                 );
             }
             Some(views)
@@ -107,48 +117,45 @@ pub fn check(settings: Settings, files: InputFiles) -> anyhow::Result<ServerInpu
     }
     Ok(ServerInputs {
         settings,
-        workload,
-        plan: plan.map(|plan| plan.text),
+        plan_source,
         collector_views,
         otlp_label_options,
     })
 }
 
-/// A plan file's text, the plan's id and its queries' language.
-struct PlanFile {
-    text: String,
-    id: String,
-    language: QueryLanguage,
-}
-
-/// The plan file at `path`, a valid plan the executor compiles.
-fn checked_plan(path: &Path) -> anyhow::Result<PlanFile> {
-    let plan = load_plan(path).with_context(|| format!("the plan {}", path.display()))?;
+/// The language of `plan`'s queries.
+fn language(plan: &InstallablePlan) -> QueryLanguage {
     let is_sql = |query: &String| asap_query_engine::is_sql(query);
-    Ok(PlanFile {
-        text: std::fs::read_to_string(path)?,
-        id: plan.dag.plan_id().to_string(),
-        language: match plan.query_texts.iter().any(is_sql) {
-            true => QueryLanguage::SQL(SqlDialect::ClickhouseSQL),
-            false => QueryLanguage::PromQL,
-        },
-    })
+    match plan.query_texts.iter().any(is_sql) {
+        true => QueryLanguage::SQL(SqlDialect::ClickhouseSQL),
+        false => QueryLanguage::PromQL,
+    }
 }
 
 impl ServerInputs {
+    /// Takes the data directory, for this process alone, when the server
+    /// writes to it: the plan it makes, or its views.
+    pub fn open_data_directory(&self) -> anyhow::Result<Option<DataDirectory>> {
+        let storage = &self.settings.storage;
+        let makes_plan = matches!(self.plan_source, Some(PlanSource::Workload(_)));
+        (makes_plan || storage.persist_views)
+            .then(|| DataDirectory::open(storage.data_dir()))
+            .transpose()
+    }
+
     /// Builds the storage, both engines and the adapters' state with
     /// `plan` (a plan file's text) installed.
     pub fn install(&self, plan: &str) -> anyhow::Result<DataPlane> {
         #[cfg(feature = "test-support")]
-        std::thread::sleep(Duration::from_millis(test_delay_ms(
-            "ASAP_TEST_INSTALL_DELAY_MS",
-        )));
+        crate::test_delays::sleep("ASAP_TEST_INSTALL_DELAY_MS");
         let settings = &self.settings;
         let existing_database = settings.existing_database.as_ref();
-        let mut options = EngineOptions {
-            persist_delay_ms: test_persist_delay_ms(),
-            ..settings.engine_options()
-        };
+        let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+        let mut options = settings.engine_options(u32::try_from(cores).unwrap_or(u32::MAX));
+        #[cfg(feature = "test-support")]
+        {
+            options.persist_delay_ms = crate::test_delays::delay_ms("ASAP_TEST_PERSIST_DELAY_MS");
+        }
         let state = match &self.collector_views {
             Some(views) => {
                 options.ingestion.raw_metrics = RawMetrics::of_views_file(views);
@@ -177,25 +184,4 @@ impl ServerInputs {
             })
             .with_otlp_label_options(self.otlp_label_options.clone()))
     }
-}
-
-/// For tests: how long each persist thread waits before writing each
-/// window, as a slow disk would (`ASAP_TEST_PERSIST_DELAY_MS`).
-#[cfg(feature = "test-support")]
-fn test_persist_delay_ms() -> u64 {
-    test_delay_ms("ASAP_TEST_PERSIST_DELAY_MS")
-}
-
-/// The milliseconds the environment variable `name` holds, 0 without it.
-#[cfg(feature = "test-support")]
-pub(crate) fn test_delay_ms(name: &str) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .unwrap_or(0)
-}
-
-#[cfg(not(feature = "test-support"))]
-fn test_persist_delay_ms() -> u64 {
-    0
 }

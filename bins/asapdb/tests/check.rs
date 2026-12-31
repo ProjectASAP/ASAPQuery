@@ -230,7 +230,10 @@ fn an_invalid_workload_or_plan_is_refused() {
         "query texts do not match the DAG's 1 roots",
     );
     edit_json(&plan, |plan| plan["wire_version"] = 19.into());
-    refused(&["--plan", arg(&plan)], "19");
+    refused(
+        &["--plan", arg(&plan)],
+        "version 19 (expected 20): plan the workload again",
+    );
 }
 
 /// Collector views need an `otlp` source and are of the plan given.

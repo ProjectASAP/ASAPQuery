@@ -8,7 +8,7 @@ use asap_collector_contract::views_file::CollectorViewsFile;
 use asap_data_plane_server::planning::{
     load_plan, plan_summary, plan_workload, save_plan, save_report,
 };
-use asap_data_plane_server::startup::{check, InputFiles};
+use asap_data_plane_server::startup::{check, PlanSource, PlanSourceFile};
 use asap_planner::{assign_to_source, InstallablePlan, SourceAssignment, SourceCapabilities};
 
 use crate::server_args::SettingsArgs;
@@ -32,7 +32,7 @@ pub struct PlanArgs {
         requires = "collector_capabilities",
         conflicts_with_all = [
             "workload", "out", "report", "config", "set", "deployment_capabilities", "cost_inputs",
-            "measured_operation_costs", "ignore_accuracy_guarantees", "sql_tables",
+            "ignore_accuracy_guarantees", "sql_tables",
         ], help_heading = "Inputs")]
     pub from_plan: Option<PathBuf>,
     /// What the collector runs (`asap-collector --print-capabilities`):
@@ -64,10 +64,6 @@ pub struct PlanArgs {
     /// The cost inputs (`planning.cost_inputs`).
     #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub cost_inputs: Option<PathBuf>,
-    /// The measured cost of each operation
-    /// (`planning.measured_operation_costs`).
-    #[arg(long, value_name = "FILE", help_heading = "Settings")]
-    pub measured_operation_costs: Option<PathBuf>,
     /// Compare plans on cost alone (`planning.ignore_accuracy_guarantees`).
     #[arg(long, help_heading = "Settings")]
     pub ignore_accuracy_guarantees: bool,
@@ -140,10 +136,6 @@ fn plan(args: &PlanArgs, workload: &Path) -> anyhow::Result<InstallablePlan> {
             &args.deployment_capabilities,
         ),
         (&mut planning.cost_inputs, &args.cost_inputs),
-        (
-            &mut planning.measured_operation_costs,
-            &args.measured_operation_costs,
-        ),
         (&mut planning.sql_tables, &args.sql_tables),
     ] {
         if flag.is_some() {
@@ -151,13 +143,11 @@ fn plan(args: &PlanArgs, workload: &Path) -> anyhow::Result<InstallablePlan> {
         }
     }
     planning.ignore_accuracy_guarantees |= args.ignore_accuracy_guarantees;
-    let files = InputFiles {
-        workload: Some(workload.to_owned()),
-        ..InputFiles::default()
+    let inputs = check(settings, Some(PlanSourceFile::Workload(workload)), None)?;
+    let Some(PlanSource::Workload(to_plan)) = inputs.plan_source else {
+        unreachable!("a workload file was given");
     };
-    let inputs = check(settings, files)?;
-    let inputs = inputs.workload.expect("a workload file was given");
-    let (plan, report) = plan_workload(&inputs.workload, &inputs.planning)?;
+    let (plan, report) = plan_workload(&to_plan.workload, &to_plan.planning)?;
     print!("{}", plan_summary(&plan, &report)?);
     if let Some(out) = &args.out {
         save_plan(&plan, out)?;

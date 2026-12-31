@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use asap_query_engine::{
     forward_reason_header_text, Fallback, NotAnswered, QueryEngine, QueryRunError,
-    EXECUTION_HEADER, FORWARD_REASON_HEADER,
+    ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 use axum::body::Bytes;
 use axum::extract::{OriginalUri, RawQuery, State};
@@ -26,46 +26,16 @@ struct QueryState {
     fallback: Option<PrometheusHttpFallback>,
 }
 
-/// What `GET` reads from the existing database, beside queries: what
-/// Grafana and other clients of the Prometheus API ask for.
-const PROXIED_BY_GET: [&str; 9] = [
-    "/api/v1/label/:name/values",
-    "/api/v1/metadata",
-    "/api/v1/rules",
-    "/api/v1/alerts",
-    "/api/v1/targets",
-    "/api/v1/targets/metadata",
-    "/api/v1/status/buildinfo",
-    "/api/v1/status/runtimeinfo",
-    "/api/v1/status/tsdb",
-];
-
-/// What the Prometheus API also lets a client read by `POST`, with the
-/// parameters in the body.
-const PROXIED_BY_GET_OR_POST: [&str; 5] = [
-    "/api/v1/series",
-    "/api/v1/labels",
-    "/api/v1/query_exemplars",
-    "/api/v1/format_query",
-    "/api/v1/parse_query",
-];
-
 /// The Prometheus query routes over `query_engine`, forwarding what the plan
-/// does not answer to `fallback`, or refusing it without one. With one, the
-/// other read requests of the Prometheus API ([`PROXIED_BY_GET`],
-/// [`PROXIED_BY_GET_OR_POST`]) are proxied to it too. The lists name what is
-/// proxied, so a request that writes or deletes data never is.
+/// does not answer to `fallback`, or refusing it without one. With one,
+/// every request no route of the merged router serves (labels, series,
+/// metadata) is passed on to it too.
 pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<PrometheusHttpFallback>) -> Router {
     let mut router = Router::new()
         .route("/api/v1/query", get(query).post(query))
         .route("/api/v1/query_range", get(query_range).post(query_range));
     if fallback.is_some() {
-        for path in PROXIED_BY_GET {
-            router = router.route(path, get(proxy));
-        }
-        for path in PROXIED_BY_GET_OR_POST {
-            router = router.route(path, get(proxy).post(proxy));
-        }
+        router = router.fallback(proxy);
     }
     router.with_state(Arc::new(QueryState {
         query_engine,
@@ -73,7 +43,7 @@ pub fn router(query_engine: Arc<QueryEngine>, fallback: Option<PrometheusHttpFal
     }))
 }
 
-/// Proxies a read request to the existing database, with
+/// Passes a request on to the existing database, with
 /// `x-asap-execution: forwarded`.
 async fn proxy(
     State(state): State<Arc<QueryState>>,
@@ -116,7 +86,7 @@ async fn query(
             let mut response = axum::Json(response).into_response();
             response
                 .headers_mut()
-                .insert(EXECUTION_HEADER, HeaderValue::from_static("plan"));
+                .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
             return response;
         }
         Err(reason) => reason,
@@ -168,7 +138,7 @@ async fn query_range(
                 .into_response();
             response
                 .headers_mut()
-                .insert(EXECUTION_HEADER, HeaderValue::from_static("plan"));
+                .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
             return response;
         }
         Err(reason) => reason,
@@ -229,7 +199,7 @@ fn not_answered(reason: &str) -> Response {
     let mut response = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
     response
         .headers_mut()
-        .insert(EXECUTION_HEADER, HeaderValue::from_static("refused"));
+        .insert(EXECUTION_HEADER, HeaderValue::from_static(REFUSED));
     response
 }
 
@@ -273,6 +243,6 @@ async fn forward_path(
     }
     response
         .headers_mut()
-        .insert(EXECUTION_HEADER, HeaderValue::from_static("forwarded"));
+        .insert(EXECUTION_HEADER, HeaderValue::from_static(FORWARDED));
     response
 }

@@ -1899,11 +1899,11 @@ async fn two_views_differing_only_by_a_label_matcher_keep_their_own_states() {
 }
 
 /// With a collector-views file, its `promote_resource_attributes` is what
-/// the data plane promotes: the flag may repeat it (in any order), and a
-/// flag that differs refuses to start rather than label raw samples unlike
+/// the data plane promotes: the setting may repeat it (in any order), and a
+/// setting that differs refuses to start rather than label raw samples unlike
 /// the collector's states.
 #[test]
-fn the_promote_flag_must_equal_the_collector_views_file() {
+fn the_promote_setting_must_equal_the_collector_views_file() {
     let (plan, _, _, _) = plan();
     let promoted = [
         "deployment.environment".to_string(),
@@ -1911,29 +1911,29 @@ fn the_promote_flag_must_equal_the_collector_views_file() {
     ];
     let mut file = collector_views_file(&plan);
     file.promote_resource_attributes = promoted.to_vec();
-    let promotes = |flag: &[&str]| {
-        let flag: Vec<String> = flag.iter().map(|name| name.to_string()).collect();
+    let promotes = |setting: &[&str]| {
+        let setting: Vec<String> = setting.iter().map(|name| name.to_string()).collect();
         asap_data_plane_server::collector_views_file::otlp_label_options(
-            asap_ingest_otlp::LabelOptions::from_setting(&flag),
+            asap_ingest_otlp::LabelOptions::from_setting(&setting),
             &file,
         )
     };
-    for flag in [&[][..], &["host.name", "deployment.environment"]] {
+    for setting in [&[][..], &["host.name", "deployment.environment"]] {
         assert_eq!(
-            promotes(flag).unwrap().promote_resource_attributes,
+            promotes(setting).unwrap().promote_resource_attributes,
             promoted,
-            "{flag:?}"
+            "{setting:?}"
         );
     }
-    for flag in [
+    for setting in [
         &["host.name"][..],
         &["deployment.environment", "host.name", "k8s.pod.name"],
     ] {
-        let error = promotes(flag).unwrap_err().to_string();
+        let error = promotes(setting).unwrap_err().to_string();
         assert!(
             error.contains("promote_resource_attributes")
                 && error.contains("promote_resource_attributes"),
-            "{flag:?}: {error}"
+            "{setting:?}: {error}"
         );
     }
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use asap_query_engine::{
     forward_reason_header_text, Fallback, FallbackClient, QueryEngine, QueryRequest, QueryResult,
-    EXECUTION_HEADER, FORWARD_REASON_HEADER,
+    ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
@@ -173,7 +173,7 @@ async fn answer_or_forward(
                 Ok(mut response) => {
                     response
                         .headers_mut()
-                        .insert(EXECUTION_HEADER, HeaderValue::from_static("plan"));
+                        .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
                     response
                 }
                 Err(reason) => (StatusCode::NOT_IMPLEMENTED, reason).into_response(),
@@ -203,7 +203,7 @@ async fn forward_or_refuse(
         let mut response = refuse(&reason);
         response
             .headers_mut()
-            .insert(EXECUTION_HEADER, HeaderValue::from_static("refused"));
+            .insert(EXECUTION_HEADER, HeaderValue::from_static(REFUSED));
         return response;
     };
     let reason = reason.clone();
@@ -220,7 +220,7 @@ async fn forward_or_refuse(
     }
     response
         .headers_mut()
-        .insert(EXECUTION_HEADER, HeaderValue::from_static("forwarded"));
+        .insert(EXECUTION_HEADER, HeaderValue::from_static(FORWARDED));
     if let Some(reason) = reason {
         let value = HeaderValue::from_str(&forward_reason_header_text(&reason))
             .expect("visible ASCII is a valid header value");

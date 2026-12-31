@@ -27,6 +27,7 @@ reqwest.workspace = true
 tikv-jemallocator = "0.6"
 anyhow.workspace = true
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true

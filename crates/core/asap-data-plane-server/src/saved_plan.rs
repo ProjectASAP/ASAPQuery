@@ -5,24 +5,21 @@
 //! `plan.json` is the plan file (what `asapdb plan --out` writes);
 //! `plan-inputs.json` says what it was made from.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
 use anyhow::Context;
 use asap_executor::planner::workload::PlanningWorkload;
+use asap_storage_engine::{plan_hash, write_durably};
 
-use crate::planning::{parse_plan, plan_workload, DeploymentInputs};
+use crate::data_directory::DataDirectory;
+use crate::planning::{plan_workload, DeploymentInputs};
 
 const PLAN_FILE_NAME: &str = "plan.json";
 const INPUTS_FILE_NAME: &str = "plan-inputs.json";
 
-/// A workload, what it is planned with, and the data directory its plan is
-/// kept in.
+/// A workload and what it is planned with.
 #[derive(Debug, Clone)]
 pub struct WorkloadToPlan {
     pub workload: PlanningWorkload,
     pub planning: DeploymentInputs,
-    pub data_dir: PathBuf,
 }
 
 /// The build of the server: another build may plan another way, so its plans
@@ -45,28 +42,36 @@ struct PlanInputs<'a> {
     workload: &'a PlanningWorkload,
     /// With the files the `planning` settings name, read.
     planning: &'a DeploymentInputs,
+    /// The hash of the plan file, so that a plan made from other inputs is
+    /// not taken for theirs.
+    plan_hash: String,
 }
 
 impl WorkloadToPlan {
-    fn inputs(&self, build: ServerBuild) -> serde_json::Result<serde_json::Value> {
+    /// The inputs `plan` (a plan file's text) was made from by `build`.
+    fn inputs(&self, build: ServerBuild, plan: &str) -> serde_json::Result<serde_json::Value> {
         serde_json::to_value(PlanInputs {
             asapdb_version: build.version,
             workload: &self.workload,
             planning: &self.planning,
+            plan_hash: format!("{:016x}", plan_hash(plan.as_bytes())),
         })
     }
 
-    /// The saved plan (a plan file's text), if it was made from this
-    /// workload and these planning inputs by `build`. A plan that cannot be
-    /// read, or that this build does not accept, is as good as none: the
-    /// caller plans again.
-    pub fn saved_plan(&self, build: ServerBuild) -> anyhow::Result<Option<String>> {
+    /// The plan saved in `directory` (a plan file's text), if `build` made
+    /// it from this workload and these planning inputs.
+    pub fn saved_plan(
+        &self,
+        directory: &DataDirectory,
+        build: ServerBuild,
+    ) -> anyhow::Result<Option<String>> {
+        let read = |name| std::fs::read_to_string(directory.path().join(name)).ok();
+        let (Some(plan), Some(inputs)) = (read(PLAN_FILE_NAME), read(INPUTS_FILE_NAME)) else {
+            return Ok(None);
+        };
         // Compared as JSON values, not text: a map's keys have no fixed
         // order.
-        let saved_inputs = std::fs::read_to_string(self.data_dir.join(INPUTS_FILE_NAME))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok());
-        if saved_inputs != Some(self.inputs(build)?) {
+        if serde_json::from_str(&inputs).ok() != Some(self.inputs(build, &plan)?) {
             return Ok(None);
         }
         if build.uncommitted_changes {
@@ -77,67 +82,32 @@ impl WorkloadToPlan {
             );
             return Ok(None);
         }
-        let path = self.data_dir.join(PLAN_FILE_NAME);
-        let plan = std::fs::read_to_string(&path)
-            .map_err(anyhow::Error::from)
-            .and_then(|text| Ok(parse_plan(&text).map(|_| text)?));
-        match plan {
-            Ok(text) => Ok(Some(text)),
-            Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "the saved plan is not usable; planning again");
-                Ok(None)
-            }
-        }
+        Ok(Some(plan))
     }
 
-    /// Plans the workload, saves the plan in the data directory (created if
-    /// missing) as `build`'s and returns its text. Planning can take minutes.
-    pub fn make_plan(&self, build: ServerBuild) -> anyhow::Result<String> {
-        // Before planning, so a directory that cannot be made fails at once.
-        std::fs::create_dir_all(&self.data_dir)
-            .with_context(|| format!("creating {}", self.data_dir.display()))?;
+    /// Plans the workload, saves the plan in `directory` as `build`'s and
+    /// returns its text. Planning can take minutes.
+    pub fn make_plan(
+        &self,
+        directory: &DataDirectory,
+        build: ServerBuild,
+    ) -> anyhow::Result<String> {
         #[cfg(feature = "test-support")]
-        std::thread::sleep(std::time::Duration::from_millis(
-            crate::startup::test_delay_ms("ASAP_TEST_PLANNING_DELAY_MS"),
-        ));
+        crate::test_delays::sleep("ASAP_TEST_PLANNING_DELAY_MS");
         let (plan, _) = plan_workload(&self.workload, &self.planning)?;
         let plan = serde_json::to_string_pretty(&plan)?;
-        self.save(&plan, build)?;
+        // The inputs name the plan by its hash, so a crash between the two
+        // writes leaves a plan that is not reused.
+        let inputs = serde_json::to_vec_pretty(&self.inputs(build, &plan)?)?;
+        for (name, bytes) in [
+            (PLAN_FILE_NAME, plan.as_bytes()),
+            (INPUTS_FILE_NAME, &inputs),
+        ] {
+            let path = directory.path().join(name);
+            write_durably(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
+        }
         Ok(plan)
     }
-
-    /// Saves `plan`. The inputs are removed first and written last, so a
-    /// crash in between leaves no plan beside inputs it was not made from.
-    fn save(&self, plan: &str, build: ServerBuild) -> anyhow::Result<()> {
-        let inputs_path = self.data_dir.join(INPUTS_FILE_NAME);
-        match std::fs::remove_file(&inputs_path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(error).with_context(|| format!("removing {}", inputs_path.display()));
-            }
-            _ => {}
-        }
-        let plan_path = self.data_dir.join(PLAN_FILE_NAME);
-        write_durably(&self.data_dir, &plan_path, plan.as_bytes())?;
-        let inputs = serde_json::to_vec_pretty(&self.inputs(build)?)?;
-        write_durably(&self.data_dir, &inputs_path, &inputs)
-    }
-}
-
-/// Writes `bytes` to `path` in `dir` through a temporary file synced
-/// before it is renamed over `path`, then syncs `dir`: after a process
-/// crash or a power loss, `path` holds the old bytes or the new ones.
-pub(crate) fn write_durably(dir: &Path, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    let mut temp = std::fs::File::create(&temp_path)
-        .with_context(|| format!("creating {}", temp_path.display()))?;
-    temp.write_all(bytes)
-        .and_then(|()| temp.sync_all())
-        .with_context(|| format!("writing {}", temp_path.display()))?;
-    std::fs::rename(&temp_path, path)
-        .with_context(|| format!("renaming {}", temp_path.display()))?;
-    std::fs::File::open(dir)
-        .and_then(|dir| dir.sync_all())
-        .with_context(|| format!("syncing {}", dir.display()))
 }
 
 #[cfg(test)]
@@ -157,40 +127,52 @@ mod tests {
         let to_plan = WorkloadToPlan {
             workload: serde_json::from_str(&std::fs::read_to_string(example).unwrap()).unwrap(),
             planning: DeploymentInputs::default(),
-            data_dir: dir.path().join("data"),
         };
+        let directory = DataDirectory::open(&dir.path().join("data")).unwrap();
         let build = ServerBuild {
             version: "0.1.0 (aaaaaaaaaaaa)",
             uncommitted_changes: false,
         };
-        assert_eq!(to_plan.saved_plan(build).unwrap(), None);
-        let plan = to_plan.make_plan(build).unwrap();
-        assert_eq!(to_plan.saved_plan(build).unwrap().as_ref(), Some(&plan));
+        assert_eq!(to_plan.saved_plan(&directory, build).unwrap(), None);
+        let plan = to_plan.make_plan(&directory, build).unwrap();
+        assert_eq!(
+            to_plan.saved_plan(&directory, build).unwrap().as_ref(),
+            Some(&plan)
+        );
 
         let mut other_workload = to_plan.clone();
         let queries = &mut other_workload.workload.query_workload;
         assert!(queries.repeating_queries.as_mut().unwrap().pop().is_some());
-        assert_eq!(other_workload.saved_plan(build).unwrap(), None);
+        assert_eq!(other_workload.saved_plan(&directory, build).unwrap(), None);
         let mut other_planning = to_plan.clone();
         other_planning.planning.ignore_accuracy_guarantees = true;
-        assert_eq!(other_planning.saved_plan(build).unwrap(), None);
+        assert_eq!(other_planning.saved_plan(&directory, build).unwrap(), None);
 
         let other_commit = ServerBuild {
             version: "0.1.0 (bbbbbbbbbbbb)",
             ..build
         };
-        assert_eq!(to_plan.saved_plan(other_commit).unwrap(), None);
+        assert_eq!(to_plan.saved_plan(&directory, other_commit).unwrap(), None);
         let edited = ServerBuild {
             version: "0.1.0 (aaaaaaaaaaaa, uncommitted changes)",
             uncommitted_changes: true,
         };
-        to_plan.make_plan(edited).unwrap();
-        assert_eq!(to_plan.saved_plan(edited).unwrap(), None);
-        assert_eq!(to_plan.saved_plan(build).unwrap(), None);
+        to_plan.make_plan(&directory, edited).unwrap();
+        assert_eq!(to_plan.saved_plan(&directory, edited).unwrap(), None);
+        assert_eq!(to_plan.saved_plan(&directory, build).unwrap(), None);
 
-        to_plan.make_plan(build).unwrap();
-        assert!(to_plan.saved_plan(build).unwrap().is_some());
-        std::fs::write(to_plan.data_dir.join(PLAN_FILE_NAME), "{").unwrap();
-        assert_eq!(to_plan.saved_plan(build).unwrap(), None);
+        // Another workload's plan beside these inputs, as two servers sharing
+        // the directory once left.
+        to_plan.make_plan(&directory, build).unwrap();
+        let other = other_workload.workload.clone();
+        let (other, _) = plan_workload(&other, &to_plan.planning).unwrap();
+        let other = serde_json::to_string_pretty(&other).unwrap();
+        std::fs::write(directory.path().join(PLAN_FILE_NAME), other).unwrap();
+        assert_eq!(to_plan.saved_plan(&directory, build).unwrap(), None);
+
+        to_plan.make_plan(&directory, build).unwrap();
+        assert!(to_plan.saved_plan(&directory, build).unwrap().is_some());
+        std::fs::write(directory.path().join(PLAN_FILE_NAME), "{").unwrap();
+        assert_eq!(to_plan.saved_plan(&directory, build).unwrap(), None);
     }
 }

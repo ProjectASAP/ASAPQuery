@@ -1,337 +1,127 @@
-//! The `asapdb serve` binary on SIGTERM: it refuses writes with 503, writes
-//! every refreshed window still queued for the persist threads, and exits
-//! 0; a data plane restarted over the same view files answers from them.
-//! When the windows cannot all be written in time, it exits 1.
+//! `asapdb serve` on SIGTERM: it refuses writes with 503, writes every
+//! refreshed window still queued for the persist threads, and exits 0; a
+//! server restarted over the same view files answers from them. When the
+//! windows cannot all be written in time, it exits 1.
 
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
-use serde_json::{json, Value};
+mod common;
+use common::{arg, exits_with, get, recent_s, workload_file, write, Server, QUERY};
 
-const SUM: &str = "sum by (job) (sum_over_time(data[30s]))";
-
-/// The binary serving `plan` on `port` over the data in `data_dir`, the
-/// stream starting at `stream_start_s`, each window's write delayed by
-/// `persist_delay_ms`, the shutdown taking at most `shutdown_timeout_s`;
-/// its log goes to `log`.
-fn start(
-    plan: &Path,
-    data_dir: &Path,
-    port: u16,
-    stream_start_s: i64,
-    persist_delay_ms: u64,
-    shutdown_timeout_s: u64,
-    log: &Path,
-) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_asapdb"))
-        .args(["serve", "--plan"])
-        .arg(plan)
-        .arg("--data-dir")
-        .arg(data_dir)
-        .args(["--listen", &format!("127.0.0.1:{port}")])
-        .args([
-            "--set".into(),
-            "ingest.allowed_lateness_ms=0".into(),
-            "--set".into(),
-            format!("ingest.stream_start_ms={}", stream_start_s * 1000),
-            "--set".into(),
-            "threads.persist=1".into(),
-            "--set".into(),
-            format!("shutdown_timeout_seconds={shutdown_timeout_s}"),
-        ])
-        .env("ASAP_TEST_PERSIST_DELAY_MS", persist_delay_ms.to_string())
-        .env("RUST_LOG", "info")
-        .env("NO_COLOR", "1")
-        .stdout(std::fs::File::create(log).unwrap())
-        .spawn()
-        .unwrap()
-}
-
-/// The instant query `query` at `time_s` (Unix seconds).
-fn instant_uri(query: &str, time_s: i64) -> String {
-    format!(
-        "/api/v1/query?query={}&time={time_s}",
-        form_urlencoded::byte_serialize(query.as_bytes()).collect::<String>()
-    )
-}
-
-/// The plan file of `query`, evaluated every 10 s over the gauge `data`
-/// (`series` series, one sample a second), for a deployment that keeps no
-/// raw data. `extra` adds fields to the query.
-fn one_query_plan_json(query: &str, series: usize, extra: Value) -> String {
-    let mut entry = json!({
-        "query": query,
-        "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
-        "requirements": {},
-        "predictability": {"predictable": {"known_at": null}},
-    });
-    if let Value::Object(extra) = extra {
-        entry.as_object_mut().unwrap().extend(extra);
-    }
-    let workload = serde_json::from_value(json!({
-        "query_workload": {"language": "promql", "repeating_queries": [entry]},
-        "data_workload": {"arrival": {"ingesting": {"rows_per_second": series as f64}},
-          "sources": {"data": {"series_count": series, "sample_interval": 1000,
-            "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
-    }))
-    .unwrap();
-    let mut inputs = asap_data_plane_server::planning::DeploymentInputs::default();
-    inputs.deployment_capabilities.raw_data_retained = false;
-    serde_json::to_string(
-        &asap_data_plane_server::planning::plan_workload(&workload, &inputs)
-            .unwrap()
-            .0,
-    )
-    .unwrap()
-}
-
-/// A port free when asked.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-/// Waits until the binary on `port` is ready.
-async fn wait_ready(client: &reqwest::Client, port: u16) {
-    let started = Instant::now();
-    loop {
-        let ready = client
-            .get(format!("http://127.0.0.1:{port}/-/ready"))
-            .send()
-            .await;
-        if ready.is_ok_and(|r| r.status().is_success()) {
-            return;
-        }
-        assert!(started.elapsed() < Duration::from_secs(60), "not ready");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-/// Remote Writes one sample per second in `(from_s, to_s]` for jobs `a`
-/// and `b`; returns the status, `None` when the data plane is gone.
-async fn write(client: &reqwest::Client, port: u16, from_s: i64, to_s: i64) -> Option<u16> {
-    let timeseries = ["a", "b"]
-        .iter()
-        .map(|job| TimeSeries {
-            labels: vec![
-                Label {
-                    name: "__name__".into(),
-                    value: "data".into(),
-                },
-                Label {
-                    name: "job".into(),
-                    value: (*job).into(),
-                },
-            ],
-            samples: (from_s + 1..=to_s)
-                .map(|s| Sample {
-                    timestamp: s * 1000,
-                    value: (s % 97) as f64,
-                })
-                .collect(),
-        })
-        .collect();
-    client
-        .post(format!("http://127.0.0.1:{port}/api/v1/write"))
-        .body(encode(&WriteRequest { timeseries }))
-        .send()
-        .await
-        .ok()
-        .map(|response| response.status().as_u16())
-}
-
-async fn query(client: &reqwest::Client, port: u16, time_s: i64) -> (u16, Value) {
-    let response = client
-        .get(format!(
-            "http://127.0.0.1:{port}{}",
-            instant_uri(SUM, time_s)
-        ))
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    (status, response.json().await.unwrap_or(Value::Null))
-}
-
-/// The value of the first `/metrics` line starting with `prefix`.
-async fn metric(client: &reqwest::Client, port: u16, prefix: &str) -> f64 {
-    let text = client
-        .get(format!("http://127.0.0.1:{port}/metrics"))
-        .send()
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    text.lines()
-        .find(|l| l.starts_with(prefix))
-        .unwrap_or_else(|| panic!("{prefix} missing"))
-        .rsplit(' ')
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap()
-}
-
-/// Waits up to `timeout` for `child` to exit.
-fn wait_exit(child: &mut Child, timeout: Duration) -> std::process::ExitStatus {
-    let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status;
-        }
-        if started.elapsed() > timeout {
-            let _ = child.kill();
-            panic!("the data plane did not exit within {timeout:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// A plan file, data directory and log under a fresh directory for
-/// `test`, and the start of a stream near the wall clock (so no sample is
-/// too old or too far ahead; windows are 10 s wide).
-struct Setup {
-    dir: PathBuf,
-    plan: PathBuf,
-    data_dir: PathBuf,
-    start_s: i64,
-}
-
-fn setup(test: &str) -> Setup {
-    let dir = std::env::temp_dir().join(format!("asap-{test}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+/// A server that keeps no raw samples, over the stream starting at
+/// `start_s`: each window's write takes `persist_delay_ms`, the shutdown at
+/// most `shutdown_timeout_s`.
+fn start(dir: &Path, start_s: i64, persist_delay_ms: u64, shutdown_timeout_s: u64) -> Server {
     let plan = dir.join("plan.json");
-    std::fs::write(&plan, one_query_plan_json(SUM, 2, json!({}))).unwrap();
-    let now_s = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    Setup {
-        data_dir: dir.join("data"),
-        dir,
-        plan,
-        start_s: now_s / 10 * 10 - 120,
+    if !plan.exists() {
+        let capabilities = dir.join("capabilities.json");
+        std::fs::write(&capabilities, r#"{"raw_data_retained": false}"#).unwrap();
+        let workload = workload_file(dir);
+        let to_plan = ["plan", "--workload", arg(&workload), "-o", arg(&plan)];
+        let keeps = ["--deployment-capabilities", arg(&capabilities)];
+        exits_with(0, &[&to_plan[..], &keeps].concat());
     }
+    let settings = [
+        "ingest.allowed_lateness_ms=0".to_owned(),
+        format!("ingest.stream_start_ms={}", start_s * 1000),
+        "threads.persist=1".to_owned(),
+        format!("shutdown_timeout_seconds={shutdown_timeout_s}"),
+    ];
+    let mut args = vec!["--plan", arg(&plan)];
+    args.extend(
+        settings
+            .iter()
+            .flat_map(|setting| ["--set", setting.as_str()]),
+    );
+    let delay = persist_delay_ms.to_string();
+    let env = [("ASAP_TEST_PERSIST_DELAY_MS", delay.as_str())];
+    let mut server = Server::start_with_env(dir, &args, &env);
+    server.wait_ready();
+    server
+}
+
+/// [`QUERY`]'s answer at `time_s`: the status and the body.
+fn query(url: &str, time_s: i64) -> (u16, String) {
+    let query: String = form_urlencoded::byte_serialize(QUERY.as_bytes()).collect();
+    get(&format!("{url}/api/v1/query?query={query}&time={time_s}"))
 }
 
 /// Writes 61 s of samples, closing the windows through 60 s, and waits
 /// until they answer; their writes then wait in the persist queue. Returns
 /// the answer at 60 s.
-async fn write_and_answer(client: &reqwest::Client, port: u16, start_s: i64) -> Value {
-    assert_eq!(write(client, port, start_s, start_s + 61).await, Some(204));
+fn write_and_answer(url: &str, start_s: i64) -> String {
+    assert_eq!(write(url, 1.0, start_s, start_s + 61), 204);
     let started = Instant::now();
     let answer = loop {
-        let (status, body) = query(client, port, start_s + 60).await;
+        let (status, body) = query(url, start_s + 60);
         if status == 200 {
             break body;
         }
         assert!(started.elapsed() < Duration::from_secs(30), "{body}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        std::thread::sleep(Duration::from_millis(20));
     };
-    assert!(!answer["data"]["result"].as_array().unwrap().is_empty());
-    assert!(metric(client, port, "asap_persist_backlog_windows").await > 0.0);
+    assert!(answer.contains(r#""job":"a""#), "{answer}");
+    let (_, metrics) = get(&format!("{url}/metrics"));
+    let backlog = metrics
+        .lines()
+        .find_map(|line| line.strip_prefix("asap_persist_backlog_windows "));
+    assert_ne!(backlog.unwrap(), "0");
     answer
-}
-
-fn sigterm(child: &Child) {
-    // SAFETY: a plain kill(2) of a child this test started.
-    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
 }
 
 /// SIGTERM while refreshed windows wait in the persist queue (a slow disk):
 /// writes get 503 and `asapdb status` says `not ready` (exit code 3) from
 /// then on, the queued windows are written before the
 /// binary exits 0, and a restart answers from them as before the stop.
-#[tokio::test(flavor = "multi_thread")]
-async fn sigterm_writes_the_queued_windows_before_exiting() {
-    let Setup {
-        dir,
-        plan,
-        data_dir,
-        start_s,
-    } = setup("graceful-shutdown");
-    let log = dir.join("log");
-    let client = reqwest::Client::new();
-    let port = free_port();
-    let mut server = start(&plan, &data_dir, port, start_s, 400, 30, &log);
-    wait_ready(&client, port).await;
-    let before = write_and_answer(&client, port, start_s).await;
+#[test]
+fn sigterm_writes_the_queued_windows_before_exiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let start_s = recent_s();
+    let mut server = start(dir.path(), start_s, 400, 30);
+    let url = server.url();
+    let before = write_and_answer(&url, start_s);
 
-    sigterm(&server);
+    server.sigterm();
     // Writes are refused while the queue is written.
     let started = Instant::now();
     loop {
-        match write(&client, port, start_s + 60, start_s + 61).await {
-            Some(503) => break,
-            Some(204) => {
+        match write(&url, 1.0, start_s + 60, start_s + 61) {
+            503 => break,
+            204 => {
                 assert!(started.elapsed() < Duration::from_secs(5), "writes taken");
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                std::thread::sleep(Duration::from_millis(5));
             }
-            Some(status) => panic!("write answered {status}"),
-            None => panic!("the data plane exited without writing the queued windows"),
+            status => panic!("write answered {status}"),
         }
     }
-    let url = format!("http://127.0.0.1:{port}");
-    let status = Command::new(env!("CARGO_BIN_EXE_asapdb"))
-        .args(["status", "--server", &url])
-        .output()
-        .unwrap();
-    assert_eq!(status.status.code(), Some(3));
-    assert!(status.stdout.starts_with(b"not ready\n"));
-    let status = wait_exit(&mut server, Duration::from_secs(30));
-    assert!(status.success(), "{status}");
-    let logged = std::fs::read_to_string(&log).unwrap();
+    let (status, _) = exits_with(3, &["status", "--server", &url]);
+    assert!(status.starts_with("not ready\n"), "{status}");
+    let (code, log) = server.wait_exit();
+    assert_eq!(code, Some(0), "{log}");
     assert!(
-        logged.contains("every refreshed window is written and synced"),
-        "{logged}"
+        log.contains("every refreshed window is written and synced"),
+        "{log}"
     );
 
-    let port = free_port();
-    let mut server = start(&plan, &data_dir, port, start_s, 0, 30, &dir.join("log2"));
-    wait_ready(&client, port).await;
-    let (status, after) = query(&client, port, start_s + 60).await;
-    server.kill().unwrap();
-    let _ = server.wait();
-    assert_eq!(status, 200, "{after}");
-    assert_eq!(after, before);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let mut server = start(dir.path(), start_s, 0, 30);
+    assert_eq!(query(&server.url(), start_s + 60), (200, before));
 }
 
 /// When the queued windows cannot be written within the shutdown timeout,
 /// the binary still stops its servers, says the windows are lost and exits
 /// 1.
-#[tokio::test(flavor = "multi_thread")]
-async fn sigterm_past_the_shutdown_timeout_exits_1() {
-    let Setup {
-        dir,
-        plan,
-        data_dir,
-        start_s,
-    } = setup("shutdown-timeout");
-    let log = dir.join("log");
-    let client = reqwest::Client::new();
-    let port = free_port();
+#[test]
+fn sigterm_past_the_shutdown_timeout_exits_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let start_s = recent_s();
     // Each window's write takes 3 s; the shutdown may take 1 s.
-    let mut server = start(&plan, &data_dir, port, start_s, 3_000, 1, &log);
-    wait_ready(&client, port).await;
-    write_and_answer(&client, port, start_s).await;
-
-    sigterm(&server);
-    let status = wait_exit(&mut server, Duration::from_secs(30));
-    assert_eq!(status.code(), Some(1), "{status}");
-    let logged = std::fs::read_to_string(&log).unwrap();
+    let mut server = start(dir.path(), start_s, 3_000, 1);
+    write_and_answer(&server.url(), start_s);
+    let (code, log) = server.terminate();
+    assert_eq!(code, Some(1), "{log}");
     assert!(
-        logged.contains("the refreshed windows were not all written and synced"),
-        "{logged}"
+        log.contains("the refreshed windows were not all written and synced"),
+        "{log}"
     );
-    // The persist thread may still hold the files open; the directory goes
-    // with the next run's cleanup.
-    let _ = std::fs::remove_dir_all(&dir);
 }
