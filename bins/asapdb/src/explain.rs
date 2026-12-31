@@ -10,11 +10,12 @@ use clap::ValueEnum;
 
 use crate::server_args::SettingsArgs;
 
-/// Show which threads run each part of a plan, and when. AsapDB splits a plan
-/// into tasks. Several tasks can run at the same time, and one task can be
-/// split into copies that each work on a part of the data. The number of
-/// threads comes from the `threads` settings, or by default from the number of
-/// cores.
+/// Show which threads run each part of a plan, and when. Use it before you
+/// change the `threads` settings or choose a machine: it shows what can run at
+/// the same time and what has to wait. AsapDB splits a plan into tasks. Several
+/// tasks can run at the same time, and one task can be split into copies that
+/// each work on a part of the data. The number of threads comes from the
+/// `threads` settings, or by default from the number of cores.
 #[derive(clap::Args, Debug)]
 pub struct ExplainArgs {
     /// The plan file that `asapdb plan --out` wrote.

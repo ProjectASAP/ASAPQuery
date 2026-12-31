@@ -260,7 +260,7 @@ function taskEdges(edges) {
 function dataText(data) {
   switch (data.kind) {
     case 'by_series': return `×${data.copies} by series_id % ${data.copies}`;
-    case 'by_time': return `range queries only: up to ${data.steps_in_flight} steps in flight`;
+    case 'by_time': return `range queries only: up to ${data.steps_in_flight} steps at the same time`;
     case 'on_collector': return 'on the collector';
     default: return 'one copy';
   }
@@ -352,7 +352,7 @@ function nodeMarks(placement, node) {
     placement.duplicated ? `dup ×${placement.duplicated.times}` : null,
     placement.merge_point ? `merge: ${placement.merge_point}` : null,
     roots ? `${roots} root` : null,
-    roots && placement.data.kind === 'by_time' ? `range queries: ≤${placement.data.steps_in_flight} steps in flight` : null,
+    roots && placement.data.kind === 'by_time' ? `range queries: ≤${placement.data.steps_in_flight} steps at the same time` : null,
   ].filter(Boolean).join(' · ');
 }
 
@@ -408,7 +408,7 @@ function render(view, legend) {
   const laneMeta = {
     ingest: lane => [el('b', {}, 'ingest'), el('code', {}, `${lane.shards} ingest threads, ${lane.close_time_workers} precompute threads`)],
     query: lane => [el('b', {}, 'query'), el('code', {}, `workers ${lane.workers}`),
-      el('div', {}, `data parallelism by time: up to ${lane.range_steps_in_flight} range steps in flight (range queries only)`)],
+      el('div', {}, `data parallelism by time: up to ${lane.range_steps_in_flight} range steps at the same time (range queries only)`)],
   };
   for (const name of ['ingest', 'query']) {
     const lane = view[name];
@@ -558,7 +558,7 @@ function copiesText(bar) {
   const range = bar.copy.first === bar.copy.last ? `copy ${bar.copy.first}` : `copies ${bar.copy.first}–${bar.copy.last}`;
   return bar.copy.by === 'series'
     ? `× ${bar.copy.of} copies, by series_id % ${bar.copy.of} (this bar: ${range})`
-    : `× ${bar.copy.of} steps in flight, by time (this bar: ${range})`;
+    : `× ${bar.copy.of} steps at the same time, by time (this bar: ${range})`;
 }
 
 // ── The timeline ────────────────────────────────────────────────────────

@@ -90,6 +90,12 @@ impl Shared {
     }
 }
 
+/// [`LogLimiter::suppressed_if_due`] of a shared limiter.
+fn suppressed_if_due(limiter: &Mutex<LogLimiter>) -> Option<u64> {
+    let mut limiter = limiter.lock().unwrap_or_else(|e| e.into_inner());
+    limiter.suppressed_if_due()
+}
+
 /// The writes a shutdown left undelivered; one in delivery counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UndeliveredWrites {
@@ -185,11 +191,7 @@ impl RawForwarder {
             let total = current.saturating_add(bytes);
             if current > 0 && total > max {
                 counters.refused.fetch_add(1, Ordering::Relaxed);
-                let logged = self.shared.refusal_log_limiter.lock();
-                if let Some(suppressed) = logged
-                    .unwrap_or_else(|e| e.into_inner())
-                    .suppressed_if_due()
-                {
+                if let Some(suppressed) = suppressed_if_due(&self.shared.refusal_log_limiter) {
                     tracing::warn!(
                         queued_bytes = current,
                         max_queued_bytes = max,
@@ -383,11 +385,7 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                     true
                 }
                 Ok(response) => {
-                    let logged = shared.rejection_log_limiter.lock();
-                    if let Some(suppressed) = logged
-                        .unwrap_or_else(|e| e.into_inner())
-                        .suppressed_if_due()
-                    {
+                    if let Some(suppressed) = suppressed_if_due(&shared.rejection_log_limiter) {
                         tracing::warn!(status = %response.status(), suppressed, "the existing database rejected a Remote Write body; dropped");
                     }
                     shared.counters.dropped.fetch_add(1, Ordering::Relaxed);

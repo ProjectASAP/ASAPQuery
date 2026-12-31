@@ -16,7 +16,7 @@ query threads 2–15 (×14)                  :               :               :  
 how tasks are split into copies:
   T0: split by series_id % 4: each sample goes to one ingest thread; ⇒ concatenate at window close into views 1,7
   T1: split by series_id % 4: each copy reads all samples of the window, keeps its own series; ⇒ concatenate at window close into view 14
-  Q0: split by time: step k computes t = start + k·1m, ≤16 in flight; ⇒ steps assembled into the range result of q1
+  Q0: split by time: step k computes t = start + k·1m, ≤16 at the same time; ⇒ steps assembled into the range result of q1
 
 what runs (start-end, in units):
     0-96  ingest thread 0 .. ingest thread 3: T0 copy 0 · series_id % 4 = 0 · w0 · append + update [×4: copy k owns series_id % 4 = k]
@@ -48,7 +48,7 @@ notes:
   ingest thread 0 T0 96..192: T0 ⇒ concatenate at window close into views 1,7
   precompute thread 0 T1 102..192: T1 split by series_id % 4: each copy reads all samples of the window, keeps its own series
   precompute thread 0 T1 198..288: T1 ⇒ concatenate at window close into view 14
-  query threads 2–15 (×14) Q0 0..570: range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight
+  query threads 2–15 (×14) Q0 0..570: range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 at the same time
   query threads 2–15 (×14) Q0 0..570: ×16 copies of Q0: TimeRange → SummaryMerge → SummaryEstimate → Project
   query threads 2–15 (×14) Q0 0..570: ⇒ steps assembled into the range result of q1
 

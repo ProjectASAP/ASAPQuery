@@ -1189,8 +1189,9 @@ pub(super) fn timeline(
             }
         }
         let total = 2 * steps;
-        let split =
-            format!("split by time: step k computes t = start + k·{step}, ≤{steps} in flight");
+        let split = format!(
+            "split by time: step k computes t = start + k·{step}, ≤{steps} at the same time"
+        );
         let merge = format!("steps assembled into the range result of {name}");
         b.groups
             .insert((task.id.clone(), at, 0), (split.clone(), merge.clone()));
@@ -1205,10 +1206,10 @@ pub(super) fn timeline(
             (0, at + 2 * STEP_RUN),
             NoteAnchor::End,
             vec![
-                format!("range request of {name}: [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} in flight", total - 1),
-                format!("range [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} in flight", total - 1),
-                format!("{total} steps of {step}, ≤{steps} in flight"),
-                format!("≤{steps} in flight"),
+                format!("range request of {name}: [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} at the same time", total - 1),
+                format!("range [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} at the same time", total - 1),
+                format!("{total} steps of {step}, ≤{steps} at the same time"),
+                format!("≤{steps} at the same time"),
             ],
         );
         // The sub-DAG each step computes, leaves first.
@@ -1276,7 +1277,7 @@ pub(super) fn timeline(
             "1 query worker: a range request's steps run one at a time".to_string()
         } else {
             format!(
-                "{} range step in flight: a range request's steps run one at a time",
+                "{} range step at a time: a range request's steps run one at a time",
                 query.range_steps_in_flight
             )
         };

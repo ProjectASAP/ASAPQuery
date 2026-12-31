@@ -12,8 +12,8 @@ pub struct ServerConnection {
     /// The URL of the server.
     #[arg(long, default_value = "http://localhost:8088", help_heading = "Server")]
     pub server: String,
-    /// How long, in seconds, one request to the server may take. Of these,
-    /// connecting may take 5.
+    /// How long, in seconds, one request to the server may take. Connecting may
+    /// take at most 5 of them.
     #[arg(long, default_value_t = 30, help_heading = "Server")]
     pub timeout: u64,
 }

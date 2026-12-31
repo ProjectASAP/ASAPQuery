@@ -7,7 +7,7 @@ query thread 1                        ~~~~~~~~~[Q2===]   [Q1 step 2=][Q1 step 18
 query threads 2–15 (×14)                                 [×14=======][×14-------]
 
 how tasks are split into copies:
-  Q1: split by time: step k computes t = start + k·1m, ≤16 in flight; ⇒ steps assembled into the range result of q1
+  Q1: split by time: step k computes t = start + k·1m, ≤16 at the same time; ⇒ steps assembled into the range result of q1
 
 what runs (start-end, in units):
    18-60  query thread 0: Q0 · node 1 · computed once for all queries that read it
@@ -25,7 +25,7 @@ queries arrive:
   132 range request of q1
 
 notes:
-  query threads 2–15 (×14) Q1 0..276: range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight
+  query threads 2–15 (×14) Q1 0..276: range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 at the same time
   query threads 2–15 (×14) Q1 0..276: ×16 copies of Q1: SummaryAgg → FinalizeExactAccumulator → SummaryAgg → FinalizeExactAccumulator (+ Q0 at each step)
   query threads 2–15 (×14) Q1 0..276: ⇒ steps assembled into the range result of q1
 

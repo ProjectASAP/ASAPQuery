@@ -1,8 +1,8 @@
 //! What a server starts from: the files its command line names and its
 //! settings, read and checked together ([`check`]), then the data plane
-//! built for its plan ([`ServerInputs::install`]): the plan file given, the
-//! plan an earlier start saved ([`WorkloadToPlan::saved_plan`]), or one
-//! made now ([`WorkloadToPlan::make_plan`]). `asapdb check` stops after the
+//! built for its plan ([`ServerInputs::install`]): the plan file given, or the
+//! plan that an earlier start saved or that is made now
+//! ([`WorkloadToPlan::saved_or_new_plan`]). `asapdb check` stops after the
 //! first step; `asapdb serve` binds its ports before the second.
 
 use std::path::{Path, PathBuf};

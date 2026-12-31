@@ -27,7 +27,7 @@ listed answers 404. List each type at most once.
 | `type` | How data arrives |
 |---|---|
 | `prometheus_remote_write` | `POST /api/v1/write` |
-| `victoriametrics_remote_write` | `POST /api/v1/import` (the Remote Write protobuf, zstd-compressed) |
+| `victoriametrics_remote_write` | vmagent sends to `POST /api/v1/import` ([below](#victoriametrics-remote-write)) |
 | `otlp` | OTLP/HTTP: `POST /v1/metrics` (protobuf, optionally gzip; OTLP/JSON is not accepted). OTLP/gRPC: `MetricsService/Export` on the address `grpc_listen` names, for example `0.0.0.0:4317` |
 | `file` | A CSV or JSON-lines file, read at startup |
 
@@ -40,6 +40,18 @@ data_sources:
 
 With `existing_database` and `ingest_through: asapdb`, `prometheus_remote_write`
 must be the only source ([Two ways to run](two-ways-to-run.md#samples-go-through-asapdb)).
+
+### VictoriaMetrics Remote Write
+
+vmagent can send samples in VictoriaMetrics' own Remote Write protocol: the
+message of Prometheus Remote Write 1.0, compressed with zstd. With the source
+`victoriametrics_remote_write`, AsapDB accepts it on `/api/v1/import`. Start
+vmagent with these two flags:
+
+```text
+-remoteWrite.url=http://localhost:8088/api/v1/import
+-remoteWrite.forceVMProto=true
+```
 
 ### OTLP labels
 
@@ -79,7 +91,7 @@ Each row is one sample of `metric`. Timestamps come from `timestamp_column`
 `YYYY-MM-DD HH:MM:SS` UTC time), or, for a CSV without one, from
 `first_row_time_ms` plus `time_between_rows_ms` per row. A row that does not
 parse stops the server. With `close_windows_at_end`, AsapDB does not wait for
-late samples: once it has read the file, it computes every window up to the
+late samples at the end of the file: once it has read the last row, it computes every window up to the
 file's newest sample. This needs the file to be the only data source.
 
 ## What happens to each sample

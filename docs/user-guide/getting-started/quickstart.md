@@ -72,8 +72,8 @@ target/release/asapdb query \
 ```
 
 `answered by: the plan` says the plan answered it. A query the plan does not
-cover is refused, since no existing database is set to answer it. The first
-window each refresh group sees is skipped (it may have started before the
+cover is refused, since no existing database is set to answer it. AsapDB skips the first
+window of each view (it may have started before the
 server), and a window closes 15 s after a later
 sample passes its end, so the first answers arrive at least one window
 plus 15 s after samples start; until then the query is refused. The answer carries no error bound. The bound is the

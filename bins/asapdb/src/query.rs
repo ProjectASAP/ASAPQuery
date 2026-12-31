@@ -55,11 +55,11 @@ pub enum QueryLanguage {
 /// How a query's answer is printed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum AnswerFormat {
-    /// A table with one column per label, then `time` and `value`. A SQL answer
-    /// is printed as the server sent it.
+    /// A table. For PromQL, it has one column per label, then `time` and
+    /// `value`. For SQL, it has the columns of the query, without their names.
     Table,
-    /// The body of the server's response, unchanged. For SQL, this is text with
-    /// tabs between the columns.
+    /// The body of the server's response, unchanged. For SQL, this is not JSON
+    /// but text with tabs between the columns.
     Json,
 }
 

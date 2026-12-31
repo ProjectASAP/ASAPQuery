@@ -99,10 +99,7 @@ fn sigterm_writes_the_queued_windows_before_exiting() {
     assert!(status.starts_with("not ready\n"), "{status}");
     let (code, log) = server.wait_exit();
     assert_eq!(code, Some(0), "{log}");
-    assert!(
-        log.contains("every refreshed window is written and synced"),
-        "{log}"
-    );
+    assert!(log.contains("every computed window is on disk"), "{log}");
 
     let mut server = start(dir.path(), start_s, 0, 30);
     assert_eq!(query(&server.url(), start_s + 60), (200, before));
@@ -121,7 +118,7 @@ fn sigterm_past_the_shutdown_timeout_exits_1() {
     let (code, log) = server.terminate();
     assert_eq!(code, Some(1), "{log}");
     assert!(
-        log.contains("the refreshed windows were not all written and synced"),
+        log.contains("not every computed window reached the disk in time"),
         "{log}"
     );
 }

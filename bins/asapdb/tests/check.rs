@@ -83,6 +83,18 @@ fn wrong_settings_are_refused() {
             "storage.view_cache_retention_period_ms: needs `storage.persist_views: true`",
         ),
         (
+            "storage: {persist_views: false, view_sync_interval_ms: 1}",
+            "storage.view_sync_interval_ms: needs `storage.persist_views: true`",
+        ),
+        (
+            "{storage: {persist_views: false}, threads: {persist: 1}}",
+            "threads.persist: needs `storage.persist_views: true`",
+        ),
+        (
+            "query: {result_cache: false, result_cache_max_bytes: 1}",
+            "query.result_cache_max_bytes: needs `query.result_cache: true`",
+        ),
+        (
             "precompute: {mode: window, max_memory_bytes: 1}",
             "precompute.max_memory_bytes: needs `precompute.mode: push`",
         ),

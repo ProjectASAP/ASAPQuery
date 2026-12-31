@@ -25,8 +25,9 @@ pub struct PlanArgs {
     /// you know about the data.
     #[arg(long, required_unless_present = "from_plan", help_heading = "Inputs")]
     pub workload: Option<PathBuf>,
-    /// A plan file that `asapdb plan --out` wrote. `plan` then does not plan
-    /// again. It only writes the part of this plan that the collector computes.
+    /// Do not plan anything. Instead, read this plan file, which `asapdb plan
+    /// --out` wrote, and write only the part of the plan that the collector
+    /// computes.
     #[arg(
         long,
         requires = "collector_capabilities",
@@ -59,13 +60,15 @@ pub struct PlanArgs {
     pub otlp_promote_resource_attributes: Vec<String>,
     #[command(flatten)]
     pub settings: SettingsArgs,
-    /// A file that says what the planner may use, such as raw samples or some
-    /// kinds of sketches, which are small summaries that give approximate
-    /// answers (the setting `planning.deployment_capabilities`).
+    /// Limit what the planner may choose. This file says whether it may use raw
+    /// samples, and which kinds of sketches, which are small summaries that
+    /// give approximate answers (the setting
+    /// `planning.deployment_capabilities`).
     #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub deployment_capabilities: Option<PathBuf>,
-    /// A file with the prices of CPU work, memory and disk, by which the
-    /// planner compares plans (the setting `planning.cost_inputs`).
+    /// A file with the numbers by which the planner compares plans: the price
+    /// of CPU work, memory and disk, the speed of the machine, and the measured
+    /// time of each operation (the setting `planning.cost_inputs`).
     #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub cost_inputs: Option<PathBuf>,
     /// Take the cheapest plan, even if it is not proven to meet the accuracy

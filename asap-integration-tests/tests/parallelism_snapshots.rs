@@ -351,7 +351,7 @@ fn installed(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: 
 
     writeln!(
         out,
-        "query: workers {}, data parallelism by time: {} range steps in flight",
+        "query: workers {}, data parallelism by time: {} range steps at the same time",
         handle.query_workers(),
         handle.range_steps_in_flight()
     )
@@ -607,7 +607,7 @@ fn planned(plan: &InstallablePlan, collector_views: &BTreeSet<usize>, config: Co
     let query = &parallelism.query;
     writeln!(
         out,
-        "query: workers {}, data parallelism by time: {} range steps in flight",
+        "query: workers {}, data parallelism by time: {} range steps at the same time",
         query.workers, query.range_steps_in_flight
     )
     .unwrap();

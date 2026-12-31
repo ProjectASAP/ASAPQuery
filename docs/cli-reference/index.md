@@ -13,8 +13,9 @@ Every command and flag of `asapdb`.
 
 The settings of a server are in the
 [configuration file reference](configuration.md). The
-[glossary](../user-guide/concepts/glossary.md) explains terms such as view,
-window, series, watermark and collector.
+[glossary](../user-guide/concepts/glossary.md) explains the terms used below: view,
+window, series, watermark, collector, raw samples, accuracy target and existing
+database.
 
 Every input has a named flag; no command takes a positional argument. A
 command exits with code 0 when it succeeds, 1 when it fails and 2 on a
@@ -57,7 +58,7 @@ asapdb serve --plan plan.json --config asapdb.yaml --set threads.ingest=8
 |---|---|---|
 | `--workload <WORKLOAD>` |  | The workload file (JSON): the queries that AsapDB must answer, and what you know about the data |
 | `--plan <PLAN>` |  | A plan file that `asapdb plan --out` wrote. `serve` uses it as it is and does not plan |
-| `--collector-views <COLLECTOR_VIEWS>` |  | The file that `asapdb plan --collector-views` wrote. It says which views of the plan the collector computes and sends over OTLP, so the server needs an `otlp` data source. The server computes all other views itself: send it the samples of the metrics that are `true` under `backend_reads_raw` in the file. The file fits one plan. With `--workload`, the server stops if it makes a different plan |
+| `--collector-views <COLLECTOR_VIEWS>` |  | The file that `asapdb plan --collector-views` wrote. It says which views of the plan the collector computes and sends over OTLP, so the server needs an `otlp` data source. The server computes all other views itself and needs samples for them: send it those of each metric for which the file says `true` under `backend_reads_raw`. The file fits only the plan it was written for. With `--plan`, `serve` and `check` compare it with that plan. With `--workload`, only `serve` can compare it, once it has planned, and it stops if the plan is another one |
 
 ### Settings
 
@@ -95,7 +96,7 @@ asapdb check --workload workload.json --config asapdb.yaml
 |---|---|---|
 | `--workload <WORKLOAD>` |  | The workload file (JSON): the queries that AsapDB must answer, and what you know about the data |
 | `--plan <PLAN>` |  | A plan file that `asapdb plan --out` wrote. `serve` uses it as it is and does not plan |
-| `--collector-views <COLLECTOR_VIEWS>` |  | The file that `asapdb plan --collector-views` wrote. It says which views of the plan the collector computes and sends over OTLP, so the server needs an `otlp` data source. The server computes all other views itself: send it the samples of the metrics that are `true` under `backend_reads_raw` in the file. The file fits one plan. With `--workload`, the server stops if it makes a different plan |
+| `--collector-views <COLLECTOR_VIEWS>` |  | The file that `asapdb plan --collector-views` wrote. It says which views of the plan the collector computes and sends over OTLP, so the server needs an `otlp` data source. The server computes all other views itself and needs samples for them: send it those of each metric for which the file says `true` under `backend_reads_raw`. The file fits only the plan it was written for. With `--plan`, `serve` and `check` compare it with that plan. With `--workload`, only `serve` can compare it, once it has planned, and it stops if the plan is another one |
 
 ### Settings
 
@@ -127,7 +128,8 @@ workload's requirements.
 
 With `--collector-capabilities`, it also writes which views of the plan the
 collector computes, for `asapdb serve --collector-views` and for the collector.
-`--from-plan` does only that, for a plan saved earlier.
+With `--from-plan`, nothing is planned: the command only writes that file, for a
+plan saved earlier.
 
 ```sh
 # Print the summary only.
@@ -148,7 +150,7 @@ asapdb plan --from-plan plan.json \
 | Flag | Default | Description |
 |---|---|---|
 | `--workload <WORKLOAD>` |  | The workload file (JSON): the queries that AsapDB must answer, and what you know about the data |
-| `--from-plan <FROM_PLAN>` |  | A plan file that `asapdb plan --out` wrote. `plan` then does not plan again. It only writes the part of this plan that the collector computes |
+| `--from-plan <FROM_PLAN>` |  | Do not plan anything. Instead, read this plan file, which `asapdb plan --out` wrote, and write only the part of the plan that the collector computes |
 
 ### Collector
 
@@ -164,8 +166,8 @@ asapdb plan --from-plan plan.json \
 |---|---|---|
 | `--config <CONFIG>` |  | The configuration file (YAML). A setting that the file leaves out takes its default |
 | `--set <KEY=VALUE>` |  | Set one setting. This overrides the configuration file. The name is the one in the file, for example `threads.ingest=8`, and the value is read as YAML. The name can also be a whole group, such as `existing_database`: the value then replaces the group, and settings that it leaves out take their defaults. You can give this flag several times |
-| `--deployment-capabilities <FILE>` |  | A file that says what the planner may use, such as raw samples or some kinds of sketches, which are small summaries that give approximate answers (the setting `planning.deployment_capabilities`) |
-| `--cost-inputs <FILE>` |  | A file with the prices of CPU work, memory and disk, by which the planner compares plans (the setting `planning.cost_inputs`) |
+| `--deployment-capabilities <FILE>` |  | Limit what the planner may choose. This file says whether it may use raw samples, and which kinds of sketches, which are small summaries that give approximate answers (the setting `planning.deployment_capabilities`) |
+| `--cost-inputs <FILE>` |  | A file with the numbers by which the planner compares plans: the price of CPU work, memory and disk, the speed of the machine, and the measured time of each operation (the setting `planning.cost_inputs`) |
 | `--ignore-accuracy-guarantees` | off | Take the cheapest plan, even if it is not proven to meet the accuracy targets (the setting `planning.ignore_accuracy_guarantees`) |
 | `--sql-tables <FILE>` |  | A file with the tables that the SQL queries read. A workload with SQL queries needs it (the setting `planning.sql_tables`) |
 
@@ -186,7 +188,9 @@ asapdb explain --plan <PLAN> [OPTIONS]
 
 Shows which threads run each part of a saved plan, and when. AsapDB splits a
 plan into tasks. Several tasks can run at the same time, and one task can be
-split into copies that each work on a part of the data.
+split into copies that each work on a part of the data. Use it before you change
+the `threads` settings or choose a machine: it shows what can run at the same time
+and what has to wait.
 
 The HTML page opens without a network. Its Timeline tab shows what each thread
 does while a few windows pass, where a thread waits for another, and which views
@@ -261,7 +265,7 @@ asapdb status --server http://10.0.0.5:8088 --timeout 5
 | Flag | Default | Description |
 |---|---|---|
 | `--server <SERVER>` | `http://localhost:8088` | The URL of the server |
-| `--timeout <TIMEOUT>` | `30` | How long, in seconds, one request to the server may take. Of these, connecting may take 5 |
+| `--timeout <TIMEOUT>` | `30` | How long, in seconds, one request to the server may take. Connecting may take at most 5 of them |
 
 <!-- generated:end -->
 
@@ -274,8 +278,9 @@ asapdb query --query-string <QUERY> [--time <T> | --start <S> --end <E> --step <
 Sends one query to a running server and prints its answer. PromQL goes to
 `/api/v1/query` (an instant query, at `--time`) or `/api/v1/query_range`
 (a range query); SQL goes to `/clickhouse/query`. The answer prints as a
-table, a column per label then `time` and `value` (`(no series)` when
-there is none), or with `--format json` as the server's response body.
+table: for PromQL, one column per label, then `time` and `value` (`(no series)`
+when there is none); for SQL, the columns of the query, without their names.
+`--format json` prints the body of the server's response instead.
 Who answered goes to standard error: the plan, the existing
 database, or nobody when the server refused the query. It exits with code 1,
 and the server's reason, when the query fails.
@@ -303,14 +308,14 @@ asapdb query --language sql --query-string "SELECT job, SUM(value) FROM data WHE
 
 | Flag | Default | Description |
 |---|---|---|
-| `--format <table\|json>` | `table` | How to print the answer. Values: `table`: A table with one column per label, then `time` and `value`. A SQL answer is printed as the server sent it; `json`: The body of the server's response, unchanged. For SQL, this is text with tabs between the columns. |
+| `--format <table\|json>` | `table` | How to print the answer. Values: `table`: A table. For PromQL, it has one column per label, then `time` and `value`. For SQL, it has the columns of the query, without their names; `json`: The body of the server's response, unchanged. For SQL, this is not JSON but text with tabs between the columns. |
 
 ### Server
 
 | Flag | Default | Description |
 |---|---|---|
 | `--server <SERVER>` | `http://localhost:8088` | The URL of the server |
-| `--timeout <TIMEOUT>` | `30` | How long, in seconds, one request to the server may take. Of these, connecting may take 5 |
+| `--timeout <TIMEOUT>` | `30` | How long, in seconds, one request to the server may take. Connecting may take at most 5 of them |
 
 <!-- generated:end -->
 

@@ -49,10 +49,12 @@ pub struct ServerArgs {
     pub plan: Option<PathBuf>,
     /// The file that `asapdb plan --collector-views` wrote. It says which views
     /// of the plan the collector computes and sends over OTLP, so the server
-    /// needs an `otlp` data source. The server computes all other views itself:
-    /// send it the samples of the metrics that are `true` under
-    /// `backend_reads_raw` in the file. The file fits one plan. With
-    /// `--workload`, the server stops if it makes a different plan.
+    /// needs an `otlp` data source. The server computes all other views itself
+    /// and needs samples for them: send it those of each metric for which the
+    /// file says `true` under `backend_reads_raw`. The file fits only the plan
+    /// it was written for. With `--plan`, `serve` and `check` compare it with
+    /// that plan. With `--workload`, only `serve` can compare it, once it has
+    /// planned, and it stops if the plan is another one.
     #[arg(long, help_heading = "Input")]
     pub collector_views: Option<PathBuf>,
     #[command(flatten)]

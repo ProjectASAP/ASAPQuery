@@ -418,7 +418,8 @@ The server saves the plan it makes in `data_dir`. A restart reuses the saved
 plan if the workload, the `planning` settings, `query.result_cache` and the AsapDB
 version, including its git commit, are unchanged. `query.result_cache` counts
 because the planner keeps less history when final answers are cached. Otherwise,
-the server plans again. Reuse matters because the server
+the server plans again. A build with uncommitted changes always plans again: its
+version does not say which code it contains. Reuse matters because the server
 discards its stored views when the plan changes.
 
 The server opens its port before it plans. Until the plan is ready, `status`

@@ -127,7 +127,7 @@ pub struct PlanningSettings {
     /// planner may use all that this server can do. Set it to rule something
     /// out; the plan can then cost more.
     pub deployment_capabilities: Option<PathBuf>,
-    /// A JSON file with the prices by which the planner compares plans: the
+    /// A JSON file with the numbers by which the planner compares plans: the
     /// price of CPU work, memory and disk, the speed of the machine, and the
     /// measured time of each operation. Without a file, or for a field that the
     /// file leaves out, the planner uses built-in values. Set it when you know
@@ -165,10 +165,14 @@ impl Default for ListenSettings {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DataSource {
-    /// Prometheus sends its samples to `POST /api/v1/write` (Remote Write).
+    /// Prometheus, or another sender of Prometheus Remote Write 1.0, sends its
+    /// samples to `POST /api/v1/write`.
     PrometheusRemoteWrite {},
-    /// VictoriaMetrics sends its samples to `POST /api/v1/import` (its own
-    /// Remote Write).
+    /// vmagent sends its samples to `POST /api/v1/import` in VictoriaMetrics'
+    /// own Remote Write protocol: the message of Prometheus Remote Write 1.0,
+    /// compressed with zstd. Start vmagent with
+    /// `-remoteWrite.url=http://<server>:8088/api/v1/import` and
+    /// `-remoteWrite.forceVMProto=true`.
     #[serde(rename = "victoriametrics_remote_write")]
     VictoriaMetricsRemoteWrite {},
     /// OpenTelemetry senders send their metrics to `POST /v1/metrics` (OTLP
@@ -252,12 +256,12 @@ pub struct FileSource {
     /// between one row and the next, in milliseconds.
     #[serde(default)]
     pub time_between_rows_ms: Option<i64>,
-    /// After the last window's end, AsapDB normally waits for late samples
-    /// before it computes the window. With `true`, AsapDB does not wait: once
-    /// it has read the file, it computes every window up to the newest sample
-    /// in it. Set it when the file holds all the data. It needs the file to be
-    /// the only data source, because samples of other sources would then count
-    /// as late.
+    /// After the end of a window, AsapDB normally waits for late samples before
+    /// it computes the window. With `true`, AsapDB does not wait at the end of
+    /// the file: once it has read the last row, it computes every window up to
+    /// the newest sample in the file. Set it when the file holds all the data.
+    /// It needs the file to be the only data source, because samples of other
+    /// sources would then count as late.
     #[serde(default)]
     pub close_windows_at_end: bool,
 }
@@ -352,11 +356,16 @@ pub struct ExistingDatabase {
     /// database already receives the samples. `asapdb`: to AsapDB, which also
     /// writes them to the existing database. Choose this when your senders can
     /// send to one address only. It needs the type `victoriametrics`, and
-    /// `prometheus_remote_write` as the only data source.
+    /// `prometheus_remote_write` as the only data source: AsapDB passes each
+    /// write on unchanged, as Prometheus Remote Write to `/api/v1/write`, and
+    /// VictoriaMetrics is the only database for which it supports that.
     #[cfg_attr(test, schemars(required))]
     pub ingest_through: Option<IngestThrough>,
-    /// How long, in seconds, a request that AsapDB passes on to the existing
-    /// database may take. After that, the request fails, normally with 502.
+    /// How long, in seconds, AsapDB waits for the existing database when it
+    /// passes a request on: until the response begins, and then for each next
+    /// part of it. The time that the client takes to send its request or to
+    /// read the response does not count. When the database takes longer, the
+    /// client gets 502, or a response that breaks off if it had already begun.
     /// Raise it when slow queries fail with 502; a client then waits longer
     /// when the database hangs.
     #[serde(default = "default_existing_database_timeout_seconds")]
@@ -560,8 +569,9 @@ pub struct IngestSettings {
     /// answer queries for it. If your senders send every sample from a known
     /// time on, set this to that time (Unix time in milliseconds), and AsapDB
     /// computes the window that contains it too. If samples after that time are
-    /// missing, the first answers are wrong, and nothing tells you. A server
-    /// that finds stored views when it starts ignores this setting. With
+    /// missing, the first answers are wrong, and nothing tells you. Keep the
+    /// same value at every start: when you add, change or remove this setting
+    /// later, AsapDB stops using the views that it has stored. With
     /// `persist_views: false`, remove it before a restart
     /// ([example](../user-guide/operate/configuration.md#the-first-window)).
     pub data_start_time_ms: Option<i64>,
@@ -616,9 +626,10 @@ pub struct StorageSettings {
     pub extra_retention_ms: u64,
     /// AsapDB writes new views to files. At this interval, in milliseconds, it
     /// makes sure that they have reached the disk. A power failure can lose the
-    /// views written since the last time. 0: after every window. Raise it when
-    /// this slows down a busy disk; a power failure can then lose more.
-    pub view_sync_interval_ms: u64,
+    /// views written since the last time. 0: after every window. Default: 5000.
+    /// Raise it when this slows down a busy disk; a power failure can then lose
+    /// more. Only with `persist_views: true`.
+    pub view_sync_interval_ms: Option<u64>,
     /// AsapDB stores the views on disk and keeps copies in memory, so that
     /// queries are faster. This setting limits the memory that the copies take.
     /// 0: every query reads from disk. Default: AsapDB works out a limit from
@@ -629,12 +640,13 @@ pub struct StorageSettings {
     pub view_cache_max_bytes: Option<u64>,
     /// AsapDB stores the views on disk. When a query reads the view of a
     /// window, a copy stays in memory, so that the next read is faster. This
-    /// setting says how long, in milliseconds, a copy that no query reads stays
-    /// in memory. If you do not set it, that is 1 minute, or twice the interval
-    /// of a query that repeats regularly, at most 30 minutes. If you set it,
-    /// your value applies to every copy. 0: no time limit. Raise it when a
-    /// query that is asked only now and then is slow each time; more memory is
-    /// then used
+    /// setting says how long, in milliseconds, the copy stays after it was last
+    /// read; every read starts the time again. Then only the copy in memory
+    /// goes away: the stored view stays on disk. If you do not set it, the time
+    /// is 1 minute, or twice the interval of a query that repeats regularly, at
+    /// most 30 minutes. If you set it, your value applies to every copy. 0: no
+    /// time limit. Raise it when a query that is asked only now and then is
+    /// slow each time; more memory is then used
     /// ([example](../user-guide/operate/configuration.md#how-long-views-stay-in-memory)).
     /// Only with `persist_views: true`.
     pub view_cache_retention_period_ms: Option<u64>,
@@ -649,12 +661,11 @@ impl StorageSettings {
 
 impl Default for StorageSettings {
     fn default() -> Self {
-        let engine = EngineOptions::default();
         Self {
             data_dir: None,
             persist_views: true,
             extra_retention_ms: IngestionOptions::default().view_retention_margin_ms,
-            view_sync_interval_ms: engine.view_sync_interval_ms,
+            view_sync_interval_ms: None,
             view_cache_max_bytes: None,
             view_cache_retention_period_ms: None,
         }
@@ -676,9 +687,10 @@ pub struct QuerySettings {
     pub result_cache: bool,
     /// The most memory that the answers kept by `result_cache` may take. At the
     /// limit, AsapDB drops the answers that were not used for the longest time.
-    /// Lower it when the machine runs out of memory; AsapDB then computes more
-    /// repeated queries again.
-    pub result_cache_max_bytes: usize,
+    /// Default: 268435456 (256 MiB). Lower it when the machine runs out of
+    /// memory; AsapDB then computes more repeated queries again. Only with
+    /// `result_cache: true`.
+    pub result_cache_max_bytes: Option<usize>,
     /// Several planned queries can need the same intermediate result. AsapDB
     /// then computes it once and keeps it in memory for the others. This
     /// setting limits the memory that these results take. At the limit, AsapDB
@@ -692,7 +704,7 @@ impl Default for QuerySettings {
         let engine = EngineOptions::default();
         Self {
             result_cache: engine.result_cache,
-            result_cache_max_bytes: engine.result_cache_max_bytes,
+            result_cache_max_bytes: None,
             shared_results_max_bytes: engine.query_time_results_max_bytes,
         }
     }
@@ -751,7 +763,8 @@ pub struct ThreadSettings {
     /// The threads that write views to disk. Default: a quarter of the cores,
     /// at least 1 and at most 4. Raise it when the metric
     /// `asap_persist_backlog_windows` keeps growing while the disk is not busy;
-    /// more CPU then goes to writing files.
+    /// more CPU then goes to writing files. Only with `storage.persist_views:
+    /// true`.
     pub persist: Option<u32>,
 }
 
@@ -760,10 +773,14 @@ pub struct ThreadSettings {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct LimitSettings {
-    /// The most memory that one query, or the computation of one window, may
-    /// use. One that needs more fails. Raise it when a query or a window fails
-    /// because of this limit. Up to `threads.query` queries run at the same
-    /// time, and each may use this much.
+    /// The most memory that one computation may use: that of one query (for a
+    /// range query, of each of its points in time), or that of one window. One
+    /// that needs more fails. The limit is for each of them, not for all
+    /// together: up to `threads.query` queries, and several windows, are
+    /// computed at the same time, so they can take several times this value.
+    /// `precompute.max_memory_bytes` is different: it limits the memory of all
+    /// windows whose views AsapDB builds while samples arrive, together. Raise
+    /// it when a query or a window fails because of this limit.
     pub max_memory_bytes_per_run: usize,
 }
 
@@ -959,8 +976,14 @@ impl Settings {
             run_memory_limit_bytes: self.limits.max_memory_bytes_per_run,
             query_time_results_max_bytes: self.query.shared_results_max_bytes,
             result_cache: self.query.result_cache,
-            result_cache_max_bytes: self.query.result_cache_max_bytes,
-            view_sync_interval_ms: self.storage.view_sync_interval_ms,
+            result_cache_max_bytes: self
+                .query
+                .result_cache_max_bytes
+                .unwrap_or(defaults.result_cache_max_bytes),
+            view_sync_interval_ms: self
+                .storage
+                .view_sync_interval_ms
+                .unwrap_or(defaults.view_sync_interval_ms),
             view_cache_max_bytes: self.storage.view_cache_max_bytes,
             view_cache_retention_period_ms: self.storage.view_cache_retention_period_ms,
             precompute_mode: self.precompute.mode,
@@ -1014,26 +1037,44 @@ impl Settings {
             self.ingest.max_queued_windows > 0,
             "ingest.max_queued_windows: needs at least 1"
         );
-        for (key, is_set, needed) in [
+        let (storage, query, precompute) = (&self.storage, &self.query, &self.precompute);
+        let persists = (
+            storage.persist_views,
+            "`storage.persist_views: true`; without it, every view stays in memory",
+        );
+        // A setting that has no effect without another one.
+        for (key, is_set, (has_effect, needed)) in [
+            (
+                "storage.view_sync_interval_ms",
+                storage.view_sync_interval_ms.is_some(),
+                persists,
+            ),
             (
                 "storage.view_cache_max_bytes",
-                self.storage.view_cache_max_bytes.is_some() && !self.storage.persist_views,
-                "`storage.persist_views: true`; without it, every view stays in memory",
+                storage.view_cache_max_bytes.is_some(),
+                persists,
             ),
             (
                 "storage.view_cache_retention_period_ms",
-                self.storage.view_cache_retention_period_ms.is_some()
-                    && !self.storage.persist_views,
-                "`storage.persist_views: true`; without it, every view stays in memory",
+                storage.view_cache_retention_period_ms.is_some(),
+                persists,
+            ),
+            ("threads.persist", self.threads.persist.is_some(), persists),
+            (
+                "query.result_cache_max_bytes",
+                query.result_cache_max_bytes.is_some(),
+                (query.result_cache, "`query.result_cache: true`"),
             ),
             (
                 "precompute.max_memory_bytes",
-                self.precompute.max_memory_bytes.is_some()
-                    && self.precompute.mode == PrecomputeMode::Window,
-                "`precompute.mode: push`",
+                precompute.max_memory_bytes.is_some(),
+                (
+                    precompute.mode == PrecomputeMode::Push,
+                    "`precompute.mode: push`",
+                ),
             ),
         ] {
-            anyhow::ensure!(!is_set, "{key}: needs {needed}");
+            anyhow::ensure!(!is_set || has_effect, "{key}: needs {needed}");
         }
         listen_address("listen.http", &self.listen.http)?;
         if let Some(address) = self.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {

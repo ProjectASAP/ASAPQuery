@@ -215,12 +215,12 @@ async fn serve(
         }
     };
     if all_written {
-        tracing::info!("shutdown: every refreshed window is written and synced");
+        tracing::info!("shutdown: every computed window is on disk");
     } else {
         tracing::error!(
             persist_backlog_windows = state.engine.persist_backlog_windows(),
             timeout_seconds = settings.shutdown_timeout_seconds,
-            "shutdown: the refreshed windows were not all written and synced; the ones left are lost"
+            "shutdown: not every computed window reached the disk in time; the ones left are lost"
         );
     }
     if let Err(lost) = delivered {

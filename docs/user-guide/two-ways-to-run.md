@@ -9,7 +9,7 @@ One setting, `existing_database`, chooses between them.
 | `existing_database` | left out (the default) | names your database |
 | The workload's queries | Answered by AsapDB | Answered by AsapDB |
 | Other queries | Refused with the reason | Answered by the existing database |
-| Raw samples | AsapDB keeps only those its plan needs | The existing database keeps all of them |
+| [Raw samples](concepts/glossary.md) | AsapDB keeps only those its plan needs | The existing database keeps all of them |
 
 ## Standalone
 
@@ -22,8 +22,8 @@ not cover gets an error that says why. No configuration is needed.
 
 ## Drop-in
 
-AsapDB answers your workload and sends every other query to the existing
-database (Prometheus, VictoriaMetrics or ClickHouse). `ingest_through` says
+AsapDB answers your workload and sends every other query to the [existing
+database](concepts/glossary.md) (Prometheus, VictoriaMetrics or ClickHouse). `ingest_through` says
 which of the two your data sources send samples to. AsapDB cannot detect that,
 so the setting has no default.
 
@@ -70,7 +70,9 @@ existing_database:
 ```
 
 This works with `type: victoriametrics` and with `prometheus_remote_write` as
-the only data source. `asapdb check` refuses any other combination.
+the only data source. AsapDB passes each write on unchanged, as Prometheus
+Remote Write to `/api/v1/write` of the database, and VictoriaMetrics is the only
+database for which it supports that. `asapdb check` refuses any other combination.
 
 Samples wait in memory until the database has taken them. When more than
 `write_queue_max_bytes` wait, AsapDB answers 503 and the sender retries.

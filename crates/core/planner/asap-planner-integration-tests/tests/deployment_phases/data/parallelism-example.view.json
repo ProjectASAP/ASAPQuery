@@ -1879,7 +1879,7 @@
         "last_lane": 10,
         "track": 0,
         "start": 426,
-        "split": "split by time: step k computes t = start + k·1m, ≤16 in flight",
+        "split": "split by time: step k computes t = start + k·1m, ≤16 at the same time",
         "merge": "steps assembled into the range result of q1"
       },
       {
@@ -1888,7 +1888,7 @@
         "last_lane": 10,
         "track": 0,
         "start": 498,
-        "split": "split by time: step k computes t = start + k·1m, ≤16 in flight",
+        "split": "split by time: step k computes t = start + k·1m, ≤16 at the same time",
         "merge": "steps assembled into the range result of q1"
       }
     ],
@@ -2012,10 +2012,10 @@
         "until": 570,
         "anchor": "end",
         "texts": [
-          "range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight",
-          "range [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight",
-          "32 steps of 1m, ≤16 in flight",
-          "≤16 in flight"
+          "range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 at the same time",
+          "range [start, start + 31·1m], step 1m → 32 steps, ≤16 at the same time",
+          "32 steps of 1m, ≤16 at the same time",
+          "≤16 at the same time"
         ]
       },
       {
