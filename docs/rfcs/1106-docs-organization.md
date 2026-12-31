@@ -4,21 +4,17 @@ area: docs
 tracking_issue: 1107
 ---
 
-# Organizing the docs
+# RFC 1106: Organizing docs
 
-Audience: everyone who writes, reviews or looks for docs in this repository.
+Audience: anyone who writes, reviews or looks for docs in this repository.
 
-This RFC says where each kind of doc lives, how a design is proposed and
-recorded, and which docs a code change must update. The discussion was in
-[#1052](https://github.com/ProjectASAP/AsapDB/issues/1052). You do
-not need to read it to follow this document.
+This RFC describes the organization of documentation in the repo, and how docs are added or updated. Part of this was discussed in [#1052](https://github.com/ProjectASAP/AsapDB/issues/1052), but you do not need to read it to follow this document.
 
 ## Problem
 
 In December 2026, `docs/` already had separate folders for users and
-developers. The design docs were the problem. `docs/design/` held 58 of the
-130 docs and about 80% of the words, and a reader could not tell which of them
-to trust:
+developers. The design docs in `docs/design/` had 58 of the
+130 docs, and many were stale.
 
 - **Status was missing or unclear.** About 20 docs had no status, and the
   others described it in free text.
@@ -36,19 +32,20 @@ to trust:
 ## Goals
 
 - A reader can tell from a doc's location whether it describes the system today
-  or a decision made at some point.
+  or a decision made at some earlier point.
 - An author knows where a new doc goes, and which docs a code change affects.
 - The process adds little work to a normal PR.
 
-Non-goals: rewriting the user docs, and choosing how the docs site looks.
+## Proposal
 
-## Design
+We define two kinds of documents. (1) A Request For ~Comment~ Change (RFC) describes a substantial addition or update to the design of the AsapDB system. An RFC reflects a design decision that was made at some point in time (and may not be accurate in the current state of the code). Tracking design changes as RFCs helps us keep track of how the design of AsapDB has evolved.
+(2) The second kind of document (ideally) reflects the current state of the code. This includes guides for users, developers, and researchers. User guides are used by those who want to use AsapDB as it is. Developer guides are for those who want to contribute to AsapDB by adding features, such as new synopses or new database connectors. Architecture guides describe the design of AsapDB at a higher-level and are useful for both developers and researchers. (The line between developers and researchers is blurred nowadays.)
 
 ### Folders
 
 ```text
 docs/
-├── README.md           entry point, by audience
+├── README.md           entry point
 ├── user-guide/         using and deploying AsapDB
 │   ├── getting-started/
 │   ├── concepts/
@@ -56,13 +53,15 @@ docs/
 │   ├── connectors/
 │   ├── operate/        deployment, configuration, monitoring
 │   └── troubleshooting/
-├── library-guide/      embedding the planner as a library
-├── reference/          what is supported, exactly
+│   └── examples/       simple examples to help users
+├── library-guide/      using AsapDB in an external application
+│   ├── getting-started/
+│   └── examples/       simple examples to help library users
+├── reference/          what is supported
 │   ├── cli/
 │   ├── api/
 │   ├── configuration/
 │   └── workload/       workload, plan and deployment-capabilities files
-├── examples/           sample workload files that the docs and tests load
 ├── developer-guide/    building, testing and changing the code
 │   ├── planner/
 │   ├── howtos/
@@ -76,30 +75,26 @@ docs/
 │   ├── cost-model.md
 │   ├── planner-runtime-contract.md
 │   └── data-plane.md
-└── rfcs/               proposals and decision history
-    ├── README.md       index by status, generated
+└── rfcs/               history of design decisions and proposals
+    ├── README.md       index by status (generated automatically)
     ├── template.md
     └── 1042-command-line.md
 ```
 
 | Folder | Main readers | Question it answers | Must match |
 |---|---|---|---|
-| `user-guide/` | Users and operators | How do I use AsapDB for a given workload? | Current release |
-| `library-guide/` | Application developers | How do I embed AsapDB inside my application? | Current release |
-| `reference/` | Users and integrators | What API/CLI/configurations are supported? | Current release |
-| `examples/` | Users and developers | Example usecases for AsapDB | Tested examples |
-| `developer-guide/` | Contributors | How do I change and test AsapDB? | Current code |
-| `architecture/` | Contributors, researchers, architects | How does AsapDB work, and why? | Current architecture |
-| `rfcs/` | Contributors and maintainers | What was proposed or decided, and why? | Nothing: it is history |
+| `user-guide/` | Users | How do I use AsapDB for a given workload? | Current release |
+| `library-guide/` | Users | How do I embed AsapDB inside my application? | Current release |
+| `reference/` | Users and developers | What API/CLI/configurations are supported? | Current release |
+| `developer-guide/` | Developers | How do I change and test AsapDB? | Current code |
+| `architecture/` | Developers and researchers | How does AsapDB work, and why? | Current architecture |
+| `rfcs/` | Developers and researchers | What was proposed or decided, and why? | Nothing: it is history |
 
 The main distinction is between the last row and the others. **A doc outside
 `rfcs/` is true today, and we keep it true. A doc in `rfcs/` records a decision,
 and it may differ from today's code.**
 
-`architecture/` explains ideas such as the planning stages, the accuracy model
-and the cost model. Details of crates, types and functions go in
-`developer-guide/`. Keep `architecture/` short, because every doc in it has to be
-maintained.
+`architecture/` explains the architecture and design of the system. This includes the design of the planning algorithm, how plans are represented and stored, how plans are executed, etc. Details of crates, types and functions go in `developer-guide/`.
 
 ### RFCs
 
