@@ -128,7 +128,7 @@ Remote Write ─► HTTP threads: decode, intern series
                 windows over the union of the shards' raw data
                      ▼
                 precompute task pool: one ingestion run per closed refresh
-                window over the panes it covers, on --precompute-threads
+                window over the panes it covers, on threads.precompute
                 workers; the committer stores each group's windows in
                 window order and publishes a new snapshot of the
                 ingestion-time views (Arc swap)
@@ -385,12 +385,12 @@ and is not kept. A run holds the results it reads, so dropping one cannot
 fail a run. A result is kept only for a time T the watermark has passed,
 whose inputs are complete; at a later T (for example a client's
 far-future `time=`) each run computes the node itself. Results are dropped
-once T is more than `query.query_time_results_retention_ms` (default 60 s)
+once T is more than 60 s (`QUERY_TIME_RESULTS_RETENTION_MS`)
 behind the watermark, or, oldest first, while more than
 `query.query_time_results_max_bytes` (default 1 GiB) are held; an entry being
 computed is never dropped. Install fails if
 the plan and the runtime disagree: any other node (for example a computed
-`None` node) that several queries' runs would compute. `query.shared_results: false`
+`None` node) that several queries' runs would compute. `EngineOptions::share_one_evaluation_results: false`
 computes the node in every query's run instead, for comparison. Stage 3
 charges a `OneEvaluation` node once per evaluation; this is what makes the
 runtime match it.
@@ -691,7 +691,7 @@ metric, a sample every 15 s, four panels each a 1 h range at 15 s steps,
 Views are written to `storage.data_dir` (default `asapdb-data`, the views in `views/`;
 `storage.persist_views: false` keeps views in memory only), per refresh group and
 per retention of its views, as a directory `group-<index>/retention-<ms>/`
-of time segments (`<first window end ms>.seg`, `storage.view_segment_ms` of
+of time segments (`<first window end ms>.seg`, `EngineOptions::view_segment_ms` of
 windows each). A segment starts with a header naming the plan (a hash of
 the plan file), the group, the format version and the executor's state
 format, then holds one record per
@@ -776,7 +776,7 @@ deleted once every window in it is past its views' retention.
     `raw_read_rows_in_time_range_total` (rows of the reads' time ranges)
     and `raw_read_rows_returned_total` (rows returned after the store kept
     only the series the `Scan`'s label predicates select;
-    `storage.label_pushdown: false` returns every row).
+    `EngineOptions::label_pushdown: false` returns every row).
   - Query-time results: `asap_query_time_results`,
     `asap_query_time_result_computes_total` (misses),
     `asap_query_time_result_hits_total`.

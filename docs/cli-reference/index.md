@@ -63,14 +63,6 @@ asapdb serve --plan plan.json --config asapdb.yaml --set threads.ingest=8
 | `--listen <ADDRESS>` |  | The address of every HTTP route (`listen.http`) |
 | `--data-dir <DIRECTORY>` |  | The directory the server keeps its files in (`storage.data_dir`) |
 
-### Raw store
-
-| Flag | Default | Description |
-|---|---|---|
-| `--raw-store-url <RAW_STORE_URL>` |  | Forward mode: also deliver every accepted Remote Write request to this raw store (a VictoriaMetrics single-node base URL), which answers every query the plan does not, in place of `query_fallback`, and every other API path. Needs `prometheus_remote_write` to be the only data source |
-| `--raw-forward-queue-bytes <RAW_FORWARD_QUEUE_BYTES>` | `268435456` | Forward mode: bytes of Remote Write bodies queued or in flight to the raw store beyond which writes are refused with 503 |
-| `--raw-forward-concurrency <RAW_FORWARD_CONCURRENCY>` | `4` | Forward mode: Remote Write requests delivered to the raw store at once |
-
 <!-- generated:end -->
 
 ## `asapdb check`
@@ -108,14 +100,6 @@ asapdb check --workload workload.json --config asapdb.yaml
 | `--set <KEY=VALUE>` |  | Set one setting, named as in the configuration file, over the file: `threads.ingest=8`. The value is read as YAML. Repeatable |
 | `--listen <ADDRESS>` |  | The address of every HTTP route (`listen.http`) |
 | `--data-dir <DIRECTORY>` |  | The directory the server keeps its files in (`storage.data_dir`) |
-
-### Raw store
-
-| Flag | Default | Description |
-|---|---|---|
-| `--raw-store-url <RAW_STORE_URL>` |  | Forward mode: also deliver every accepted Remote Write request to this raw store (a VictoriaMetrics single-node base URL), which answers every query the plan does not, in place of `query_fallback`, and every other API path. Needs `prometheus_remote_write` to be the only data source |
-| `--raw-forward-queue-bytes <RAW_FORWARD_QUEUE_BYTES>` | `268435456` | Forward mode: bytes of Remote Write bodies queued or in flight to the raw store beyond which writes are refused with 503 |
-| `--raw-forward-concurrency <RAW_FORWARD_CONCURRENCY>` | `4` | Forward mode: Remote Write requests delivered to the raw store at once |
 
 <!-- generated:end -->
 
@@ -174,7 +158,6 @@ asapdb plan --from-plan plan.json \
 | `--set <KEY=VALUE>` |  | Set one setting, named as in the configuration file, over the file: `threads.ingest=8`. The value is read as YAML. Repeatable |
 | `--deployment-capabilities <FILE>` |  | The deployment capabilities (`planning.deployment_capabilities`) |
 | `--cost-inputs <FILE>` |  | The cost inputs (`planning.cost_inputs`) |
-| `--measured-operation-costs <FILE>` |  | The measured cost of each operation (`planning.measured_operation_costs`) |
 | `--ignore-accuracy-guarantees` | off | Compare plans on cost alone (`planning.ignore_accuracy_guarantees`) |
 | `--sql-tables <FILE>` |  | The tables a SQL workload reads (`planning.sql_tables`) |
 

@@ -22,7 +22,7 @@ protobuf to `POST /api/v1/write`).
 The server accepts data only from the sources its
 [configuration](operate/configuration.md) lists under `data_sources`. By
 default that is Prometheus Remote Write alone. A route of a source that is not
-listed answers 404.
+listed answers 404. List each type at most once.
 
 | `type` | How data arrives |
 |---|---|
@@ -77,9 +77,9 @@ data_sources:
 Each row is one sample of `metric`. Timestamps come from `timestamp_column`
 (CSV: integer milliseconds; JSON: an integer or a `YYYY-MM-DD HH:MM:SS` UTC
 time, in `timestamp_unit`), or, for a CSV without one, from `start_ts_ms` plus
-`ts_step_ms` per row. A row that does not parse stops the server. When the
-file is the only producer, `advance_watermark` closes every window up to the
-file's newest sample once it is read.
+`ts_step_ms` per row. A row that does not parse stops the server. With
+`advance_watermark`, every window up to the file's newest sample closes once it
+is read; this needs the file to be the only data source.
 
 ## What happens to each sample
 

@@ -50,16 +50,12 @@ as `Authorization` and `X-Scope-OrgID`. The response carries
 
 ## Other requests
 
-Grafana also asks for label names, series and metadata. AsapDB sends these read
-requests of the Prometheus API to the existing database:
+Grafana also asks for label names, series and metadata. AsapDB passes on every
+request it does not serve itself to the existing database, whatever its method
+and path. That includes requests that write or delete data, so restrict who can
+reach AsapDB as you do for the database.
 
-- `GET` or `POST`: `/api/v1/series`, `/api/v1/labels`, `/api/v1/query_exemplars`,
-  `/api/v1/format_query`, `/api/v1/parse_query`;
-- `GET`: `/api/v1/label/<name>/values`, `/api/v1/metadata`, `/api/v1/rules`,
-  `/api/v1/alerts`, `/api/v1/targets`, `/api/v1/targets/metadata`,
-  `/api/v1/status/buildinfo`, `/api/v1/status/runtimeinfo`,
-  `/api/v1/status/tsdb`.
+One exception: the path of a data source that `data_sources` does not list, such
+as `/v1/metrics`, answers 404. Its samples would otherwise bypass AsapDB.
 
-Every other path answers 404. In particular, requests that write or delete data,
-such as `/api/v1/admin/tsdb/delete_series`, never reach the existing database.
-Standalone, AsapDB answers 404 to all of these.
+Standalone, AsapDB answers 404 to every request it does not serve.

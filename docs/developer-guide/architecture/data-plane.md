@@ -326,10 +326,9 @@ implementations.
   `/-/ready`;
 - `POST /api/v1/write` (Remote Write), `POST /api/v1/import` (VictoriaMetrics
   Remote Write) and `POST /v1/metrics` (OTLP over HTTP), when `data_sources` lists them;
-- with a `prometheus` or `victoriametrics` existing database: the other read
-  requests of the Prometheus API, proxied to it by an allow-list (`PROXIED_BY_GET`
-  and `PROXIED_BY_GET_OR_POST` in `asap-query-prometheus-http`), so no write or
-  delete request passes;
+- with a `prometheus` or `victoriametrics` existing database: every other path,
+  passed on to it, except the route of a data source that is not listed, which
+  answers 404;
 - always: `GET`/`POST /clickhouse/query` and `GET /clickhouse/ping`.
 
 `/metrics` is rendered by `asap_self_instrumentation::render_metrics` from the

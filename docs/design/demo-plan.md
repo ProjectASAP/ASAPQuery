@@ -365,9 +365,8 @@ is the store for every query the plan does not cover.
 
 - A planned query the plan answers gets `x-asap-execution: plan`.
 - Every other query (unplanned, or a planned query the plan cannot answer) goes
-  to VictoriaMetrics, and so do the other read requests of the Prometheus API:
-  `labels`, `series`, label values and metadata. The VictoriaMetrics UI is opened
-  on VictoriaMetrics itself.
+  to VictoriaMetrics, and so does every other path: `labels`, `series`, label
+  values, metadata and the VictoriaMetrics UI.
 - These forwarded answers get `x-asap-execution: forwarded`. A planned query that
   falls back also carries `x-asap-forward-reason`.
 

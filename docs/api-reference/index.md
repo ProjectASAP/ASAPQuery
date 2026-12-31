@@ -34,11 +34,9 @@ route is served only when `data_sources` lists its source; otherwise it answers
 While the server plans its workload, only `/api/v1/status/asap` answers; every
 other path answers 503.
 
-A data source's route is served only when `data_sources` lists it. With a
-`prometheus` or `victoriametrics` `existing_database`, the other read requests of
-the Prometheus API are sent to it
-([which ones](../user-guide/connectors/prometheus.md#other-requests)). Any other
-path answers 404.
+A data source's route answers 404 unless `data_sources` lists it. With a
+`prometheus` or `victoriametrics` `existing_database`, every request to a path that
+is not in this table is passed on to it; without one, it answers 404.
 
 ### Ingest
 
@@ -181,7 +179,7 @@ served.
 ### Status and measurements
 
 `GET /api/v1/status/asap` returns JSON with `state` (`running`, `planning`, or
-`not_ready` while the server loads its plan and the stored views, and once the
+`not ready` while the server loads its plan and the stored views, and once the
 engine has stopped). A server that has not installed its plan returns nothing
 else. The other fields are `plan_id` (the installed
 plan's id, its DAG's hash), `queries` (the plan's queries, in root order),

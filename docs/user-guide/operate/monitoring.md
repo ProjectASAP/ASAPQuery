@@ -13,7 +13,7 @@ The metrics AsapDB exposes about itself.
   its workload or loads the plan and the stored views, and once its engine's
   threads have exited.
 - `GET /api/v1/status/asap` returns JSON: `state`
-  (`running`, `planning` or `not_ready`) and, once the plan is installed, `plan_id` and `queries` (the
+  (`running`, `planning` or `not ready`) and, once the plan is installed, `plan_id` and `queries` (the
   installed plan's id and queries), `watermark_ms` (ingestion's watermark,
   `null` before it has one), `samples_queued`,
   `precompute_backlog`, `ingestion` (samples accepted, duplicate, dropped
