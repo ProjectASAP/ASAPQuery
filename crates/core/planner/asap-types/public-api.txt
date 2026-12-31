@@ -2127,9 +2127,10 @@ pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::ingestion_refresh_g
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::materialized_views(&self) -> core::result::Result<alloc::vec::Vec<asap_types::plan::materialized_view::MaterializedView>, asap_types::plan::materialized_view::InstallableDagError>
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::refresh_window(&self, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId) -> core::option::Option<asap_types::plan::materialized_view::RefreshWindow>
 impl asap_types::plan::physical_asap_dag::PhysicalASAPDAG
-pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::new(alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode>, alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>, alloc::vec::Vec<(usize, asap_types::ir::scalar::ScalarExpr<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>)>) -> core::result::Result<Self, asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError>
-impl asap_types::plan::physical_asap_dag::PhysicalASAPDAG
+pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::is_empty(&self) -> bool
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::plan_id(&self) -> alloc::string::String
+impl asap_types::plan::physical_asap_dag::PhysicalASAPDAG
+pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::new(alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPDAGNode>, alloc::vec::Vec<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>, alloc::vec::Vec<(usize, asap_types::ir::scalar::ScalarExpr<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>)>) -> core::result::Result<Self, asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError>
 impl asap_types::plan::physical_asap_dag::PhysicalASAPDAG
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::root_nodes_per_query(&self) -> alloc::vec::Vec<asap_types::ir::operator::query::QueryRoot<asap_types::plan::physical_asap_dag::PhysicalASAPNodeId>>
 pub fn asap_types::plan::physical_asap_dag::PhysicalASAPDAG::validate(&self) -> core::result::Result<(), asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError>

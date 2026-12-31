@@ -2,7 +2,7 @@ pub mod asap_data_plane_server
 pub mod asap_data_plane_server::collector_views_file
 pub const asap_data_plane_server::collector_views_file::PREVIOUS_FILE_NAME: &str
 pub fn asap_data_plane_server::collector_views_file::otlp_label_options(asap_ingest_otlp::LabelOptions, &asap_collector_contract::views_file::CollectorViewsFile) -> core::result::Result<asap_ingest_otlp::LabelOptions, alloc::string::String>
-pub fn asap_data_plane_server::collector_views_file::start_then_save<T>(&std::path::Path, &asap_collector_contract::views_file::CollectorViewsFile, impl core::ops::function::FnOnce(alloc::vec::Vec<asap_collector_contract::view_match::ViewMatchKey>) -> anyhow::Result<T>) -> anyhow::Result<T>
+pub fn asap_data_plane_server::collector_views_file::start_then_save<T>(&std::path::Path, &asap_collector_contract::views_file::CollectorViewsFile, &[asap_collector_contract::view_match::ViewMatchKey], impl core::ops::function::FnOnce(alloc::vec::Vec<asap_collector_contract::view_match::ViewMatchKey>) -> anyhow::Result<T>) -> anyhow::Result<T>
 pub mod asap_data_plane_server::engine
 pub enum asap_data_plane_server::engine::PrecomputeMode
 pub asap_data_plane_server::engine::PrecomputeMode::Push

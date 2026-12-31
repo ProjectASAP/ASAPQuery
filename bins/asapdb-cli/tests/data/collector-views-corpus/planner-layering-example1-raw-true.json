@@ -1,0 +1,15 @@
+{
+  "installable_plan_wire_version": 19,
+  "plan_id": "7bffb7bc89336347154f2b81b4e3fda3",
+  "backend_reads_raw": {
+    "http_requests_total": true
+  },
+  "window_close_delay_ms": 6000,
+  "promote_resource_attributes": [],
+  "dag": {
+    "nodes": [],
+    "edges": [],
+    "roots": [],
+    "scalar_roots": []
+  }
+}

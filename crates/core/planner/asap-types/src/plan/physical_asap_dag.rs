@@ -315,6 +315,16 @@ impl PhysicalASAPDAG {
     pub fn plan_id(&self) -> String {
         super::content_id::content_id(self)
     }
+
+    /// Whether the DAG has no nodes, edges, roots or scalar roots: e.g. the
+    /// sub-DAG the source phase gives the source when it assigns no node.
+    /// Such a DAG is not a valid plan ([`Self::validate`] refuses it).
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+            && self.edges.is_empty()
+            && self.roots.is_empty()
+            && self.scalar_roots.is_empty()
+    }
 }
 
 impl PhysicalASAPDAG {

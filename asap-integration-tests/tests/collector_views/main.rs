@@ -14,6 +14,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod empty_file;
 mod exact;
 mod held_records;
 
@@ -952,12 +953,17 @@ async fn a_restart_with_another_plan_marks_windows_sent_under_the_saved_plans_ke
     let old_key = only_match_key(&before);
     assert_ne!(old_key, only_match_key(&installed));
     let dir = fresh_view_dir("restart-another-plan");
-    let first_start_keys = start_then_save(&dir, &before, Ok).unwrap();
+    let first_start_keys = start_then_save(&dir, &before, &match_keys(&before), Ok).unwrap();
     assert_eq!(first_start_keys, []);
-    let (app, _state) = start_then_save(&dir, &installed, |previous_plan_match_keys| {
-        assert_eq!(previous_plan_match_keys, std::slice::from_ref(&old_key));
-        data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
-    })
+    let (app, _state) = start_then_save(
+        &dir,
+        &installed,
+        &match_keys(&installed),
+        |previous_plan_match_keys| {
+            assert_eq!(previous_plan_match_keys, std::slice::from_ref(&old_key));
+            data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
+        },
+    )
     .unwrap();
     assert_windows_sent_under_old_key_are_incomplete(&app, time_ms, &old_key).await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -976,19 +982,29 @@ async fn a_refused_start_leaves_the_running_plans_keys_for_the_next_start() {
     let plan_c = views_file_of_another_plan(&installed, "plan C", alpha * 3.0);
     let a_key = only_match_key(&plan_a);
     let dir = fresh_view_dir("refused-start");
-    start_then_save(&dir, &plan_a, Ok).unwrap();
-    let refused = start_then_save(&dir, &plan_c, |previous_plan_match_keys| {
-        data_plane_with_views_file(&plan, node, &plan_c, previous_plan_match_keys, time_ms)
-    });
+    start_then_save(&dir, &plan_a, &match_keys(&plan_a), Ok).unwrap();
+    let refused = start_then_save(
+        &dir,
+        &plan_c,
+        &match_keys(&plan_c),
+        |previous_plan_match_keys| {
+            data_plane_with_views_file(&plan, node, &plan_c, previous_plan_match_keys, time_ms)
+        },
+    );
     let error = format!("{:#}", refused.err().expect("plan C's file is refused"));
     assert!(
         error.contains("the collector views are of plan plan C"),
         "{error}"
     );
-    let (app, _state) = start_then_save(&dir, &installed, |previous_plan_match_keys| {
-        assert_eq!(previous_plan_match_keys, std::slice::from_ref(&a_key));
-        data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
-    })
+    let (app, _state) = start_then_save(
+        &dir,
+        &installed,
+        &match_keys(&installed),
+        |previous_plan_match_keys| {
+            assert_eq!(previous_plan_match_keys, std::slice::from_ref(&a_key));
+            data_plane_with_views_file(&plan, node, &installed, previous_plan_match_keys, time_ms)
+        },
+    )
     .unwrap();
     assert_windows_sent_under_old_key_are_incomplete(&app, time_ms, &a_key).await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -1009,10 +1025,10 @@ fn a_restart_with_the_same_views_keeps_the_saved_previous_file() {
         ..installed.clone()
     };
     let dir = fresh_view_dir("restart-same-views");
-    start_then_save(&dir, &before, Ok).unwrap();
-    let first = start_then_save(&dir, &installed, Ok).unwrap();
+    start_then_save(&dir, &before, &match_keys(&before), Ok).unwrap();
+    let first = start_then_save(&dir, &installed, &match_keys(&installed), Ok).unwrap();
     let previous_file = std::fs::read(dir.join(PREVIOUS_FILE_NAME)).unwrap();
-    let second = start_then_save(&dir, &slower_close, Ok).unwrap();
+    let second = start_then_save(&dir, &slower_close, &match_keys(&slower_close), Ok).unwrap();
     assert_eq!(second, first);
     assert_eq!(second, [only_match_key(&before)]);
     assert_eq!(
@@ -1031,8 +1047,9 @@ fn changed_collector_views_of_one_plan_id_give_the_saved_files_keys() {
     let installed = collector_views_file(&plan);
     let before = views_file_of_another_plan(&installed, &installed.plan_id, alpha * 2.0);
     let dir = fresh_view_dir("same-plan-id-new-views");
-    start_then_save(&dir, &before, Ok).unwrap();
-    let previous_plan_match_keys = start_then_save(&dir, &installed, Ok).unwrap();
+    start_then_save(&dir, &before, &match_keys(&before), Ok).unwrap();
+    let previous_plan_match_keys =
+        start_then_save(&dir, &installed, &match_keys(&installed), Ok).unwrap();
     assert_eq!(previous_plan_match_keys, [only_match_key(&before)]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1046,9 +1063,10 @@ fn after_two_plan_changes_only_the_plan_just_before_gives_old_keys() {
     let plan_a = views_file_of_another_plan(&plan_c, "plan A", alpha * 2.0);
     let plan_b = views_file_of_another_plan(&plan_c, "plan B", alpha * 3.0);
     let dir = fresh_view_dir("two-plan-changes");
-    start_then_save(&dir, &plan_a, Ok).unwrap();
-    start_then_save(&dir, &plan_b, Ok).unwrap();
-    let previous_plan_match_keys = start_then_save(&dir, &plan_c, Ok).unwrap();
+    start_then_save(&dir, &plan_a, &match_keys(&plan_a), Ok).unwrap();
+    start_then_save(&dir, &plan_b, &match_keys(&plan_b), Ok).unwrap();
+    let previous_plan_match_keys =
+        start_then_save(&dir, &plan_c, &match_keys(&plan_c), Ok).unwrap();
     assert_ne!(only_match_key(&plan_a), only_match_key(&plan_b));
     assert_eq!(previous_plan_match_keys, [only_match_key(&plan_b)]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1102,11 +1120,17 @@ fn views_file_of_another_plan(
     serde_json::from_value(edited).unwrap()
 }
 
+/// The match keys of `file`'s views, as the data plane reads them with
+/// the file.
+fn match_keys(file: &CollectorViewsFile) -> Vec<ViewMatchKey> {
+    let views = file.views_by_match_key().unwrap();
+    views.into_iter().map(|(key, _)| key).collect()
+}
+
 /// The match key of `file`'s one view.
 fn only_match_key(file: &CollectorViewsFile) -> ViewMatchKey {
-    let views = file.views_by_match_key().unwrap();
-    assert_eq!(views.len(), 1);
-    views[0].0.clone()
+    let [key] = match_keys(file).try_into().unwrap();
+    key
 }
 
 /// An empty view directory for the test `name` in this process.
@@ -1322,7 +1346,7 @@ fn two_collector_views_of_one_match_key_are_not_written() {
     dag["edges"].as_array_mut().unwrap().push(copy_edge);
     dag["roots"] = serde_json::json!([chain, chain_copy]);
     file.dag = serde_json::from_value(dag).unwrap();
-    let err = file.views_by_match_key().unwrap_err();
+    let err = file.materialized_views().unwrap_err().to_string();
     assert!(
         err.contains(&format!("collector views {chain} and {chain_copy}")),
         "{err}"

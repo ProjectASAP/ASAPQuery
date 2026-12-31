@@ -19,43 +19,50 @@ const INSTALLED_FILE_NAME: &str = "collector-views.json";
 /// The name of the previous collector-views file in the view directory.
 pub const PREVIOUS_FILE_NAME: &str = "previous-collector-views.json";
 
-/// The collector-views file at `path`.
-pub(crate) fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {
+/// The collector-views file at `path` and its views' match keys, checked
+/// as the collector checks it ([`CollectorViewsFile::views_by_match_key`]:
+/// a valid or empty sub-DAG, no metric dropped that no view reads, no two
+/// views of one match key), with or without a view directory.
+pub(crate) fn read(path: &Path) -> anyhow::Result<(CollectorViewsFile, Vec<ViewMatchKey>)> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    let file: CollectorViewsFile =
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let views = file.views_by_match_key().with_context(|| {
+        format!(
+            "checking {} (`asapdb-cli plan --emit-collector-views` writes the file from a plan)",
+            path.display()
+        )
+    })?;
+    let keys = views.into_iter().map(|(key, _)| key).collect();
+    Ok((file, keys))
 }
 
-/// The match keys of the collector views installed before `installed` in
-/// `view_dir`, and whether the saved file's views differ from
-/// `installed`'s; reads `view_dir`, writes nothing. `Err` when two of
-/// `installed`'s views have one match key, or a saved file cannot be read.
+/// The match keys of the collector views installed before the ones of
+/// match keys `installed_keys` in `view_dir`, and whether the saved file's
+/// views differ from them; reads `view_dir`, writes nothing. `Err` when a
+/// saved file cannot be read or fails the check ([`read`]).
 ///
-/// The keys: when the saved file's views differ from `installed`'s (another
-/// set of match keys), the saved file's; otherwise the previous file's; no
-/// such file gives no keys.
+/// The keys: when the saved file's views differ from the installed ones
+/// (another set of match keys), the saved file's; otherwise the previous
+/// file's; no such file gives no keys.
 pub(crate) fn previous_plan_match_keys(
     view_dir: &Path,
-    installed: &CollectorViewsFile,
+    installed_keys: &[ViewMatchKey],
 ) -> anyhow::Result<PreviousMatchKeys> {
-    let installed_keys = match_keys(installed, "the installed collector-views file")?;
     let installed_path = view_dir.join(INSTALLED_FILE_NAME);
     let previous_path = view_dir.join(PREVIOUS_FILE_NAME);
     let saved_keys = if installed_path.try_exists()? {
-        let path = installed_path.display().to_string();
-        Some(match_keys(&read(&installed_path)?, &path)?)
+        Some(read(&installed_path)?.1)
     } else {
         None
     };
     let saved_differs = saved_keys
         .as_ref()
-        .is_some_and(|saved| !same_keys(saved, &installed_keys));
+        .is_some_and(|saved| !same_keys(saved, installed_keys));
     let keys = match saved_keys {
         Some(saved) if saved_differs => saved,
-        _ if previous_path.try_exists()? => {
-            let path = previous_path.display().to_string();
-            match_keys(&read(&previous_path)?, &path)?
-        }
+        _ if previous_path.try_exists()? => read(&previous_path)?.1,
         _ => Vec::new(),
     };
     Ok(PreviousMatchKeys {
@@ -75,7 +82,8 @@ pub(crate) struct PreviousMatchKeys {
 }
 
 /// Starts the data plane through `start`, given the match keys of the
-/// collector views installed before `installed`
+/// collector views installed before `installed`, whose views' match keys
+/// are `installed_keys` ([`CollectorViewsFile::views_by_match_key`])
 /// ([`previous_plan_match_keys`]), and once `start` succeeds saves
 /// `installed` in `view_dir` (created if missing). A start that fails
 /// leaves `view_dir` as it was, so the next start gets the same keys.
@@ -87,9 +95,10 @@ pub(crate) struct PreviousMatchKeys {
 pub fn start_then_save<T>(
     view_dir: &Path,
     installed: &CollectorViewsFile,
+    installed_keys: &[ViewMatchKey],
     start: impl FnOnce(Vec<ViewMatchKey>) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let previous = previous_plan_match_keys(view_dir, installed)?;
+    let previous = previous_plan_match_keys(view_dir, installed_keys)?;
     let started = start(previous.keys)?;
     std::fs::create_dir_all(view_dir)
         .with_context(|| format!("creating {}", view_dir.display()))?;
@@ -104,15 +113,6 @@ pub fn start_then_save<T>(
         &serde_json::to_vec_pretty(installed)?,
     )?;
     Ok(started)
-}
-
-/// The match keys of `file`'s views; `what` names the file in an error.
-fn match_keys(file: &CollectorViewsFile, what: &str) -> anyhow::Result<Vec<ViewMatchKey>> {
-    let views = file
-        .views_by_match_key()
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("reading the views of {what}"))?;
-    Ok(views.into_iter().map(|(key, _)| key).collect())
 }
 
 /// Whether two files' match keys are one set (each file's keys are

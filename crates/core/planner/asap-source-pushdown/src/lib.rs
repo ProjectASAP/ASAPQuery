@@ -190,7 +190,10 @@ pub fn assign_to_source(
             *backend_reads_raw.entry(metric.clone()).or_default() |= read_here;
         }
     }
-    if !sub_dag.roots.is_empty() {
+    // Roots are empty only when no node is assigned (the top-most assigned
+    // node is a root), so the sub-DAG is then empty: the source builds no
+    // view.
+    if !sub_dag.is_empty() {
         // The source loads it into the planner's types: check that its
         // views derive.
         sub_dag

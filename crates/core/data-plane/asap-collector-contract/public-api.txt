@@ -54,6 +54,15 @@ impl core::cmp::PartialEq for asap_collector_contract::view_match::ViewMatchKey
 pub fn asap_collector_contract::view_match::ViewMatchKey::eq(&self, &Self) -> bool
 pub fn asap_collector_contract::view_match::distinct_match_keys(alloc::vec::Vec<(asap_collector_contract::view_match::ViewMatchKey, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId)>) -> core::result::Result<alloc::vec::Vec<(asap_collector_contract::view_match::ViewMatchKey, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId)>, asap_collector_contract::view_match::SharedMatchKey>
 pub mod asap_collector_contract::views_file
+pub enum asap_collector_contract::views_file::CollectorViewsFileError
+pub asap_collector_contract::views_file::CollectorViewsFileError::InvalidDag(asap_types::plan::materialized_view::InstallableDagError)
+pub asap_collector_contract::views_file::CollectorViewsFileError::RawDroppedWithoutView
+pub asap_collector_contract::views_file::CollectorViewsFileError::RawDroppedWithoutView::metric: alloc::string::String
+pub asap_collector_contract::views_file::CollectorViewsFileError::SharedMatchKey(asap_collector_contract::view_match::SharedMatchKey)
+impl core::error::Error for asap_collector_contract::views_file::CollectorViewsFileError
+pub fn asap_collector_contract::views_file::CollectorViewsFileError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Display for asap_collector_contract::views_file::CollectorViewsFileError
+pub fn asap_collector_contract::views_file::CollectorViewsFileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct asap_collector_contract::views_file::CollectorViewsFile
 pub asap_collector_contract::views_file::CollectorViewsFile::backend_reads_raw: alloc::collections::btree::map::BTreeMap<alloc::string::String, bool>
 pub asap_collector_contract::views_file::CollectorViewsFile::dag: asap_types::plan::physical_asap_dag::PhysicalASAPDAG
@@ -62,5 +71,6 @@ pub asap_collector_contract::views_file::CollectorViewsFile::plan_id: alloc::str
 pub asap_collector_contract::views_file::CollectorViewsFile::promote_resource_attributes: alloc::vec::Vec<alloc::string::String>
 pub asap_collector_contract::views_file::CollectorViewsFile::window_close_delay_ms: u64
 impl asap_collector_contract::views_file::CollectorViewsFile
+pub fn asap_collector_contract::views_file::CollectorViewsFile::materialized_views(&self) -> core::result::Result<alloc::vec::Vec<asap_types::plan::materialized_view::MaterializedView>, asap_collector_contract::views_file::CollectorViewsFileError>
 pub fn asap_collector_contract::views_file::CollectorViewsFile::new(&asap_types::plan::installable_plan::InstallablePlan, asap_types::plan::physical_asap_dag::PhysicalASAPDAG, alloc::collections::btree::map::BTreeMap<alloc::string::String, bool>, &asap_types::deployment_capabilities::source::SourceCapabilities, &[alloc::string::String]) -> Self
-pub fn asap_collector_contract::views_file::CollectorViewsFile::views_by_match_key(&self) -> core::result::Result<alloc::vec::Vec<(asap_collector_contract::view_match::ViewMatchKey, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId)>, alloc::string::String>
+pub fn asap_collector_contract::views_file::CollectorViewsFile::views_by_match_key(&self) -> core::result::Result<alloc::vec::Vec<(asap_collector_contract::view_match::ViewMatchKey, asap_types::plan::physical_asap_dag::PhysicalASAPNodeId)>, asap_collector_contract::views_file::CollectorViewsFileError>

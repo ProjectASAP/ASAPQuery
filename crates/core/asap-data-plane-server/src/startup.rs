@@ -86,11 +86,11 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
     };
     let (collector, raw_metrics, views_file) = match &args.collector_views {
         Some(path) => {
-            let file = collector_views_file::read(path)?;
+            let (file, keys) = collector_views_file::read(path)?;
             (
                 CollectorViewOptions::from(&file),
                 RawMetrics::of_views_file(&file),
-                Some(file),
+                Some((file, keys)),
             )
         }
         None => (
@@ -103,7 +103,7 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
     // raw-only deployment follows Prometheus' `promote_resource_attributes`).
     let mut otlp_label_options =
         asap_ingest_otlp::LabelOptions::from_flag(&args.otlp_promote_resource_attributes);
-    if let Some(file) = &views_file {
+    if let Some((file, _)) = &views_file {
         otlp_label_options = collector_views_file::otlp_label_options(otlp_label_options, file)
             .map_err(anyhow::Error::msg)?;
     }
@@ -165,12 +165,14 @@ fn startup(args: &ServerArgs, mode: StartupMode) -> anyhow::Result<Startup> {
     };
     let state = match (mode, &views_file, &views_file_dir) {
         // The saved views file changes only after the plan is installed.
-        (StartupMode::Serve, Some(file), Some(dir)) => {
-            collector_views_file::start_then_save(dir, file, |keys| start(keys, view_dir.clone()))?
+        (StartupMode::Serve, Some((file, keys)), Some(dir)) => {
+            collector_views_file::start_then_save(dir, file, keys, |previous| {
+                start(previous, view_dir.clone())
+            })?
         }
         (StartupMode::Serve, _, _) => start(Vec::new(), view_dir.clone())?,
-        (StartupMode::Check, Some(file), Some(dir)) => {
-            let previous = collector_views_file::previous_plan_match_keys(dir, file)?;
+        (StartupMode::Check, Some((_, keys)), Some(dir)) => {
+            let previous = collector_views_file::previous_plan_match_keys(dir, keys)?;
             start(previous.keys, None)?
         }
         (StartupMode::Check, _, _) => start(Vec::new(), None)?,

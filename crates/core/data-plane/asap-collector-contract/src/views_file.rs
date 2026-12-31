@@ -2,16 +2,23 @@
 //! runs, which the control plane writes and the collector and the data
 //! plane load.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use asap_types::deployment_capabilities::source::SourceCapabilities;
+use asap_types::ir::operator::arguments::Source;
+use asap_types::ir::{NonASAPOp, Operator};
 use asap_types::plan::installable_plan::InstallablePlan;
+use asap_types::plan::materialized_view::{InstallableDagError, MaterializedView};
 use asap_types::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalASAPNodeId};
 use asap_types::plan::INSTALLABLE_PLAN_WIRE_VERSION;
 use serde::{Deserialize, Serialize};
 
 use crate::prometheus_labels::promoted_resource_attributes;
-use crate::view_match::{distinct_match_keys, ViewMatchKey};
+use crate::view_match::{distinct_match_keys, SharedMatchKey, ViewMatchKey};
+
+/// Each collector view's match key and node id, sorted by node id
+/// ([`CollectorViewsFile::views_by_match_key`]).
+type ViewsByMatchKey = Vec<(ViewMatchKey, PhysicalASAPNodeId)>;
 
 /// `collector-views.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,21 +75,116 @@ impl CollectorViewsFile {
         }
     }
 
-    /// Each materialized view of `dag` with its match key, sorted by node
-    /// id. Errs when `dag` is not a valid installable DAG, or when two
-    /// views share a match key ([`distinct_match_keys`]).
-    pub fn views_by_match_key(&self) -> Result<Vec<(ViewMatchKey, PhysicalASAPNodeId)>, String> {
-        let views = self
+    /// The collector views of the file: the materialized views of `dag`, in
+    /// dependency order. The one check of a file the collector and the data
+    /// plane load:
+    ///
+    /// - An empty `dag` ([`PhysicalASAPDAG::is_empty`]: the source phase
+    ///   pushed nothing to the source) has no views.
+    /// - Any other `dag` must be a valid installable DAG
+    ///   ([`PhysicalASAPDAG::materialized_views`]); one with nodes but no
+    ///   roots is not.
+    /// - No metric is dropped without a view: a metric marked `false` in
+    ///   `backend_reads_raw` (its raw samples are dropped) must be read by a
+    ///   `Scan` of `dag`, which validation makes reach a view. So with an
+    ///   empty `dag` every metric is read raw.
+    /// - No two views have one match key ([`distinct_match_keys`]): a
+    ///   receiver could not tell their states apart.
+    pub fn materialized_views(&self) -> Result<Vec<MaterializedView>, CollectorViewsFileError> {
+        self.checked_views().map(|(views, _)| views)
+    }
+
+    /// Each collector view's match key and node id, sorted by node id, of a
+    /// file that passes [`Self::materialized_views`]' check.
+    pub fn views_by_match_key(
+        &self,
+    ) -> Result<Vec<(ViewMatchKey, PhysicalASAPNodeId)>, CollectorViewsFileError> {
+        self.checked_views().map(|(_, keys)| keys)
+    }
+
+    /// The views of [`Self::materialized_views`] and their match keys
+    /// sorted by node id, once the file passes the check.
+    fn checked_views(
+        &self,
+    ) -> Result<(Vec<MaterializedView>, ViewsByMatchKey), CollectorViewsFileError> {
+        let views = if self.dag.is_empty() {
+            Vec::new()
+        } else {
+            self.dag
+                .materialized_views()
+                .map_err(CollectorViewsFileError::InvalidDag)?
+        };
+        let scanned: BTreeSet<&str> = self
             .dag
-            .materialized_views()
-            .map_err(|error| error.to_string())?;
-        distinct_match_keys(
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.payload {
+                Operator::NonASAP(NonASAPOp::Scan {
+                    source: Source::TimeSeries { metric },
+                    ..
+                }) => Some(metric.as_str()),
+                _ => None,
+            })
+            .collect();
+        if let Some((metric, _)) = self
+            .backend_reads_raw
+            .iter()
+            .find(|(metric, read_raw)| !**read_raw && !scanned.contains(metric.as_str()))
+        {
+            return Err(CollectorViewsFileError::RawDroppedWithoutView {
+                metric: metric.clone(),
+            });
+        }
+        let keys = distinct_match_keys(
             views
                 .iter()
                 .map(|view| (ViewMatchKey::of_view(view), view.node_id))
                 .collect(),
         )
-        .map_err(|shared| shared.to_string())
+        .map_err(CollectorViewsFileError::SharedMatchKey)?;
+        Ok((views, keys))
+    }
+}
+
+/// Why a collector-views file is refused ([`CollectorViewsFile::materialized_views`]).
+/// Each is bad input: a file the planner does not write.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CollectorViewsFileError {
+    /// `dag` is neither empty nor a valid installable DAG.
+    InvalidDag(InstallableDagError),
+    /// `metric` is marked `false` in `backend_reads_raw` (its raw samples
+    /// are dropped) but no `Scan` of `dag` reads it: its data would be lost.
+    RawDroppedWithoutView {
+        /// The metric's name.
+        metric: String,
+    },
+    /// Two views of `dag` have one match key: a receiver could not tell
+    /// their states apart.
+    SharedMatchKey(SharedMatchKey),
+}
+
+impl std::fmt::Display for CollectorViewsFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidDag(error) => error.fmt(f),
+            Self::RawDroppedWithoutView { metric } => write!(
+                f,
+                "backend_reads_raw marks metric {metric} false, but no collector view reads it: \
+                 its samples would be dropped. Write the file again from its plan, or mark \
+                 {metric} true"
+            ),
+            Self::SharedMatchKey(shared) => shared.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for CollectorViewsFileError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidDag(error) => Some(error),
+            Self::SharedMatchKey(shared) => Some(shared),
+            Self::RawDroppedWithoutView { .. } => None,
+        }
     }
 }
 
@@ -141,11 +243,88 @@ mod tests {
         assert!(file.views_by_match_key().is_ok());
     }
 
-    /// A file whose sub-DAG has its view twice (a second node of the same
-    /// definition) has two views of one match key: `views_by_match_key`
-    /// refuses it, naming both nodes.
+    /// The golden file with its sub-DAG emptied and every metric read raw,
+    /// as the source phase writes it when nothing is pushed to the source.
+    fn file_with_empty_dag() -> CollectorViewsFile {
+        let mut file: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        file.dag = PhysicalASAPDAG {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            roots: Vec::new(),
+            scalar_roots: Vec::new(),
+        };
+        for read_raw in file.backend_reads_raw.values_mut() {
+            *read_raw = true;
+        }
+        file
+    }
+
+    /// An empty sub-DAG with a metric whose raw samples are dropped would
+    /// lose that metric's data: refused, naming the metric.
     #[test]
-    fn views_by_match_key_refuses_two_views_of_one_key() {
+    fn an_empty_dag_that_drops_a_metric_is_refused() {
+        let mut file = file_with_empty_dag();
+        file.backend_reads_raw.insert("data".into(), false);
+        assert_eq!(
+            file.materialized_views(),
+            Err(CollectorViewsFileError::RawDroppedWithoutView {
+                metric: "data".into()
+            })
+        );
+        let err = file.materialized_views().unwrap_err().to_string();
+        assert!(err.contains("metric data false"), "{err}");
+        // The contract is shared by the collector and the data plane: its
+        // message names no tool (the data plane adds how to write the file).
+        assert!(!err.contains("asapdb-cli"), "{err}");
+    }
+
+    /// The golden file with views, plus a dropped metric no `Scan` of its
+    /// sub-DAG reads: refused, though its views are valid.
+    #[test]
+    fn a_dropped_metric_no_view_reads_is_refused() {
+        let mut file: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        assert!(file.materialized_views().is_ok());
+        file.backend_reads_raw.insert("not_scanned".into(), false);
+        assert_eq!(
+            file.materialized_views(),
+            Err(CollectorViewsFileError::RawDroppedWithoutView {
+                metric: "not_scanned".into()
+            })
+        );
+    }
+
+    /// A file whose sub-DAG is empty (nothing pushed to the source) has no
+    /// views, and is not an error.
+    #[test]
+    fn views_by_match_key_gives_no_views_for_an_empty_dag() {
+        assert_eq!(file_with_empty_dag().views_by_match_key(), Ok(Vec::new()));
+    }
+
+    /// A sub-DAG with nodes but no roots is not what the source phase
+    /// writes: `views_by_match_key` still refuses it.
+    #[test]
+    fn views_by_match_key_refuses_nodes_without_roots() {
+        let golden: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        let mut file = file_with_empty_dag();
+        file.dag.nodes = golden.dag.nodes.clone();
+        file.dag.edges = golden.dag.edges.clone();
+        let err = file.views_by_match_key().unwrap_err().to_string();
+        assert!(err.contains("no query roots"), "{err}");
+    }
+
+    /// A sub-DAG with a root but no nodes names a missing node:
+    /// `views_by_match_key` refuses it.
+    #[test]
+    fn views_by_match_key_refuses_a_root_without_nodes() {
+        let golden: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        let mut file = file_with_empty_dag();
+        file.dag.roots = golden.dag.roots.clone();
+        assert!(file.views_by_match_key().is_err());
+    }
+
+    /// The golden file with its view twice: a second node of the same
+    /// definition (id 999999), a second edge into it, and a second root.
+    fn file_with_its_view_twice() -> CollectorViewsFile {
         let mut text: serde_json::Value = serde_json::from_str(GOLDEN_FILE).unwrap();
         let dag = &mut text["dag"];
         let root = dag["roots"][0].clone();
@@ -171,11 +350,29 @@ mod tests {
         edge["consumer"] = 999_999.into();
         dag["edges"].as_array_mut().unwrap().push(edge);
         dag["roots"].as_array_mut().unwrap().push(999_999.into());
-        let file: CollectorViewsFile = serde_json::from_value(text).unwrap();
-        let err = file.views_by_match_key().unwrap_err();
+        serde_json::from_value(text).unwrap()
+    }
+
+    /// A file with two views of one match key: a receiver could not tell
+    /// their states apart, so `materialized_views` (the one check the
+    /// collector and the data plane load the file with) refuses it,
+    /// naming both nodes.
+    #[test]
+    fn materialized_views_refuses_two_views_of_one_match_key() {
+        let file = file_with_its_view_twice();
+        let golden: CollectorViewsFile = serde_json::from_str(GOLDEN_FILE).unwrap();
+        assert_eq!(
+            file.materialized_views(),
+            Err(CollectorViewsFileError::SharedMatchKey(SharedMatchKey {
+                first: golden.dag.roots[0],
+                second: 999_999,
+            }))
+        );
+        let err = file.materialized_views().unwrap_err().to_string();
         assert!(
             err.contains("999999") && err.contains("could not be told apart"),
             "{err}"
         );
+        assert!(file.views_by_match_key().is_err());
     }
 }
