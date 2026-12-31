@@ -1,6 +1,6 @@
 # `Concat` and `unique_keys`: the discriminator override (issue ProjectASAP/ASAPPlanner#228)
 
-> **Status: reverted (ProjectASAP/ASAPPlanner#1096).** Option 1 below was accepted and implemented,
+> **Status: reverted (#1253).** Option 1 below was accepted and implemented,
 > then `discriminator_unique_key` and `ConcatDiscriminatorKey` were removed
 > because no production path ever set the key, so `Concat` always drops
 > `unique_keys` (Option 2). Re-add Option 1 when a call site needs it. The
@@ -173,7 +173,7 @@ observable behavior for every caller that doesn't ask for the override:
    exactly what `merge_drops_the_branches_unique_keys` and
    `merge_and_setop_agree_on_unique_keys` assert, and both pass unchanged.
 3. **`Serialize`/`Deserialize` back-compat.** `#[serde(default)]` on the field
-   means a pre-#228 serialized `Concat` (missing the field entirely)
+   means a `Concat` serialized before ProjectASAP/ASAPPlanner#228 (missing the field entirely)
    deserializes to `None`, matching its old unconditional-drop behavior. No
    test in the repo constructs raw JSON for a `Concat` node to check this
    directly, but the field shape follows the same `#[serde(default)]`

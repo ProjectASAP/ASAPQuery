@@ -375,7 +375,7 @@ fn rootless_request_overhead_is_charged() {
 // are over 1 core. Stage 3 checks neither yet: latency (L) and resource
 // budgets are outside the selection MILP, and it refuses cost model 3.
 #[test]
-#[ignore = "Stage 3 checks no latency bound and no cluster capacity (ProjectASAP/ASAPPlanner#1316)"]
+#[ignore = "Stage 3 checks no latency bound and no cluster capacity (#1108)"]
 fn rootless_request_overhead_respects_capacity_and_latency() {
     let mut workload = workload_of(&[("1", 1)], AccuracyTarget::exact());
     let roots = lower_promql_roots(&workload).unwrap();

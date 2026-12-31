@@ -1057,7 +1057,7 @@ pub enum ASAPOp<C = Rc<OperatorNode>> {
         /// What to compute from it.
         evaluation: PopulationStatistic,
     },
-    // Implemented since #560 (identical child schemas).
+    // Implemented since ProjectASAP/ASAPPlanner#560 (identical child schemas).
     SummaryMerge {
         /// The states to merge; all have the same schema.
         children: Vec<C>,

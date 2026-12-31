@@ -80,7 +80,7 @@ pub fn values_chosen_by_estimate(memo: &Memo, order: &[MemoGroupId]) -> Vec<bool
 /// estimates rank first, so each value it keeps depends on every estimate
 /// ranked (it reads its input whole: [`inputs_read_value_by_value`]).
 /// Counting them bounds the values it keeps only: which rows it keeps may
-/// differ from the exact top k (membership is unchecked, ProjectASAP/ASAPPlanner#743), and an
+/// differ from the exact top k (membership is unchecked, #1136), and an
 /// exact column read over them can be off by any amount. Counted for
 /// every `LIMIT`, whatever its input reads (conservative): over exact rows
 /// there are no estimates to count.

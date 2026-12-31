@@ -144,7 +144,7 @@
     },
     {
       "id": "sql-rollup-quantile-different-windows-raw-retained",
-      "covers": "SQL quantile GROUP BY job over 5 min and job, host over 10 min: rollup across windows (#1282)",
+      "covers": "SQL quantile GROUP BY job over 5 min and job, host over 10 min: rollup across windows (#1261)",
       "workload": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/sql-rollup-quantile-different-windows.json",
       "deployment": "raw_retained",
       "tables": "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/sql-table-data.tables.json"

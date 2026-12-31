@@ -707,7 +707,7 @@ fn views_of_raw_rows_outside_a_window_are_refused() {
 /// times, it is refused (`UnsupportedRawDataWindow`), as every range under
 /// `@` was before: the executor does not run that shape under an anchor.
 /// (The DAG is built by hand: planning such a subquery panics in Stage 3,
-/// ProjectASAP/ASAPPlanner#1679.)
+/// #1237.)
 #[test]
 fn a_range_under_an_anchor_installs_except_under_a_subquery() {
     use asap_types::ir::{NonASAPOp, Operator, QueryRoot, Slot, TimeRangeKind};

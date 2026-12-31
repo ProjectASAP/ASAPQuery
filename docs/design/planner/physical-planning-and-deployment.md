@@ -11,7 +11,7 @@ flowchart LR
     P["Physical DAG(s)<br/><b>How is it executed?</b>"]
     D["Deployment<br/><b>How is it instantiated?</b>"]
 
-    L -->|"Stage 2<br/>Materialization (#509)"| M
+    L -->|"Stage 2<br/>Materialization<br/>(ProjectASAP/ASAPPlanner#509)"| M
     M -->|"Physical Plan<br/>Compiler"| P
     P -->|"Deployment<br/>interface"| D
 ```
@@ -173,7 +173,7 @@ KLLMerge
   p50     p99
 
           │
-          │ Stage 2 Materialization (#509)
+          │ Stage 2 Materialization (ProjectASAP/ASAPPlanner#509)
           ▼
 
 2. Materialization
@@ -619,7 +619,7 @@ absolute interval.
 
 Known limitation: the key is only as good as the coverage it carries. A
 coverage depends on where a filter sits, not only on which rows are
-aggregated (ProjectASAP/ASAPPlanner#1494), so one stored state can get two keys.
+aggregated (#1265), so one stored state can get two keys.
 
 ### Input slots and compilation
 

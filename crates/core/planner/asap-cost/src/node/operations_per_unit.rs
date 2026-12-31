@@ -663,7 +663,7 @@ pub(crate) const DDSKETCH_MERGE_OPERATIONS_PER_STATE: f64 = 700.0;
 /// when fitted (`sketch_state_bytes` of the rows it folds, then a shrunk
 /// owned sketch); a sealed KLL is now charged its smaller view layout and
 /// a merge target its unshrunk sketch, so the byte terms need refitting
-/// against those charges (ProjectASAP/ASAPPlanner#1544). Refitted over the executor's `SummaryMerge`
+/// against those charges (#1244). Refitted over the executor's `SummaryMerge`
 /// at k = 132, 200, 547 and 1,404: 360 states of 10 rows, 60 of 100, 5 of
 /// 100, 60 of 600, 12 of 3,000 and 60 of 12,000 per group (1,000 groups of
 /// gauge-walk values, median of 5 runs), minimizing the squared log error

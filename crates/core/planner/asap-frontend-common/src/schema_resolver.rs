@@ -6,7 +6,7 @@
 //!
 //! Every schema is derived purely from the query's own usage. That is the
 //! honest state for the observability domain (metric label sets are
-//! open-ended). A registry-backed source catalog is tracked in ProjectASAP/ASAPPlanner#1112.
+//! open-ended). A registry-backed source catalog is tracked in #1252.
 
 use asap_types::ir::operator::{AggIntent, GroupKeys, Reduction};
 use asap_types::ir::scalar::ColumnRef;

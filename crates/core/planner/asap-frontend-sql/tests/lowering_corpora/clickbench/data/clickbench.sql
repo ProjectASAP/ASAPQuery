@@ -9,7 +9,7 @@
 -- License: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/),
 -- not this repository's MIT license. The queries below are copied verbatim and
 -- unmodified. Whether a differently licensed test fixture may be vendored here
--- is the open question tracked in issue #135.
+-- is the open question tracked in issue ProjectASAP/ASAPPlanner#135.
 --
 -- Schema: one wide table, `hits` (105 columns), from ClickBench's
 -- `clickhouse/create.sql`; see `catalog()` in `clickbench.rs`.

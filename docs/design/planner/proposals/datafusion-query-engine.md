@@ -8,7 +8,7 @@ ASAPPlanner emits an `InstallablePlan`: a physical DAG (`PhysicalASAPDAG`) plus 
 
 ## Context
 
-- **`crates/core/planner/asap-executor` is being replaced.** It has a long list of wrong-answer and missing-semantics bugs (`BUG-COVERAGE.md`; issues ProjectASAP/ASAPPlanner#1336, ProjectASAP/ASAPPlanner#1311, ProjectASAP/ASAPPlanner#1345, ProjectASAP/ASAPPlanner#1310, …). Its single-threaded, one-evaluation-time-per-run design is what we replace, not its sketch kernels.
+- **`crates/core/planner/asap-executor` is being replaced.** It has a long list of wrong-answer and missing-semantics bugs (`BUG-COVERAGE.md`; issues ProjectASAP/ASAPPlanner#1336, #1168, #1177, ProjectASAP/ASAPPlanner#1310, …). Its single-threaded, one-evaluation-time-per-run design is what we replace, not its sketch kernels.
 - **DataFusion plans are trees.** The ASAP plan is a DAG: a node can have several consumers, both within a query and across queries.
 - **The plan already says where nodes are shared.** At query time, a node with several consumers is one of:
   - a leaf: a raw `Scan` or a read of a materialized view;
@@ -132,7 +132,7 @@ At query time, these are the only computed nodes that can have more than one con
 - **New endpoint:** `POST /api/v1/query_batch` takes a list of `{query, time}` or `{query, start, end, step}`. It returns one Prometheus-format result per entry, in order, each marked as answered by the plan, answered by the fallback, or failed.
 - **Engine interface:** ASAPQuery's `QueryEngine` trait (engine-boundaries doc) gains `execute_batch`, and `QueryDispatcher` gains `dispatch_batch`; `execute` is a batch of one.
 - **The existing endpoints stay.** `/api/v1/query` and `/query_range` become batches of one, for Grafana and other clients. Sharing across queries happens only through the batch endpoint.
-- **Matching a query to a root:** at install, each of `query_texts[i]`, trimmed, maps to query i's root from `PhysicalASAPDAG::root_nodes_per_query()`. An incoming query matches by exact text after trimming (the engine-boundaries doc's I18), so cosmetic variants fall back. Matching by a canonical parsed form, or by what a query can be answered from (capability matching, ProjectASAP/ASAPPlanner#1430), comes later.
+- **Matching a query to a root:** at install, each of `query_texts[i]`, trimmed, maps to query i's root from `PhysicalASAPDAG::root_nodes_per_query()`. An incoming query matches by exact text after trimming (the engine-boundaries doc's I18), so cosmetic variants fall back. Matching by a canonical parsed form, or by what a query can be answered from (capability matching, #1263), comes later.
 - **Fallback per entry:** a query with no matching root, one that gets `NotReady`, or one whose evaluation fails (D16) is sent to the fallback (Prometheus or ClickHouse) on its own, and its answer fills that query's slot.
 - **SQL** follows the same path with the SQL frontend, after PromQL works.
 
