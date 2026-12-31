@@ -74,6 +74,6 @@ docker compose -f deployment/quickstart/standalone.yml down -v
 ## Next steps
 
 - [Run AsapDB with Prometheus](drop-in-quickstart.md).
-- [Install AsapDB](installation.md) without the sample data.
+- [Install AsapDB](installation.md).
 - Use your own queries: [write a workload](../workload/writing-a-workload.md).
 - Send your own data: [load data](../load-data.md).

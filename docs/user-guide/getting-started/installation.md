@@ -1,17 +1,12 @@
 # Installation
 
-To try AsapDB with sample data, you do not need this page. Go straight to a quickstart:
+Choose one of these methods:
 
-- [Run AsapDB on its own](quickstart.md)
-- [Run AsapDB with Prometheus](drop-in-quickstart.md)
-
-To install AsapDB itself, choose one of these:
-
-| Method | Best for | You need |
-|---|---|---|
-| [Download the Docker image](#download-the-docker-image) | Most people | Docker |
-| [Build the Docker image](#build-the-docker-image) | Running your own changes in Docker | Docker |
-| [Compile with Cargo](#compile-with-cargo) | Running AsapDB without Docker | Rust and a C++ compiler |
+| Method | You need |
+|---|---|
+| [Download the Docker image](#download-the-docker-image) | Docker |
+| [Build the Docker image](#build-the-docker-image) | Docker |
+| [Compile with Cargo](#compile-with-cargo) | Rust and a C++ compiler |
 
 ## Download the Docker image
 
