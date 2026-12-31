@@ -558,7 +558,7 @@ asap_planner (--workload <file>)... --run-until stage0|stage1_pass1|stage1_pass2
   [--format text|json] [--verbose] [--out <file>] [--sql-catalog-table <json>]...
   [--cost-inputs <file>] [--deployment-capabilities <file>]
   [--ignore-accuracy-guarantees] [--plan-file <file>] [--report-file <file>]
-  [--price-plan <file>] [--search-space-pruning <rule>=on|off]...
+  [--price-plan <file>] [--search-space-pruning <rule>=on|off]... [--summary]
 ```
 
 Runs the planner's stages on a workload up to `--run-until` and prints each
@@ -587,3 +587,13 @@ command's usage line.
 | `--report-file <file>` | none | Also write the selected plan's `SelectedPlanReport` JSON (predicted usage per node and per query, recommended threads); without a costed plan, nothing is written and the run exits 1 |
 | `--price-plan <file>` | none | Needs `--report-file`: instead of planning, cost the plan file `<file>` for the workload and cost inputs, and write its report |
 | `--search-space-pruning <rule>=on\|off` | every rule on | Switch one exact search-space pruning rule, or `all`; repeatable. For verifying and measuring the pruning |
+| `--summary` | off | Print only the selected plan's cost, whether there is a plan, and what the queries share; needs `--run-until stage3` |
+
+Non-integer numbers in the JSON document are rounded to 5 significant digits.
+`--plan-file` and `--report-file` keep them in full.
+
+With `--summary`, `stage3_plan_selection` is the JSON document's only section.
+It holds `feasible` (whether Stage 3 selected a plan; `error` says why when it
+did not), the plan's `cost.cost_per_second`, or its
+`milp_objective_mean_latency_ms` under cost model 3, which has no prices, and
+`sharing_summary`: each plan node that two or more queries read.

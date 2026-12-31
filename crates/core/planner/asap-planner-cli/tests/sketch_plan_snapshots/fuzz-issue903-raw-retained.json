@@ -19,11 +19,11 @@
       }
     ],
     "cost": {
-      "cost_per_second": 7.98510509443e-8,
+      "cost_per_second": 7.9851e-8,
       "cpu_core_seconds_per_second": 0.007084,
       "per_node": {
         "0": {
-          "cost_per_second": 1.128078309e-9,
+          "cost_per_second": 1.1281e-9,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.000084,
           "detail": "scan 200000 samples; x 0.1000/s; holds 32 bytes for 0.840 ms; keeps 6400000 bytes of raw data on disk",
@@ -37,7 +37,7 @@
           "timing": "query_time"
         },
         "1": {
-          "cost_per_second": 2.4736800081e-9,
+          "cost_per_second": 2.4737e-9,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.00022,
           "detail": "time range 300s: keep 200000 of 200000 rows; x 0.1000/s; holds 32 bytes for 2.200 ms",
@@ -51,7 +51,7 @@
           "timing": "query_time"
         },
         "2": {
-          "cost_per_second": 7.62492926272e-8,
+          "cost_per_second": 7.6249e-8,
           "cost_source": "analytical",
           "cpu_core_seconds_per_second": 0.00678,
           "detail": "hash aggregate 200000 rows into 10000 groups: 44 ops per row, 200000 group visits; x 0.1000/s; holds 1920000 bytes for 67.800 ms",
@@ -67,7 +67,7 @@
       },
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
-        "average_memory_bytes": 13017.609728,
+        "average_memory_bytes": 13018.0,
         "cpu_ops_per_second": 7020000.0,
         "disk_bytes": 6400000,
         "latency_per_query": [

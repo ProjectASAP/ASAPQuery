@@ -30,7 +30,7 @@ Only the plan, which must not change between runs:
   `planner_executor_error`;
 - for a query that does not plan, `selected: null` and the `error`.
 
-Floats are rounded to 12 significant digits. Everything about the search is
+Floats are rounded to 5 significant digits. Everything about the search is
 left out: the selection MILP's size and timings, the Stage 1 and Stage 2
 candidate lists, and the memo. Timings vary from run to run, and the rest
 describes how the plan was found, not the plan.
@@ -81,7 +81,7 @@ PR that moves it then updates the snapshots, instead of the next PR that
 regenerates them picking up the change unexplained.
 
 Without `STRICT_SNAPSHOTS`, as on a local run, a plan that changed at the
-committed plan's cost (relative difference at most 1e-9), with the same
+committed plan's cost (equal as printed, to 5 significant digits), with the same
 accepted accuracy, warnings and errors, passes and is noted on stderr.
 Run with `STRICT_SNAPSHOTS=1` to check what CI will.
 

@@ -11,13 +11,13 @@
       }
     ],
     "cost": {
-      "cost_per_second": 0.56068666679,
-      "cpu_core_seconds_per_second": 0.0000205366666667,
+      "cost_per_second": 0.56069,
+      "cpu_core_seconds_per_second": 0.000020537,
       "per_node": {
         "0": {
-          "cost_per_second": 0.549503333389,
+          "cost_per_second": 0.5495,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 9.35333333333e-6,
+          "cpu_core_seconds_per_second": 9.3533e-6,
           "detail": "scan 1000 samples; x 1.0167/s; holds 48 bytes for 0.009 ms; keeps 172848000 bytes of raw data on disk",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -29,9 +29,9 @@
           "timing": "query_time"
         },
         "1": {
-          "cost_per_second": 0.0111833334004,
+          "cost_per_second": 0.011183,
           "cost_source": "analytical",
-          "cpu_core_seconds_per_second": 0.0000111833333333,
+          "cpu_core_seconds_per_second": 0.000011183,
           "detail": "time range 1s: keep 1000 of 1000 rows; x 1.0167/s; holds 48 bytes for 0.011 ms",
           "ingest_cpu_core_seconds_per_second": 0.0,
           "multiplier": 1,
@@ -46,12 +46,12 @@
       "source": "analytical-cost-v2 (illustrative statistics)",
       "usage": {
         "average_memory_bytes": 0.00098576,
-        "cpu_ops_per_second": 15656.6666667,
+        "cpu_ops_per_second": 15657.0,
         "disk_bytes": 172848000,
         "latency_per_query": [
           {
             "allowed_lateness_ms": 0.0,
-            "evaluations_per_second": 1.01666666667,
+            "evaluations_per_second": 1.0167,
             "latency_ms": 1.2322,
             "precompute_execution_ms": 0.0,
             "precompute_queueing_ms": 0.0,
@@ -71,7 +71,7 @@
             "recommended_threads": 1
           },
           "query": {
-            "predicted_busy_thread_seconds_per_second": 0.0000205366666667,
+            "predicted_busy_thread_seconds_per_second": 0.000020537,
             "recommended_threads": 1
           }
         },

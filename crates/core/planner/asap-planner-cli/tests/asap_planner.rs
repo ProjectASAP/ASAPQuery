@@ -779,9 +779,9 @@ fn aws_fargate_prices_example_4_in_dollars() {
         + usage("average_memory_bytes") * 1.235e-6 / (1u64 << 30) as f64
         + usage("disk_bytes") * 3.08e-8 / (1u64 << 30) as f64;
     assert!(cost_per_second > 0.0, "{cost}");
-    // 1e-9: the document's numbers are rounded to 12 significant digits.
+    // 1e-4: the document's numbers are rounded to 5 significant digits.
     assert!(
-        (cost_per_second - at_page_prices).abs() <= 1e-9 * at_page_prices,
+        (cost_per_second - at_page_prices).abs() <= 1e-4 * at_page_prices,
         "{cost_per_second} != {at_page_prices}: {cost}"
     );
 }
@@ -1209,7 +1209,7 @@ fn memo_ids_of_a_query_do_not_move_when_another_query_is_added() {
 /// Stage 3 reports which plan nodes several queries read, by what they
 /// compute: the two windowed quantiles over one metric share their scan.
 /// One query shares nothing. Every number of the planner's output keeps
-/// at most 12 significant digits.
+/// at most 5 significant digits.
 #[test]
 fn the_sharing_summary_names_the_nodes_several_queries_read() {
     let workload = json!({
@@ -1246,7 +1246,7 @@ fn the_sharing_summary_names_the_nodes_several_queries_read() {
         match value {
             Value::Number(n) if n.is_f64() => {
                 let x = n.as_f64().unwrap();
-                assert_eq!(format!("{x:.11e}").parse::<f64>().unwrap(), x);
+                assert_eq!(format!("{x:.4e}").parse::<f64>().unwrap(), x);
             }
             Value::Array(items) => items.iter().for_each(assert_rounded),
             Value::Object(map) => map.values().for_each(assert_rounded),
@@ -1254,6 +1254,57 @@ fn the_sharing_summary_names_the_nodes_several_queries_read() {
         }
     }
     assert_rounded(selection);
+}
+
+/// `--summary` prints only the cost, feasibility and sharing summary, equal
+/// to the full document's; a workload no plan fits prints `feasible: false`
+/// with the error and exits 1; before `stage3` the flag is a usage error.
+#[test]
+fn summary_prints_only_cost_feasibility_and_sharing() {
+    let workload = adhoc(&["sum(m)", "max(m)"], exact(), &["m"]);
+    let args = ["--run-until", "stage3"];
+    let full = &document(&workload, &args)["stage3_plan_selection"];
+    assert!(!full["sharing_summary"].as_array().unwrap().is_empty());
+    assert_eq!(
+        document(&workload, &["--run-until", "stage3", "--summary"]),
+        json!({"stage3_plan_selection": {
+            "feasible": true,
+            "cost": {"cost_per_second": full["cost"]["cost_per_second"]},
+            "sharing_summary": full["sharing_summary"],
+        }})
+    );
+
+    // Neither raw data nor a summary to answer from.
+    let nothing = TempFile::json(&json!({
+        "raw_data_retained": false,
+        "query_time_results_retained": false,
+        "supported_summaries": [],
+        "excluded_candidates": [{"operator": "Scan"}],
+    }));
+    let mut args = args.to_vec();
+    args.extend(["--deployment-capabilities", nothing.path()]);
+    let error = document(&workload, &args)["stage3_plan_selection"]["error"].clone();
+    assert!(error.is_string(), "a plan was selected");
+    args.push("--summary");
+    assert_eq!(
+        document(&workload, &args),
+        json!({"stage3_plan_selection": {"feasible": false, "error": error}})
+    );
+
+    let file = TempFile::json(&workload);
+    let output = planner(&[
+        "--workload",
+        file.path(),
+        "--run-until",
+        "stage2",
+        "--summary",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("--summary needs --run-until stage3"),
+        "{stderr}"
+    );
 }
 
 /// The selected plan's `per_node` entries carry the node's operator,
@@ -1284,7 +1335,8 @@ fn per_node_costs_show_operator_timing_and_predicted_cpu() {
     }
     let total = cost["cpu_core_seconds_per_second"].as_f64().unwrap();
     assert!(total > 0.0);
-    assert!((total - sum).abs() <= 1e-9 * total, "{total} vs {sum}");
+    // 1e-4: the document's numbers are rounded to 5 significant digits.
+    assert!((total - sum).abs() <= 1e-4 * total, "{total} vs {sum}");
     assert!(
         timings.is_subset(&HashSet::from([
             "ingestion_time".to_owned(),
@@ -2428,9 +2480,9 @@ fn read_plan_file(path: &str) -> asap_planner::InstallablePlan {
 }
 
 /// Whether `plan`'s DAG is the plan `document` selected; the document's
-/// numbers are rounded to 12 significant digits, so the file's are too.
+/// numbers are rounded to 5 significant digits, so the file's are too.
 fn is_the_selected_plan(plan: &asap_planner::InstallablePlan, document: &Value) -> bool {
-    asap_planner_cli::stable_output::rounded_to_12_significant_digits(
+    asap_planner_cli::stable_output::rounded_to_5_significant_digits(
         serde_json::to_value(&plan.dag).unwrap(),
     ) == document["stage3_plan_selection"]["plan"]
 }

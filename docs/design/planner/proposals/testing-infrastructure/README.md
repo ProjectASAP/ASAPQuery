@@ -397,7 +397,8 @@ listed overlaps, stale tests and ignored tests. Its gaps are items under
 ## Design decisions
 
 All decided (2026-11-15; `case.toml` spec 2026-11-18). ProjectASAP/ASAPPlanner#1239 implemented
-D1, D3, D4 and D28; D2's 5 digits and `--summary` remain.
+D1, D3, D4 and D28; D2's 5 digits and `--summary` are implemented too
+(ported from ProjectASAP/ASAPPlanner#1715).
 
 ### A. Golden content
 

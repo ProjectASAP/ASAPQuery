@@ -182,7 +182,8 @@ fn sketch_plans_match_snapshots() {
 /// every optimum: each manifest workload, planned with every rule on (the
 /// default), with every rule off (`--search-space-pruning all=off`) and
 /// with the dominance off (`ASAP_STAGE3_THETA_DOMINANCE=off`), selects
-/// plans of the same cost (to 1e-9 relative), or fails the same way.
+/// plans of the same cost (to 1e-9 relative, read from the `--report-file`,
+/// whose numbers are not rounded), or fails the same way.
 #[test]
 #[ignore = "runs the release planner three times over the sketch workloads: see the module docs"]
 fn pruning_keeps_every_snapshot_optimum() {
@@ -194,26 +195,35 @@ fn pruning_keeps_every_snapshot_optimum() {
     let dir = snapshots_dir();
     let manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
-    let cost =
-        |document: &Value| document["stage3_plan_selection"]["cost"]["cost_per_second"].as_f64();
+    let report_file = scratch.join("report.json");
+    // The error, and the unrounded cost when a plan was selected.
+    let plan = |args: &[String], env: &[(&str, &str)]| -> (Value, Option<f64>) {
+        let _ = std::fs::remove_file(&report_file);
+        let mut args = args.to_vec();
+        args.extend(["--report-file".into(), report_file.display().to_string()]);
+        let document = asap_planner_with_env(&args, env, &scratch);
+        let cost = std::fs::read_to_string(&report_file).ok().map(|text| {
+            let report: Value = serde_json::from_str(&text).unwrap();
+            report["cost_per_second"].as_f64().expect("a priced plan")
+        });
+        (document["stage3_plan_selection"]["error"].clone(), cost)
+    };
     let mut failures = Vec::new();
     for entry in manifest["workloads"].as_array().unwrap() {
         let id = entry["id"].as_str().unwrap();
         let args = arguments(&manifest, entry);
-        let pruned = asap_planner(&args, &scratch);
+        let pruned = plan(&args, &[]);
         let mut off = args.clone();
         off.extend(["--search-space-pruning".to_owned(), "all=off".to_owned()]);
-        let unpruned = asap_planner(&off, &scratch);
-        let undominated =
-            asap_planner_with_env(&args, &[("ASAP_STAGE3_THETA_DOMINANCE", "off")], &scratch);
-        let error = |document: &Value| document["stage3_plan_selection"]["error"].clone();
+        let unpruned = plan(&off, &[]);
+        let undominated = plan(&args, &[("ASAP_STAGE3_THETA_DOMINANCE", "off")]);
         for (without, other) in [
             ("the rules", &unpruned),
             ("θ-family dominance", &undominated),
         ] {
-            match (cost(&pruned), cost(other)) {
+            match (pruned.1, other.1) {
                 (Some(a), Some(b)) if (a - b).abs() <= 1e-9 * a.abs().max(b.abs()) => {}
-                (None, None) if error(&pruned) == error(other) => {}
+                (None, None) if pruned.0 == other.0 => {}
                 (a, b) => failures.push(format!("{id}: {a:?}/s, {b:?}/s without {without}")),
             }
         }

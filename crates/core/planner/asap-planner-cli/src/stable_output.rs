@@ -1,7 +1,7 @@
 //! What keeps `asap_planner`'s JSON document the same across changes that
 //! do not change the plan's meaning, so it can be compared as text:
-//! canonical memo ids ([`CanonicalIds`]) and numbers rounded to 12
-//! significant digits ([`rounded_to_12_significant_digits`]).
+//! canonical memo ids ([`CanonicalIds`]) and numbers rounded to 5
+//! significant digits ([`rounded_to_5_significant_digits`]).
 //!
 //! The planner numbers memo groups and their candidates in insertion
 //! order, so a new rule or a reordered loop renumbers every later group,
@@ -204,24 +204,25 @@ fn candidate_order_key(candidate: &CandidateForMemoGroup) -> String {
     .to_string()
 }
 
-/// `value` with every non-integer number rounded to 12 significant digits,
-/// e.g. `0.30000000000000004` to `0.3`: the last digits of a cost move
-/// when the planner sums the same terms in another order.
-pub fn rounded_to_12_significant_digits(value: Value) -> Value {
+/// `value` with every non-integer number rounded to 5 significant digits,
+/// the precision of AWS cloud prices, e.g. `0.30000000000000004` to `0.3`:
+/// the last digits of a cost move when the planner sums the same terms in
+/// another order.
+pub fn rounded_to_5_significant_digits(value: Value) -> Value {
     match value {
         Value::Number(n) if n.is_f64() => {
             let x = n.as_f64().unwrap_or_default();
-            json!(format!("{x:.11e}").parse::<f64>().unwrap_or(x))
+            json!(format!("{x:.4e}").parse::<f64>().unwrap_or(x))
         }
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .map(|(key, value)| (key, rounded_to_12_significant_digits(value)))
+                .map(|(key, value)| (key, rounded_to_5_significant_digits(value)))
                 .collect(),
         ),
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
-                .map(rounded_to_12_significant_digits)
+                .map(rounded_to_5_significant_digits)
                 .collect(),
         ),
         other => other,
@@ -232,21 +233,21 @@ pub fn rounded_to_12_significant_digits(value: Value) -> Value {
 mod tests {
     use super::*;
 
-    /// A float keeps 12 significant digits; integers and other values are
+    /// A float keeps 5 significant digits; integers and other values are
     /// untouched.
     #[test]
-    fn floats_keep_12_significant_digits() {
+    fn floats_keep_5_significant_digits() {
         assert_eq!(
-            rounded_to_12_significant_digits(json!({
+            rounded_to_5_significant_digits(json!({
                 "cost": 0.1 + 0.2,
                 "small": 1.234567890123456e-9,
-                "count": 3,
-                "list": [2.0000000000001, "x"],
+                "count": 1234567,
+                "list": [2.000001, "x"],
             })),
             json!({
                 "cost": 0.3,
-                "small": 1.23456789012e-9,
-                "count": 3,
+                "small": 1.2346e-9,
+                "count": 1234567,
                 "list": [2.0, "x"],
             })
         );

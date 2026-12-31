@@ -16,6 +16,8 @@ use std::process::Command;
 
 use serde_json::Value;
 
+use super::asap_planner::TempFile;
+
 /// The repository root.
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..")
@@ -31,6 +33,20 @@ struct Selected {
     relative_gap: f64,
     variables: u64,
     rows: u64,
+}
+
+/// The document `command` prints and its `--report-file`, null when no plan
+/// was selected. The report's numbers are not rounded, the document's are.
+fn run_with_report(mut command: Command) -> (Value, Value) {
+    let report_file = TempFile::new("");
+    let output = command
+        .args(["--report-file", report_file.path()])
+        .output()
+        .unwrap();
+    let document = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    let report = std::fs::read_to_string(report_file.path()).unwrap();
+    (document, serde_json::from_str(&report).unwrap_or_default())
 }
 
 /// The selection for `workload` on `deployment` (a sketch plan snapshot
@@ -68,20 +84,15 @@ fn selected_with(
             .env("ASAP_STAGE3_TIE_BREAKS", "full")
             .env("ASAP_STAGE3_PATH_READS", "off");
     }
-    let output = command.output().unwrap();
-    let document: Value = serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    let (document, report) = run_with_report(command);
     let stage3 = &document["stage3_plan_selection"];
+    let gap = &report["optimality_gap"];
     Selected {
-        mean_latency_ms: stage3["milp_objective_mean_latency_ms"]
+        mean_latency_ms: gap["mean_latency_ms"]
             .as_f64()
             .unwrap_or_else(|| panic!("{workload}: no plan: {}", stage3["error"])),
-        lower_bound_ms: stage3["milp_optimality_gap"]["mean_latency_lower_bound_ms"]
-            .as_f64()
-            .unwrap(),
-        relative_gap: stage3["milp_optimality_gap"]["relative_gap"]
-            .as_f64()
-            .unwrap(),
+        lower_bound_ms: gap["mean_latency_lower_bound_ms"].as_f64().unwrap(),
+        relative_gap: gap["relative_gap"].as_f64().unwrap(),
         variables: stage3["milp_variables"].as_u64().unwrap(),
         rows: stage3["milp_constraints"].as_u64().unwrap(),
     }
@@ -264,8 +275,9 @@ fn the_measured_workloads_keep_their_optimum_in_a_bounded_model() {
 fn dominated_theta_families_are_left_out() {
     let workload =
         "crates/core/planner/asap-planner-cli/tests/sketch_plan_snapshots/workloads/topk-rate.json";
-    let run = |theta_dominance: &str| -> Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_asap_planner"))
+    let run = |theta_dominance: &str| -> (Value, Value) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_asap_planner"));
+        command
             .current_dir(root())
             .env("ASAP_STAGE3_FEASIBLE_PLAN_BOUND", "off")
             .env("ASAP_STAGE3_THETA_DOMINANCE", theta_dominance)
@@ -283,15 +295,20 @@ fn dominated_theta_families_are_left_out() {
                 "threshold_theta=off",
                 "--format",
                 "json",
-            ])
-            .output()
-            .unwrap();
-        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-        document["stage3_plan_selection"].clone()
+            ]);
+        run_with_report(command)
     };
     let (pruned, unpruned) = (run("on"), run("off"));
-    let variables = |stage3: &Value| stage3["milp_variables"].as_u64().unwrap();
-    let mean = |stage3: &Value| stage3["milp_objective_mean_latency_ms"].as_f64().unwrap();
+    let variables = |(document, _): &(Value, Value)| {
+        document["stage3_plan_selection"]["milp_variables"]
+            .as_u64()
+            .unwrap()
+    };
+    let mean = |(_, report): &(Value, Value)| {
+        report["optimality_gap"]["mean_latency_ms"]
+            .as_f64()
+            .unwrap()
+    };
     assert!(
         variables(&pruned) < variables(&unpruned),
         "{} variables with the pruning, {} without",
@@ -474,7 +491,8 @@ fn assert_milp_latencies_are_plan_costs(
         .map(|(ms, weight)| ms * weight)
         .sum::<f64>()
         / weights.iter().sum::<f64>();
-    let close = |a: f64, b: f64| (a - b).abs() <= 1e-6 * b.abs().max(1.0);
+    // 1e-4: the document's MILP latencies are rounded to 5 significant digits.
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-4 * b.abs().max(1.0);
     assert!(
         close(milp_mean_ms, plan_cost_mean_ms),
         "{name} (exact {exact}): MILP mean {milp_mean_ms} ms, plan_cost {plan_cost_mean_ms} ms"

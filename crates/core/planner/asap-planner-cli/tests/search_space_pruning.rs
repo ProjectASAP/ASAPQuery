@@ -81,27 +81,35 @@ fn run(
 
 /// The stage document of `workload` planned to Stage 3 under
 /// `capabilities`, with each rule of `off` switched off and the
-/// environment `env`. Panics when the run fails or Stage 3 selects no
-/// plan.
+/// environment `env`; its `cost_per_second` is the `--report-file`'s,
+/// which is not rounded, so costs compare to 1e-9. Panics when the run
+/// fails or Stage 3 selects no plan.
 fn plan_with(workload: &Value, capabilities: &Value, off: &[&str], env: &[(&str, &str)]) -> Value {
     let settings: Vec<String> = off.iter().map(|rule| format!("{rule}=off")).collect();
-    let args: Vec<&str> = settings
-        .iter()
-        .flat_map(|setting| ["--search-space-pruning", setting.as_str()])
-        .collect();
+    let report_file = TempFile::new("");
+    let mut args = vec!["--report-file", report_file.path()];
+    args.extend(
+        settings
+            .iter()
+            .flat_map(|setting| ["--search-space-pruning", setting.as_str()]),
+    );
     let output = run(workload, capabilities, &args, env);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
         "asap_planner with {off:?} off failed: {stderr}"
     );
-    let document: Value =
+    let mut document: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {stderr}"));
     assert!(
         document["stage3_plan_selection"]["error"].is_null(),
         "no plan: {}",
         document["stage3_plan_selection"]["error"]
     );
+    let report: Value =
+        serde_json::from_str(&std::fs::read_to_string(report_file.path()).unwrap()).unwrap();
+    document["stage3_plan_selection"]["cost"]["cost_per_second"] =
+        report["cost_per_second"].clone();
     document
 }
 
@@ -266,12 +274,13 @@ fn stage3_reports_the_greedy_and_lp_bounds() {
     let lower = field(&reported, "milp_lp_bound_cost_per_second")
         .as_f64()
         .expect("an LP bound");
+    // 1e-4: the document's bounds are rounded to 5 significant digits.
     assert!(
-        upper >= optimum * (1.0 - 1e-9),
+        upper >= optimum * (1.0 - 1e-4),
         "upper {upper:e} < optimum {optimum:e}"
     );
     assert!(
-        lower <= optimum * (1.0 + 1e-9),
+        lower <= optimum * (1.0 + 1e-4),
         "lower {lower:e} > optimum {optimum:e}"
     );
     assert_same_cost(&plain, &reported, "bounds");
