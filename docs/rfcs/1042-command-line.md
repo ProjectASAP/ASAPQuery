@@ -290,6 +290,28 @@ asapdb serve --workload workload.json --config asapdb.yaml \
 The [appendix](#appendix-server-flags-to-configuration-keys) lists every
 setting.
 
+#### Which settings belong in the file
+
+Who has enough information to choose a value decides where the setting goes:
+
+| Kind | Who chooses the value | Where it is | Examples |
+|---|---|---|---|
+| Basic | Only the user can | The file, and the quickstart | Addresses, the data directory, `data_sources`, `existing_database` |
+| Resources and trade-offs | AsapDB chooses a default, and the user can change it | The file, and an "Advanced" section of the docs | Threads, memory limits, how late a sample may arrive, how often files are synced to disk |
+| Internal | Developers | Only the code, where tests and benchmarks can change it | Batch sizes, the time one view file covers |
+
+One question separates the last two kinds: **can one sentence tell a user when to
+change the setting?**
+
+- `storage.view_cache_max_bytes`: yes. "Lower it when the machine runs out of
+  memory; queries then get slower." It belongs in the file.
+- The number of samples grouped before they are added to views: no. Only a
+  benchmark can find a good value. It stays in the code.
+
+The docs give that sentence, with the cost of the change, for every advanced
+setting. Developers choose the internal values with benchmarks. If the best value
+depends on the machine or the workload, AsapDB should choose it automatically.
+
 #### `data_sources`: where data comes from
 
 `data_sources` lists one or more sources. The server accepts data only from the
@@ -463,6 +485,10 @@ A maintainer has chosen each option below.
   a setting is a limit, and in which unit. For example, `result_cache_bytes`
   becomes `result_cache_max_bytes`, and `value_col` becomes `value_column`, as in
   the file that `sql_tables` names. Renaming later would break users' files.
+- **Chosen: internal settings stay out of the file.** An `internal` section was
+  rejected because users would come to depend on it, and the values could then no
+  longer change freely. Hidden environment variables were rejected because nobody
+  could see that one was in effect.
 - **Chosen: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
 - **Chosen: no positional arguments.** Every input has a named flag, so a command
@@ -512,9 +538,9 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 - `--no-forward`: leaving out `existing_database` has the same effect.
 - `--measured-operation-costs`: the `cost_inputs` file already has a field for the
   measured costs. `asapdb plan` drops this flag too.
-- The flags below. They choose how the server works internally, so a user has no
-  reason to change them. The server keeps today's defaults, and tests and
-  benchmarks can still change the values in code.
+- The flags below, which are
+  [internal settings](#which-settings-belong-in-the-file). The server keeps
+  today's defaults.
 
 | Removed flag | What it sets |
 |---|---|
