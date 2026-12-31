@@ -313,9 +313,9 @@ data_sources:
     path: data.csv
     format: csv
     metric: cpu_usage
-    value_col: value
-    label_cols: [host, region]
-    timestamp_col: ts
+    value_column: value
+    label_columns: [host, region]
+    timestamp_column: ts
 ```
 
 The server reads a `file` source once, at startup, after the plan is ready. The
@@ -459,6 +459,10 @@ A maintainer has chosen each option below.
 - **Chosen: `serve` only warns about an unreachable database.** The server can
   still answer planned queries. Refusing to start, as the legacy ASAPQuery
   engine did, would tie the server's start to another system.
+- **Chosen: some keys get clearer names than their flags.** The name says whether
+  a setting is a limit, and in which unit. For example, `result_cache_bytes`
+  becomes `result_cache_max_bytes`, and `value_col` becomes `value_column`, as in
+  the file that `sql_tables` names. Renaming later would break users' files.
 - **Chosen: tuning settings use `--set`.** One flag per setting would keep
   `serve --help` as long as today.
 - **Chosen: no positional arguments.** Every input has a named flag, so a command
@@ -553,9 +557,9 @@ the collector views file.
 | `--ingest-file-advance-watermark` | `advance_watermark` |
 | `--ingest-format` | `format` |
 | `--ingest-metric-name` | `metric` |
-| `--ingest-value-col` | `value_col` |
-| `--ingest-label-cols` | `label_cols` |
-| `--ingest-timestamp-col` | `timestamp_col` |
+| `--ingest-value-col` | `value_column` |
+| `--ingest-label-cols` | `label_columns` |
+| `--ingest-timestamp-col` | `timestamp_column` |
 | `--ingest-timestamp-unit` | `timestamp_unit` |
 | `--ingest-start-ts-ms` | `start_ts_ms` |
 | `--ingest-ts-step-ms` | `ts_step_ms` |
@@ -581,7 +585,7 @@ the collector views file.
 | `--max-future-ms` | `max_future_ms` |
 | `--stream-start-ms` | `stream_start_ms` |
 | `--max-queued-samples` | `max_queued_samples` |
-| `--max-precompute-backlog` | `max_precompute_backlog` |
+| `--max-precompute-backlog` | `max_precompute_backlog_windows` |
 
 **`storage`**
 
@@ -595,7 +599,7 @@ the collector views file.
 | `--view-cache-idle-ms` | `view_cache_idle_ms` |
 | `--view-segment-ms` | `view_segment_ms` |
 | `--view-read` | `view_read` |
-| `--max-persist-backlog-bytes` | `max_persist_backlog_bytes` |
+| `--max-persist-backlog-bytes` | `persist_backlog_warning_bytes` |
 
 `data_dir` replaces `--view-dir` with the parent directory: views move to
 `data_dir/views/`.
@@ -605,7 +609,7 @@ the collector views file.
 | Flag today | Key |
 |---|---|
 | `--no-result-cache` | `result_cache` |
-| `--result-cache-bytes` | `result_cache_bytes` |
+| `--result-cache-bytes` | `result_cache_max_bytes` |
 | `--no-shared-results` | `shared_results` |
 | `--query-time-results-retention-ms` | `query_time_results_retention_ms` |
 | `--query-time-results-max-bytes` | `query_time_results_max_bytes` |
@@ -632,4 +636,4 @@ the collector views file.
 
 | Flag today | Key |
 |---|---|
-| `--run-memory-limit-bytes` | `run_memory_bytes` |
+| `--run-memory-limit-bytes` | `max_memory_bytes_per_run` |
