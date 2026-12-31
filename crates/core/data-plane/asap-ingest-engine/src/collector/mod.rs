@@ -60,7 +60,7 @@ use asap_storage_engine::Asapv1Decoder;
 use asap_storage_engine::{ColumnKind, Series, MAX_TIME_MS};
 
 use crate::ingestion::{ClosedWindow, Computed, DagIndex, Ingestion, Precompute};
-use crate::log_limiter::LogLimiter;
+use asap_self_instrumentation::LogLimiter;
 
 mod staging;
 mod view_metrics;
@@ -616,7 +616,11 @@ impl CollectorViews {
         detail: &dyn Fn() -> String,
     ) {
         let mut logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(suppressed) = logged.entry((view, reason)).or_default().ready() {
+        if let Some(suppressed) = logged
+            .entry((view, reason))
+            .or_default()
+            .suppressed_if_due()
+        {
             tracing::warn!(?view, reason, detail = %detail(), suppressed, "collector states rejected");
         }
     }

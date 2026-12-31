@@ -14,7 +14,6 @@ mod collector;
 mod declared_signs;
 mod engine;
 mod ingestion;
-mod log_limiter;
 mod push;
 mod raw_forward;
 mod sample_builder;
@@ -36,8 +35,7 @@ pub use sample_builder::{InterningSampleBuilder, SampleBuilder};
 // The signs the data workload declares, checked at ingest.
 pub use declared_signs::SignViolations;
 // Delivering accepted Remote Write bodies to the existing database.
-pub use log_limiter::LogLimiter;
-pub use raw_forward::{RawForwardOptions, RawForwarder, Reservation};
+pub use raw_forward::{RawForwardOptions, RawForwarder, Reservation, UndeliveredWrites};
 // The time bound a sample's time stays within, re-exported so an ingestion
 // adapter needs only this crate.
 pub use asap_storage_engine::MAX_TIME_MS;

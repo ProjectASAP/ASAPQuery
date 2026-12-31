@@ -8,6 +8,7 @@ edition.workspace = true
 # ingest engine's `SampleBuilder`, the ingest boundary.
 [dependencies]
 asap-ingest-engine.workspace = true
+asap-self-instrumentation.workspace = true
 csv = "1"
 serde_json.workspace = true
 # `YYYY-MM-DD HH:MM:SS` timestamps in JSON lines.

@@ -117,7 +117,7 @@ async fn main() {
         .as_millis() as i64;
     let end_ms = (now_ms - 60_000).div_euclid(WINDOW_MS) * WINDOW_MS;
     let start_ms = end_ms - minutes * 60_000;
-    let (view_cache_max_bytes, view_cache_idle_ms) = match budget.as_deref() {
+    let (view_cache_max_bytes, view_cache_retention_period_ms) = match budget.as_deref() {
         // Every window stays decoded: no budget (not even the cgroup's
         // default) and no idle eviction.
         Some("off") => (Some(u64::MAX), Some(0)),
@@ -140,7 +140,7 @@ async fn main() {
         result_cache: std::env::var("RESULT_CACHE").map_or(true, |v| v != "0"),
         view_dir: Some(dir.clone()),
         view_cache_max_bytes,
-        view_cache_idle_ms,
+        view_cache_retention_period_ms,
         view_read: match std::env::var("VIEW_READ").as_deref() {
             Ok("pread") => ViewRead::Pread,
             _ => ViewRead::Mmap,

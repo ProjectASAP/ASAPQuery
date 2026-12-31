@@ -3,7 +3,8 @@
 //! precompute per refresh group, query run per query text), query latency,
 //! the watermark, bytes held, and each thread's CPU time by name, rendered
 //! with the stores' and the engines' gauges in the Prometheus text format
-//! for `GET /metrics` ([`render_metrics`]).
+//! for `GET /metrics` ([`render_metrics`]); and what limits a repeated log
+//! message ([`LogLimiter`], [`OutageLog`]).
 
 #![warn(unreachable_pub)]
 
@@ -13,8 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+mod log_limiter;
 mod prometheus_text;
 
+pub use log_limiter::{LogLimiter, OutageLog};
 pub use prometheus_text::{
     render_metrics, Gauges, IngestionCounts, QueryTimeResultCounts, ResultCacheCounts,
     ViewTierGauges,

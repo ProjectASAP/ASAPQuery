@@ -126,7 +126,7 @@ async fn main() {
         result_cache: false,
         // Every window stays decoded in memory, whatever memory limit the
         // host's cgroup sets: no cold decode is timed.
-        view_cache_idle_ms: Some(0),
+        view_cache_retention_period_ms: Some(0),
         view_cache_max_bytes: Some(u64::MAX),
         ..EngineOptions::default()
     };

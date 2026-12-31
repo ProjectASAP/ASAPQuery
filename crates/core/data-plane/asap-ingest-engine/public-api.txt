@@ -98,9 +98,6 @@ pub type asap_ingest_engine::InterningSampleBuilder::Sample = asap_storage_engin
 pub type asap_ingest_engine::InterningSampleBuilder::Series = &'static asap_storage_engine::series_ids::Series
 pub fn asap_ingest_engine::InterningSampleBuilder::intern(&mut self, &[(&str, &str)]) -> &'static asap_storage_engine::series_ids::Series
 pub fn asap_ingest_engine::InterningSampleBuilder::sample(&'static asap_storage_engine::series_ids::Series, i64, f64) -> asap_storage_engine::store::RawSample
-pub struct asap_ingest_engine::LogLimiter
-impl asap_ingest_engine::LogLimiter
-pub fn asap_ingest_engine::LogLimiter::ready(&mut self) -> core::option::Option<u64>
 pub struct asap_ingest_engine::MorselBatching
 pub asap_ingest_engine::MorselBatching::max_age_ms: u64
 pub asap_ingest_engine::MorselBatching::max_samples: usize
@@ -120,6 +117,7 @@ pub fn asap_ingest_engine::RawForwarder::reserve(&self, u64) -> core::option::Op
 pub fn asap_ingest_engine::RawForwarder::start(asap_ingest_engine::RawForwardOptions) -> core::io::error::Result<Self>
 pub fn asap_ingest_engine::RawForwarder::status(&self) -> serde_json::value::Value
 pub fn asap_ingest_engine::RawForwarder::url(&self) -> &str
+pub async fn asap_ingest_engine::RawForwarder::wait_delivered(&self, tokio::time::instant::Instant) -> core::result::Result<(), asap_ingest_engine::UndeliveredWrites>
 impl core::ops::drop::Drop for asap_ingest_engine::RawForwarder
 pub fn asap_ingest_engine::RawForwarder::drop(&mut self)
 pub struct asap_ingest_engine::Reservation<'a>
@@ -132,6 +130,9 @@ pub asap_ingest_engine::SignViolations::first: alloc::string::String
 pub asap_ingest_engine::SignViolations::sample_count: u64
 impl core::fmt::Display for asap_ingest_engine::SignViolations
 pub fn asap_ingest_engine::SignViolations::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct asap_ingest_engine::UndeliveredWrites
+pub asap_ingest_engine::UndeliveredWrites::bytes: u64
+pub asap_ingest_engine::UndeliveredWrites::requests: u64
 pub struct asap_ingest_engine::ViewIdentityError
 pub asap_ingest_engine::ViewIdentityError::metric: alloc::string::String
 pub asap_ingest_engine::ViewIdentityError::reason: alloc::string::String

@@ -61,7 +61,7 @@ pub use store::{
 // How a plan's sources and collector states map onto the stores.
 pub use persist::Asapv1Decoder;
 pub use segment::with_view_layout_states;
-pub use store::{column_kind, scanned_metrics, stored_metric, ColumnKind};
+pub use store::{column_kind, scanned_metrics, ColumnKind};
 
 /// For this crate's tests and the micro benchmarks only (feature
 /// `test-support`): the view files below the handles, where a window is

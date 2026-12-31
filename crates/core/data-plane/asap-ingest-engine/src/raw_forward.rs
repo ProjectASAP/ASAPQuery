@@ -11,8 +11,9 @@
 //! their own thread and retried until the existing database accepts them (2xx), with
 //! an exponential backoff on 429, 5xx, timeouts and connection errors. Any
 //! other answer (a 4xx: the existing database will never accept that body) drops the
-//! body and counts it. The queue is in memory: a crash loses at most the
-//! bytes queued.
+//! body and counts it. The queue is in memory: a shutdown waits for it
+//! ([`RawForwarder::wait_delivered`]), and a crash loses at most the bytes
+//! queued.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -23,7 +24,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
-use crate::log_limiter::LogLimiter;
+use asap_self_instrumentation::{LogLimiter, OutageLog};
 
 /// How raw samples are forwarded.
 #[derive(Debug, Clone)]
@@ -66,11 +67,34 @@ struct Shared {
     options: RawForwardOptions,
     queue: Mutex<VecDeque<Bytes>>,
     ready: Notify,
+    /// Notified when bytes leave `Counters::queued_bytes`.
+    released: Notify,
     counters: Counters,
     /// Limits how often a rejected body is logged.
-    rejections_logged: Mutex<LogLimiter>,
+    rejection_log_limiter: Mutex<LogLimiter>,
+    /// Logs that deliveries fail, and that they work again.
+    outage: OutageLog,
+    /// Limits how often a full queue is logged.
+    refusal_log_limiter: Mutex<LogLimiter>,
     /// Set when the forwarder is dropped: the workers stop.
     closed: AtomicBool,
+}
+
+impl Shared {
+    /// `bytes` are no longer reserved, queued or in delivery.
+    fn release(&self, bytes: u64) {
+        self.counters
+            .queued_bytes
+            .fetch_sub(bytes, Ordering::SeqCst);
+        self.released.notify_waiters();
+    }
+}
+
+/// The writes a shutdown left undelivered; one in delivery counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UndeliveredWrites {
+    pub requests: u64,
+    pub bytes: u64,
 }
 
 /// Delivers accepted Remote Write bodies to the existing database.
@@ -90,15 +114,16 @@ impl Reservation<'_> {
     pub fn commit(mut self, body: Bytes) {
         self.committed = true;
         let shared = &self.forwarder.shared;
+        // Counted first: a worker may deliver the body at once.
+        shared
+            .counters
+            .queued_requests
+            .fetch_add(1, Ordering::SeqCst);
         shared
             .queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push_back(body);
-        shared
-            .counters
-            .queued_requests
-            .fetch_add(1, Ordering::SeqCst);
         shared.ready.notify_one();
     }
 }
@@ -106,11 +131,7 @@ impl Reservation<'_> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         if !self.committed {
-            self.forwarder
-                .shared
-                .counters
-                .queued_bytes
-                .fetch_sub(self.bytes, Ordering::SeqCst);
+            self.forwarder.shared.release(self.bytes);
         }
     }
 }
@@ -122,8 +143,11 @@ impl RawForwarder {
             options,
             queue: Mutex::new(VecDeque::new()),
             ready: Notify::new(),
+            released: Notify::new(),
             counters: Counters::default(),
-            rejections_logged: Mutex::default(),
+            rejection_log_limiter: Mutex::default(),
+            outage: OutageLog::default(),
+            refusal_log_limiter: Mutex::default(),
             closed: AtomicBool::new(false),
         });
         let worker_shared = shared.clone();
@@ -161,6 +185,18 @@ impl RawForwarder {
             let total = current.saturating_add(bytes);
             if current > 0 && total > max {
                 counters.refused.fetch_add(1, Ordering::Relaxed);
+                let logged = self.shared.refusal_log_limiter.lock();
+                if let Some(suppressed) = logged
+                    .unwrap_or_else(|e| e.into_inner())
+                    .suppressed_if_due()
+                {
+                    tracing::warn!(
+                        queued_bytes = current,
+                        max_queued_bytes = max,
+                        suppressed,
+                        "writes refused (503): the queue of writes to the existing database is full"
+                    );
+                }
                 return None;
             }
             match counters.queued_bytes.compare_exchange(
@@ -177,6 +213,30 @@ impl RawForwarder {
                     })
                 }
                 Err(now) => current = now,
+            }
+        }
+    }
+
+    /// Waits until every accepted write is delivered, or until `deadline`:
+    /// `Err` with what is left then. The caller has stopped accepting
+    /// writes. The deliveries stop when this is dropped.
+    pub async fn wait_delivered(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), UndeliveredWrites> {
+        let counters = &self.shared.counters;
+        loop {
+            // Before the count is read, so that a release after it wakes this.
+            let released = self.shared.released.notified();
+            let bytes = counters.queued_bytes.load(Ordering::SeqCst);
+            if bytes == 0 {
+                return Ok(());
+            }
+            if tokio::time::timeout_at(deadline, released).await.is_err() {
+                return Err(UndeliveredWrites {
+                    requests: counters.queued_requests.load(Ordering::SeqCst),
+                    bytes,
+                });
             }
         }
     }
@@ -295,8 +355,20 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                 .body(body.clone())
                 .send()
                 .await;
+            let failed = |reason: &dyn std::fmt::Display| {
+                shared.outage.failed(|| {
+                    tracing::warn!(
+                        %reason,
+                        queued_bytes = shared.counters.queued_bytes.load(Ordering::Relaxed),
+                        "the existing database does not take writes; they wait in memory until it does"
+                    );
+                });
+            };
             let retry = match attempt {
                 Ok(response) if response.status().is_success() => {
+                    shared.outage.worked(|| {
+                        tracing::info!("the existing database takes writes again");
+                    });
                     shared.counters.delivered.fetch_add(1, Ordering::Relaxed);
                     shared
                         .counters
@@ -307,18 +379,22 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                 Ok(response)
                     if response.status().as_u16() == 429 || response.status().is_server_error() =>
                 {
+                    failed(&response.status());
                     true
                 }
                 Ok(response) => {
-                    let logged = shared.rejections_logged.lock();
-                    if let Some(suppressed) = logged.unwrap_or_else(|e| e.into_inner()).ready() {
+                    let logged = shared.rejection_log_limiter.lock();
+                    if let Some(suppressed) = logged
+                        .unwrap_or_else(|e| e.into_inner())
+                        .suppressed_if_due()
+                    {
                         tracing::warn!(status = %response.status(), suppressed, "the existing database rejected a Remote Write body; dropped");
                     }
                     shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
                     false
                 }
                 Err(error) => {
-                    tracing::debug!(%error, "existing database unreachable; retrying");
+                    failed(&error);
                     true
                 }
             };
@@ -331,11 +407,8 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
         }
         shared
             .counters
-            .queued_bytes
-            .fetch_sub(body.len() as u64, Ordering::SeqCst);
-        shared
-            .counters
             .queued_requests
             .fetch_sub(1, Ordering::SeqCst);
+        shared.release(body.len() as u64);
     }
 }

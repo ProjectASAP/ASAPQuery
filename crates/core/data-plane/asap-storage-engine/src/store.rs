@@ -1342,7 +1342,7 @@ impl DataStore for Snapshot {
         request: &RawDataRequest,
         context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
-        let metric = stored_metric(source);
+        let metric = source_name(source);
         // Without pushdown the store reads by the time range only; the
         // executor applies every predicate either way.
         let unselected = RawDataRequest {
@@ -2782,21 +2782,16 @@ impl PublishedStore {
     }
 }
 
-/// Every metric a `Scan` of `nodes` reads.
+/// Every stored metric a `Scan` of `nodes` reads: a time series' metric, or
+/// the metric a SQL table names. The data plane stores time series only; a
+/// table's rows are its metric's samples, each with its time, its `value` and
+/// its labels as the table's other columns ([`column_kind`]).
 pub fn scanned_metrics<'a>(
     nodes: impl IntoIterator<
         Item = &'a asap_executor::planner::plan::physical_asap_dag::PhysicalASAPDAGNode,
     >,
 ) -> BTreeSet<String> {
     source_names(nodes).into_iter().map(str::to_owned).collect()
-}
-
-/// The stored metric a `Scan` of `source` reads: a time series' metric,
-/// or the metric a SQL table names. The data plane stores time series
-/// only; a table's rows are its metric's samples, each with its time, its
-/// `value` and its labels as the table's other columns ([`column_kind`]).
-pub fn stored_metric(source: &Source) -> &str {
-    source_name(source)
 }
 
 #[cfg(test)]
