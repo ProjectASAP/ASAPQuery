@@ -17,7 +17,7 @@ repository ([Repository layout](../repo-layout.md#cratesbenchmarks-versus-eval))
 
 ## Against other systems
 
-`eval/` compares AsapDB with other systems and runs the live demo
+`eval/` compares AsapDB with other systems
 ([eval/README.md](https://github.com/ProjectASAP/AsapDB/blob/main/eval/README.md)). Benchmark suites shared across
 projects live in the ASAPBench repository.
 

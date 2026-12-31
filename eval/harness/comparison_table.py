@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The ASAP data plane vs VictoriaMetrics demo table, from report.py's
+"""The ASAP data plane vs VictoriaMetrics comparison table, from report.py's
 report.json: absolute numbers per arm and per component (CPU core-seconds
 in the ingest and query phases, peak and steady RSS), per query latency
 (mean, max) and accuracy, and ASAPPlanner's planning as a separate one-time
@@ -20,7 +20,7 @@ import json
 import re
 from pathlib import Path
 
-DEMO_ARMS = ("asap", "asapquery", "victoriametrics", "vmcluster", "prometheus")
+COMPARED_ARMS = ("asap", "asapquery", "victoriametrics", "vmcluster", "prometheus")
 ARM_TITLES = {
     "asap": "ASAP data plane (ASAPPlanner plan, no existing_database)",
     "asapquery": "ASAPQuery query_engine_rust (its own planner's plan, forwards to its own VictoriaMetrics)",
@@ -164,7 +164,7 @@ def main():
     if any(q.get("range") for q in json.loads((args.prep / "queries.json").read_text())["queries"]):
         report["mode"] = "range"
     planning, line = planning_line(args.prep)
-    arms = [a for a in DEMO_ARMS if a in report["arms"]]
+    arms = [a for a in COMPARED_ARMS if a in report["arms"]]
 
     queries_json = json.loads((args.prep / "queries.json").read_text())
     rng = next((q["range"] for q in queries_json["queries"] if q.get("range")), None)
@@ -331,7 +331,7 @@ def main():
     lines.append("")
     lines.append(line)
     text = "\n".join(lines) + "\n"
-    (args.run / "demo_table.txt").write_text(text)
+    (args.run / "comparison_table.txt").write_text(text)
     print(text, end="")
     if args.textfile_dir:
         args.textfile_dir.mkdir(parents=True, exist_ok=True)

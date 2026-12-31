@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ASAP accuracy against VictoriaMetrics as ground truth, for one finished run.
 
-Adopted from the 2026-11-20 campaign's tools/accuracy_vs_vm.py (same method
+Adopted from an earlier accuracy_vs_vm.py (same method
 and table); additions: it writes the per-evaluation reference answers that
 report.py reads, handles range runs, and maps evaluation times between arms
 that ran one after another (each arm has its own feed start).
@@ -198,7 +198,7 @@ def main():
             # At the end of the feed (the data are hours old when this runs later).
             feed_end = max([sent_until_ms or 0] + [v0 + off for (_, off) in V] + [v0 + off for (_, off) in A]) + 120_000
             # Per metric name (2026-11-23): one query over every series exceeds the
-            # unique-series limit at demo scale (HTTP 422), which left every point unverified.
+            # unique-series limit at large scale (HTTP 422), which left every point unverified.
             try:
                 names = sorted(json.load(open(prep / "feeder_table.json"))["workloads"][0]["e2e"]["metrics"])
             except Exception:  # noqa: BLE001

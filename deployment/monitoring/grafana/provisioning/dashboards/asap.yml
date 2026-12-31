@@ -1,6 +1,6 @@
 apiVersion: 1
 providers:
-  - name: asap-demo
+  - name: asap
     folder: ASAP
     type: file
     allowUiUpdates: true

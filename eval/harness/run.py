@@ -459,7 +459,7 @@ def disk_limited_dir(directory, size_bytes=None):
     """With a disk limit: `directory` becomes the mount point of its own ext4
     filesystem of exactly LIMITS["disk_bytes"] (a loop-mounted image
     `<directory>.img` beside it), so the engine's data can never exceed it
-    (ENOSPC instead). The image stays after the run; run_vm_demo.sh unmounts."""
+    (ENOSPC instead). The image stays after the run; compare_systems.sh unmounts."""
     size_bytes = size_bytes or (LIMITS or {}).get("disk_bytes")
     if not size_bytes:
         return None
@@ -1218,7 +1218,7 @@ def finish_reference_feed(arm, query_url, last_eval_ms):
     # Every metric the feed has (not only data/data_total: workloads rename and add
     # metrics): the earliest last sample over all series.
     # Per metric name (2026-11-22): one query over every series exceeds VictoriaMetrics'
-    # unique-series limit at demo scale (HTTP 422).
+    # unique-series limit at large scale (HTTP 422).
     try:
         names = sorted(read_json(arm.prep / "feeder_table.json")["workloads"][0]["e2e"]["metrics"])
     except Exception:  # noqa: BLE001
@@ -1269,7 +1269,7 @@ def query_phase_ms(queries, rounds, query_phase_s):
     return rounds * max(q["interval_ms"] for q in queries)
 
 
-# QUERIES_FROM_START=1 (2026-11-22, demo run model): queries run from the feed's start
+# QUERIES_FROM_START=1: queries run from the feed's start
 # (first evaluation one interval after it, windows filling), not after the longest
 # lookback; the run lasts --query-phase-s from the start. No backfill.
 QUERIES_FROM_START = os.environ.get("QUERIES_FROM_START") == "1"
@@ -1513,7 +1513,7 @@ def agent():
 
 def run_arm(name, prep, run_dir, rounds, start_ms=None, query_phase_s=None):
     delay_s = DELAY_S[name]
-    # A query with `engines` (2026-11-22, demo48) is sent only to those arms.
+    # A query with `engines` is sent only to those arms.
     queries = [q for q in read_json(prep / "queries.json")["queries"] if name in q.get("engines", [name])]
     engine = RemoteEngine(name, prep, run_dir) if ENGINE_SSH else LocalEngine(name, prep, run_dir)
     arm = engine.arm
@@ -1582,7 +1582,7 @@ def run_arm(name, prep, run_dir, rounds, start_ms=None, query_phase_s=None):
                     result = {"error": str(e)}
             except Exception as e:  # noqa: BLE001 - recorded, not fatal
                 status, headers, latency, result = None, {}, None, {"error": str(e)}
-            # ANSWER_RESULTS_EVERY=N (2026-11-22, 6 h demo runs): keep the full result of user 0's
+            # ANSWER_RESULTS_EVERY=N (for runs of hours): keep the full result of user 0's
             # evaluations whose index counted from the feed start is a multiple of N (2026-11-23:
             # was the absolute grid index, which differs between arms started at different
             # times; now the same offsets in every arm, so they are checked against the reference); every

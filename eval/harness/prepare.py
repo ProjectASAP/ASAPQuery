@@ -87,7 +87,7 @@ def query_interval_ms(q):
 
 def query_range(q):
     """The query's range request {step_ms, span_ms}: --range for every query, else the
-    manifest query's own `range` (2026-11-22, demo48: one range panel among instant
+    manifest query's own `range` (one range panel among instant
     queries), else None."""
     if RANGE:
         return {"step_ms": RANGE["step_ms"], "span_ms": RANGE["span_ms"]}
@@ -242,7 +242,7 @@ def scaled_manifest(manifest, label0):
     # metrics; a label marked `scale_with_label0` gets --label0 values.
     for spec in manifest.get("extra_metrics", {}).values():
         for label in spec["labels"]:
-            # true: label_0's cardinality; a number (2026-11-22, demo48): round(label_0 x it).
+            # true: label_0's cardinality; a number: round(label_0 x it).
             factor = label.pop("scale_with_label0", False)
             if factor and label0:
                 label["cardinality"] = max(1, round(label0 * float(factor)))
@@ -262,7 +262,7 @@ def scaled_manifest(manifest, label0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--set", required=True,
-                        help="seed-862, seed-862-x5, seed-862-long, or demo (../workloads/*.json)")
+                        help="seed-862, seed-862-x5, seed-862-long, or eval (../workloads/*.json)")
     parser.add_argument("--workload", required=True, help="workload-01 .. workload-10, or dashboard-heavy")
     parser.add_argument("--label0", type=int, help="label_0 values per job (scales the series count)")
     parser.add_argument("--out", required=True)
@@ -356,7 +356,7 @@ def main():
     manifest["data_facts"]["column_magnitudes"] = declared_magnitudes(manifest, table)
     write_json(out / "manifest.json", manifest)
     write_json(out / "feeder_table.json", table)
-    # FEEDER_SHARDS=N (2026-11-22, demo48): N feeder tables (feeder_table.<i>.json), the
+    # FEEDER_SHARDS=N: N feeder tables (feeder_table.<i>.json), the
     # metrics split by samples/s (a paired metric with its base), one feeder process each.
     # Values do not change: the feeder seeds each metric from its name.
     for old in out.glob("feeder_table.*.json"):
@@ -416,7 +416,7 @@ def main():
             shutil.copy(pilot_dir(args.set, args.workload) / name, asapq / name)
 
     if not args.skip_plan:
-        # A query with `engines` not naming asap (2026-11-22, demo48: L1, L5) is not planned;
+        # A query with `engines` not naming asap is not planned;
         # the asap arm does not send it (run.py).
         prepare_backend(out, [q for q in promql if "asap" in q.get("engines", ["asap"])])
     print(out)

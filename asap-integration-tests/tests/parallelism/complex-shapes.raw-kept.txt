@@ -1,4 +1,4 @@
-# demo-complex-shapes.raw-kept: corpus workload, raw data kept
+# complex-shapes.raw-kept: corpus workload, raw data kept
 # plan views: 28 SummaryTumblingWindowChain, 29 SummaryMergeWindows, 30 SummaryMergeWindows, 31 SummaryMergeWindows, 37 SummaryTumblingWindowChain, 38 SummaryMergeWindows, 39 SummaryMergeWindows, 40 SummaryMergeWindows, 48 SummaryTumblingWindowChain, 49 SummaryMergeWindows, 50 SummaryMergeWindows, 51 SummaryMergeWindows, 59 SummaryTumblingWindowChain, 60 SummaryMergeWindows, 61 SummaryMergeWindows, 69 SummaryTumblingWindowChain, 70 SummaryMergeWindows, 71 SummaryMergeWindows
 
 == threads: ingest 1, close-time 1, query 1; build as samples arrive: off; query-time sharing: on ==
