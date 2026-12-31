@@ -13,6 +13,7 @@
 
 #![warn(unreachable_pub)]
 
+mod durable_files;
 mod label_selection;
 mod memory_budget;
 mod open;
@@ -39,6 +40,8 @@ pub use store::{kept_ms, millis, window_end, RawSample};
 // plan hash that names the view files.
 pub use memory_budget::{default_view_cache_budget, own_cgroup, read_cgroup, CgroupMemory};
 pub use persist::{plan_hash, DEFAULT_SEGMENT_MS};
+// Files the server writes beside the views: the plan and the collector views.
+pub use durable_files::{create_dir_durably, write_durably};
 pub use persist_pool::{PersistBacklog, PersistOptions, PersistPool};
 pub use segment::ViewRead;
 pub use store::ViewTier;

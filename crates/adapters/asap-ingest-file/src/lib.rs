@@ -78,20 +78,6 @@ pub enum TimestampUnit {
     Millis,
 }
 
-impl std::str::FromStr for TimestampUnit {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, String> {
-        match text {
-            "seconds" => Ok(TimestampUnit::Seconds),
-            "millis" => Ok(TimestampUnit::Millis),
-            other => Err(format!(
-                "unknown timestamp unit {other:?}: expected \"seconds\" or \"millis\""
-            )),
-        }
-    }
-}
-
 impl TimestampUnit {
     /// `None` past the `i64` milliseconds.
     fn to_ms(self, timestamp: i64) -> Option<i64> {

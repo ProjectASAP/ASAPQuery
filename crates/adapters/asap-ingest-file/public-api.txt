@@ -13,9 +13,6 @@ pub asap_ingest_file::FileFormat::JsonLines::timestamp_unit: asap_ingest_file::T
 pub enum asap_ingest_file::TimestampUnit
 pub asap_ingest_file::TimestampUnit::Millis
 pub asap_ingest_file::TimestampUnit::Seconds
-impl core::str::traits::FromStr for asap_ingest_file::TimestampUnit
-pub type asap_ingest_file::TimestampUnit::Err = alloc::string::String
-pub fn asap_ingest_file::TimestampUnit::from_str(&str) -> core::result::Result<Self, alloc::string::String>
 pub struct asap_ingest_file::FileIngestError(pub alloc::string::String)
 impl core::error::Error for asap_ingest_file::FileIngestError
 impl core::fmt::Display for asap_ingest_file::FileIngestError

@@ -25,8 +25,6 @@ asap-installed-plan.workspace = true
 asap-self-instrumentation.workspace = true
 asap-storage-engine.workspace = true
 anyhow.workspace = true
-# `PrecomputeMode` is a command-line value of the data plane
-# (`precompute.mode`).
 futures = "0.3"
 # The workers that write to the existing database (`raw_forward`).
 reqwest.workspace = true

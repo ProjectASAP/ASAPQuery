@@ -23,6 +23,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
+use crate::log_limiter::LogLimiter;
+
 /// How raw samples are forwarded.
 #[derive(Debug, Clone)]
 pub struct RawForwardOptions {
@@ -65,6 +67,8 @@ struct Shared {
     queue: Mutex<VecDeque<Bytes>>,
     ready: Notify,
     counters: Counters,
+    /// Limits how often a rejected body is logged.
+    rejections_logged: Mutex<LogLimiter>,
     /// Set when the forwarder is dropped: the workers stop.
     closed: AtomicBool,
 }
@@ -119,6 +123,7 @@ impl RawForwarder {
             queue: Mutex::new(VecDeque::new()),
             ready: Notify::new(),
             counters: Counters::default(),
+            rejections_logged: Mutex::default(),
             closed: AtomicBool::new(false),
         });
         let worker_shared = shared.clone();
@@ -305,7 +310,10 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                     true
                 }
                 Ok(response) => {
-                    tracing::warn!(status = %response.status(), "the existing database rejected a Remote Write body; dropped");
+                    let logged = shared.rejections_logged.lock();
+                    if let Some(suppressed) = logged.unwrap_or_else(|e| e.into_inner()).ready() {
+                        tracing::warn!(status = %response.status(), suppressed, "the existing database rejected a Remote Write body; dropped");
+                    }
                     shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
                     false
                 }

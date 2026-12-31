@@ -14,6 +14,7 @@ use smallvec::{smallvec, SmallVec};
 
 use super::{outcome, reject, CollectorStateIngestReport};
 use crate::ingestion::{ClockReading, ClosedWindow, Ingestion, KeptWindows};
+use crate::log_limiter::LogLimiter;
 
 /// One state that passed the checks, for the coordinator to stage.
 pub(crate) struct ArrivedState {
@@ -165,6 +166,8 @@ pub(crate) struct Staging {
     /// their records still apply, and once none of theirs is held, the
     /// window is repaired ([`StageOutcome::repaired`]).
     marked_missing_base: BTreeSet<(usize, i64)>,
+    /// Limits how often a failed merge is logged.
+    merge_failures_logged: LogLimiter,
 }
 
 /// A committed window's state sequences. At commit almost every series
@@ -497,7 +500,9 @@ impl Staging {
                             metrics
                                 .collector_states
                                 .rejected(Some(view), reject::MERGE, 1);
-                            tracing::warn!(view, %error, "a collector state does not merge with the staged one");
+                            if let Some(suppressed) = self.merge_failures_logged.ready() {
+                                tracing::warn!(view, %error, suppressed, "a collector state does not merge with the staged one");
+                            }
                             outcome.incomplete.push(ClosedWindow {
                                 group: arrived.group,
                                 end_ms: arrived.end_ms,

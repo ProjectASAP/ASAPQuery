@@ -3,8 +3,7 @@
 
 use std::time::Duration;
 
-use asap_ingest_engine::InterningSampleBuilder;
-use asap_ingest_engine::{IngestError, InstalledPrecompute};
+use asap_ingest_engine::{IngestError, InstalledPrecompute, InterningSampleBuilder, LogLimiter};
 
 use crate::{read_file, FileIngestError, FileRead, FileSource};
 
@@ -30,6 +29,7 @@ pub async fn ingest_file(
 ) -> Result<FileRead, FileIngestError> {
     let reader = ingest.clone();
     let read = tokio::task::spawn_blocking(move || {
+        let mut refusals_logged = LogLimiter::default();
         read_file(&source, &mut InterningSampleBuilder, |batch| {
             // `try_ingest` takes the batch and drops it when busy, so each
             // try hands it a copy (`RawSample`: an interned series pointer,
@@ -38,7 +38,9 @@ pub async fn ingest_file(
                 match reader.try_ingest(batch.clone()) {
                     Ok(refused) => {
                         if let Some(refused) = &refused {
-                            tracing::warn!(path = %source.path.display(), "{refused}");
+                            if let Some(suppressed) = refusals_logged.ready() {
+                                tracing::warn!(path = %source.path.display(), suppressed, "{refused}");
+                            }
                         }
                         return Ok(());
                     }

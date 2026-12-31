@@ -98,6 +98,9 @@ pub type asap_ingest_engine::InterningSampleBuilder::Sample = asap_storage_engin
 pub type asap_ingest_engine::InterningSampleBuilder::Series = &'static asap_storage_engine::series_ids::Series
 pub fn asap_ingest_engine::InterningSampleBuilder::intern(&mut self, &[(&str, &str)]) -> &'static asap_storage_engine::series_ids::Series
 pub fn asap_ingest_engine::InterningSampleBuilder::sample(&'static asap_storage_engine::series_ids::Series, i64, f64) -> asap_storage_engine::store::RawSample
+pub struct asap_ingest_engine::LogLimiter
+impl asap_ingest_engine::LogLimiter
+pub fn asap_ingest_engine::LogLimiter::ready(&mut self) -> core::option::Option<u64>
 pub struct asap_ingest_engine::MorselBatching
 pub asap_ingest_engine::MorselBatching::max_age_ms: u64
 pub asap_ingest_engine::MorselBatching::max_samples: usize
