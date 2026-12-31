@@ -1,71 +1,58 @@
 # Quickstart: run AsapDB on its own
 
-Start AsapDB, send it sample data, and run your first query.
+See AsapDB answer queries over live sample data, in a Grafana dashboard that is
+already set up.
 
 ```text
-sample data ──> AsapDB <── your queries
+sample data ──> AsapDB <──queries── Grafana
 ```
 
-You tell AsapDB in advance which queries you want answered quickly. The file that
-lists them is called a **workload**. AsapDB keeps only the data those queries need.
-
-Already have Prometheus? You can
-[add AsapDB to it](drop-in-quickstart.md) instead.
+Already use Prometheus? See how to [run AsapDB with it](drop-in-quickstart.md).
 
 ## Before you start
 
-[Install AsapDB](installation.md). Run the commands below from the `AsapDB` folder
-you cloned. If you installed it with Docker, see
-[how to run them in a container](installation.md#docker).
+You need:
 
-## Look at the workload
+- Docker with Docker Compose
+- Ports 3000 (Grafana) and 8088 (AsapDB) free on your machine
 
-This page uses an
-[example workload](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/user-guide/quickstart-workload.json)
-about a website. It lists two PromQL queries:
+## Start everything
 
-| Query | What it answers |
+```sh
+git clone https://github.com/ProjectASAP/AsapDB
+cd AsapDB
+docker compose -f deployment/quickstart/standalone.yml up -d
+```
+
+This downloads and starts AsapDB, Grafana and a program that sends made-up website
+data to AsapDB.
+
+## Open the dashboard
+
+Wait about two minutes for enough data to arrive. Then open <http://localhost:3000>.
+
+The dashboard refreshes every 10 seconds and shows the latest answer to two
+questions:
+
+| Question | Query |
 |---|---|
-| `sum by (job) (rate(http_requests_total[1m]))` | How many requests per second did each job get over the last minute? |
-| `histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[1m])))` | Within how many seconds did 99% of each job's requests finish over the last minute? |
+| How many requests per second did each job get over the last minute? | `sum by (job) (rate(http_requests_total[1m]))` |
+| Within how many seconds did 99% of each job's requests finish over the last minute? | `histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[1m])))` |
 
-A workload also says how accurate each answer must be. This one asks for exact
-results.
+If a panel shows an error, there is not enough data yet. Wait a few more seconds.
 
-## Start AsapDB
-
-```sh
-asapdb serve --workload docs/examples/user-guide/quickstart-workload.json
-```
-
-Leave it running. AsapDB takes a moment to get ready. Open a second terminal and
-check on it:
-
-```sh
-asapdb status
-```
-
-The first line says `planning` while AsapDB gets ready, and `running` once you can
-use it.
-
-## Send sample data
-
-In the second terminal, run:
-
-```sh
-asapdb datagen
-```
-
-This sends made-up request counts and response times to AsapDB until you stop it. Leave it running
-for about 90 seconds before you continue: the queries cover a full minute of data,
-and AsapDB waits a little longer in case some data arrives late.
+AsapDB can answer these queries because they are listed in a file called a
+**workload**. It tells AsapDB which queries to prepare for, so that AsapDB keeps only
+the data they need. Here is
+[the workload for this page](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/user-guide/quickstart-workload.json).
 
 ## Run a query
 
-Open a third terminal and ask for the requests per second of each job:
+You can also send a query from your terminal:
 
 ```sh
-asapdb query --query-string 'sum by (job) (rate(http_requests_total[1m]))'
+docker exec asapdb asapdb query \
+  --query-string 'sum by (job) (rate(http_requests_total[1m]))'
 ```
 
 You get one row per job, and a line that says where the answer came from:
@@ -74,44 +61,19 @@ You get one row per job, and a line that says where the answer came from:
 answered by: the plan
 ```
 
-This means that AsapDB answered the query itself. If you get an error instead, there
-is not enough data yet. Wait a few seconds and try again.
+This means that AsapDB answered the query itself.
 
-Now ask for the response times:
+## Stop everything
 
-```sh
-asapdb query --query-string 'histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[1m])))'
-```
-
-The answer is in seconds.
-
-## Try a query that is not in the workload
+This stops the quickstart and deletes its data:
 
 ```sh
-asapdb query --query-string 'max(http_requests_total)'
-```
-
-```text
-answered by: nobody: the server refused the query
-```
-
-AsapDB does not answer this query, because the workload does not list it. You can add
-it to the workload and restart AsapDB, or
-[add AsapDB to your Prometheus](drop-in-quickstart.md), which then answers
-the queries that AsapDB does not.
-
-## Clean up
-
-Press Ctrl+C in the terminals that run `asapdb datagen` and `asapdb serve`. Then
-delete the folder where AsapDB stored its data:
-
-```sh
-rm -r asapdb-data
+docker compose -f deployment/quickstart/standalone.yml down -v
 ```
 
 ## Next steps
 
+- [Run AsapDB with Prometheus](drop-in-quickstart.md).
+- [Install AsapDB](installation.md) without the sample data.
 - Use your own queries: [write a workload](../workload/writing-a-workload.md).
 - Send your own data: [load data](../load-data.md).
-- Change the address, the data folder and other settings:
-  [configuration](../operate/configuration.md).

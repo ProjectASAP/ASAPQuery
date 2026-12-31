@@ -1,64 +1,44 @@
 # Installation
 
-Install AsapDB, then follow a quickstart.
+To try AsapDB with sample data, you do not need this page. Go straight to a quickstart:
+
+- [Run AsapDB on its own](quickstart.md)
+- [Run AsapDB with Prometheus](drop-in-quickstart.md)
+
+To install AsapDB itself, choose one of these:
 
 | Method | Best for | You need |
 |---|---|---|
-| [Docker](#docker) | Trying AsapDB without installing Rust | Docker |
-| [Cargo](#cargo) | Running `asapdb` from any folder | Rust and a C++ compiler |
-| [Build from source](#build-from-source) | Changing AsapDB's code | Rust and a C++ compiler |
+| [Download the Docker image](#download-the-docker-image) | Most people | Docker |
+| [Build the Docker image](#build-the-docker-image) | Running your own changes in Docker | Docker |
+| [Compile with Cargo](#compile-with-cargo) | Running AsapDB without Docker | Rust and a C++ compiler |
 
-There is no ready-made download yet, so every method starts by getting the code:
+## Download the Docker image
+
+```sh
+docker pull ghcr.io/projectasap/asapdb:latest
+```
+
+Run AsapDB commands through the image like this:
+
+```sh
+docker run --rm ghcr.io/projectasap/asapdb:latest --help
+```
+
+## Build the Docker image
 
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
+docker build -f deployment/Dockerfile -t ghcr.io/projectasap/asapdb:latest .
 ```
 
-## Docker
+Your image has the same name as the downloaded one, so the quickstarts use it too. To
+go back to the downloaded image, run `docker pull` as above.
 
-Build the image, then check that it works:
+## Compile with Cargo
 
-```sh
-docker build -f deployment/Dockerfile -t asapdb .
-docker run --rm asapdb --help
-```
-
-To follow the [first quickstart](quickstart.md) with Docker, start AsapDB like this:
-
-```sh
-docker run --rm --name asapdb -p 8088:8088 \
-  -v "$PWD/docs/examples/user-guide/quickstart-workload.json:/workload.json:ro" \
-  asapdb serve --workload /workload.json
-```
-
-For every other command on that page, put `docker exec asapdb` in front. For example:
-
-```sh
-docker exec asapdb asapdb status
-```
-
-## Cargo
-
-Install [what you need to build AsapDB](#what-you-need-to-build-asapdb), then run:
-
-```sh
-cargo install --locked --path bins/asapdb
-```
-
-## Build from source
-
-Install [what you need to build AsapDB](#what-you-need-to-build-asapdb), then run:
-
-```sh
-cargo build --release --locked -p asapdb
-export PATH="$PWD/target/release:$PATH"
-```
-
-The second line lets you type `asapdb` in this terminal. To work on the code, see
-[Build and test](../../developer-guide/build-and-test.md).
-
-## What you need to build AsapDB
+You need:
 
 - [Rust](https://www.rust-lang.org/tools/install), the latest stable version
 - A C++ compiler, `cmake` and `libclang`
@@ -69,16 +49,13 @@ On Debian or Ubuntu, this installs everything except Rust:
 sudo apt-get install git make cmake g++ libclang-dev
 ```
 
-## Check the install
+Then compile and install AsapDB:
 
 ```sh
-asapdb --help
+git clone https://github.com/ProjectASAP/AsapDB
+cd AsapDB
+cargo install --locked --path bins/asapdb
 ```
 
-This lists the commands. To see the options of one command, add `--help` to it, as in
-`asapdb serve --help`.
-
-## Next steps
-
-- [Run AsapDB on its own](quickstart.md), with sample data.
-- [Add AsapDB to your Prometheus](drop-in-quickstart.md).
+You can now run `asapdb` from any folder. To change AsapDB's code, see
+[Build and test](../../developer-guide/build-and-test.md).
