@@ -20,6 +20,8 @@ else
 fi
 (cd "$FEEDER/paced-feeder" && cargo build --release)
 install -m 0755 "$CARGO_TARGET_DIR/release/paced_feeder" "$BIN_DIR/"
+# The name the campaign jobs and build_backend.sh use.
+install -m 0755 "$CARGO_TARGET_DIR/release/paced_feeder" "$BIN_DIR/paced_feeder_realistic"
 (cd "$ASAPQ_BENCH/backend" && cargo build --release -p asapdb)
 install -m 0755 "$CARGO_TARGET_DIR/release/asapdb" "$BIN_DIR/"
 if [ "${ASAPQUERY_ENGINE:-0}" = 1 ]; then

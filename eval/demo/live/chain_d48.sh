@@ -1,16 +1,18 @@
 #!/bin/bash
 # Host-side live run of the final query workload (demo48 at 2,800 series: 21 queries, 19 planned and
 # 2 VictoriaMetrics-only; 4 feeder shards; 4 query users), as the final campaign prepared it (its plan,
-# feeder tables and manifest, unchanged), on backend 24342eab, with the same engine limits as the
+# feeder tables and manifest, unchanged), with the same engine limits as the
 # previous live runs (12 cores, 64 GiB with page cache, a 200 GiB filesystem per engine).
 # The previous run's data is moved aside, not deleted. Screenshots after 10 min, 1 h and 3 h
 # (the longest window, so every accuracy check has started).
-: "${ASAPQ_BENCH:?set ASAPQ_BENCH}" "${BENCH_ROOT:?set BENCH_ROOT}"
+# LIVE_COMMIT: the AsapDB commit to run, installed by campaign/build_backend.sh. The recorded run used
+# backend 24342eab, of the repository before AsapDB; its executables do not take these settings.
+: "${ASAPQ_BENCH:?set ASAPQ_BENCH}" "${BENCH_ROOT:?set BENCH_ROOT}" "${LIVE_COMMIT:?set LIVE_COMMIT}"
 set -u
 cd $ASAPQ_BENCH || exit 1
-[ -x $BENCH_ROOT/bin-live-2434-d48/asapdb ] || { echo "no $BENCH_ROOT/bin-live-2434-d48/asapdb"; exit 1; }
+[ -x $BENCH_ROOT/campaign-bin-$LIVE_COMMIT/asapdb ] || { echo "no $BENCH_ROOT/campaign-bin-$LIVE_COMMIT/asapdb"; exit 1; }
 [ -f demo/live/prep-demo48-s2800/backend/plan.json ] || { echo "no demo/live/prep-demo48-s2800"; exit 1; }
-export BIN_DIR=$BENCH_ROOT/bin-live-2434-d48 SERIES=2800 WORKLOAD=demo48 \
+export BIN_DIR=$BENCH_ROOT/campaign-bin-$LIVE_COMMIT SERIES=2800 WORKLOAD=demo48 \
        DATA_PLANE_ARGS="--set threads.precompute=12 --set storage.view_cache_max_bytes=0" LIMITS=1 START_LOAD_USERS=4 \
        AUX_CPUS=48-55 INGEST_GAUGE=data INGEST_SERIES_QUERY='max_over_time(data[30m])' INGEST_COUNT_QUERY=
 LIVE=demo/live

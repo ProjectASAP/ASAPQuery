@@ -375,7 +375,7 @@ start() {
   "$0" watchdog
   # START_LOAD_USERS=N: the query load runs from the start (queries from second 0, as in the plan).
   if [ -n "${START_LOAD_USERS:-}" ]; then "$0" load on "$START_LOAD_USERS"; fi
-  annotate "live run started: $WORKLOAD, $SERIES series, VictoriaMetrics v$VM_VERSION, $(basename "$SERVER_BIN") $(sha256sum "$SERVER_BIN" | cut -c1-12)"
+  annotate "live run started: $WORKLOAD, $SERIES series, VictoriaMetrics v$VM_VERSION, $("$BIN_DIR/asapdb" --version)"
   log "feed starts at $(date -u -d @$((start_ms / 1000)) +%T) UTC; ASAP panels answer once 1 h span + longest window of data exist"
   log "Grafana: ssh -N -L 13000:127.0.0.1:13000 <run host>, then http://127.0.0.1:13000/d/asap-demo (presentation) or /d/asap-vs-vm-live"
 }

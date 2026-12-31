@@ -21,8 +21,11 @@ are relative to this directory, `$ASAPQ_BENCH`.
 
 `demo/live/demo_sequence*.sh`, `demo/live/chain_*.sh`, `demo/live/after_sequence_limits.sh`
 and most of `campaign/` are records of the sequences that were run: they name
-specific builds (`$BENCH_ROOT/bin-live-<commit>`) and prepared directories,
-and are kept to show how the measurements were made, not as entry points.
+prepared directories and are kept to show how the measurements were made, not
+as entry points. `chain_*.sh` with `LIVE_COMMIT=<commit>` runs the build that
+`campaign/build_backend.sh <commit>` installed; the builds measured then are
+of the repository before AsapDB and do not take today's settings. The plan in
+a prepared directory must be of that commit too: prepare it again.
 
 ## Setup
 
