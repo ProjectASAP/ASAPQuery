@@ -562,7 +562,7 @@ fn series_group(task: &TaskView, copies: u32) -> SeriesGroup {
         ];
         (split, texts)
     } else {
-        let split = format!("split by series_id % {copies}: each sample goes to one shard");
+        let split = format!("split by series_id % {copies}: each sample goes to one ingest thread");
         let id = &task.id;
         let texts = vec![
             format!("{id} {split}"),
@@ -673,7 +673,7 @@ pub(super) fn timeline(
                     );
                     bar.short = format!("{} %{copies}={copy}", task.id);
                     bar.slice = Some(format!(
-                        "owns series_id % {copies} = {copy}: each sample goes to shard series_id % {copies}"
+                        "owns series_id % {copies} = {copy}: each sample goes to ingest thread series_id % {copies}"
                     ));
                     bar.copy = Some(CopyView {
                         first: copy,
@@ -1062,7 +1062,7 @@ pub(super) fn timeline(
             run.data = DataParallelismView::None;
             run.label = if task.shared {
                 format!(
-                    "{} shared · node {} · single flight",
+                    "{} · node {} · computed once for all queries that read it",
                     task.id, task.outputs[0]
                 )
             } else {
@@ -1520,10 +1520,10 @@ pub(super) fn timeline(
 
 fn thread_label(pool: ThreadPool, first: u32, last: u32) -> String {
     let (one, many) = match pool {
-        ThreadPool::IngestShards => ("shard", "shards"),
+        ThreadPool::IngestShards => ("ingest thread", "ingest threads"),
         ThreadPool::Source => ("collector", "collector"),
-        ThreadPool::CloseTimeWorkers => ("close-time worker", "close-time workers"),
-        ThreadPool::QueryWorkers => ("query worker", "query workers"),
+        ThreadPool::CloseTimeWorkers => ("precompute thread", "precompute threads"),
+        ThreadPool::QueryWorkers => ("query thread", "query threads"),
     };
     match (pool, first == last) {
         (ThreadPool::Source, _) => "collector (outside)".to_string(),
@@ -1556,13 +1556,13 @@ impl TimelineView {
         if self.windows.is_empty() {
             writeln!(
                 w,
-                "timeline: no ingest task, so no window; schematic time, 1 column = {TICKS_PER_COLUMN} ticks"
+                "timeline: no view to compute, so no window. The order is meaningful; the lengths are not measured. 1 column = {TICKS_PER_COLUMN} units"
             )
             .unwrap();
         } else {
             writeln!(
                 w,
-                "timeline: windows of {} (the shortest refresh interval), every window closing at the end of w{}; schematic time, 1 column = {TICKS_PER_COLUMN} ticks, 1 window = {} columns",
+                "timeline: windows of {} (the shortest of the plan); every window ends at the end of w{}. The order is meaningful; the lengths are not measured. 1 column = {TICKS_PER_COLUMN} units, 1 window = {} columns",
                 self.window,
                 WINDOWS - 1,
                 WINDOW / TICKS_PER_COLUMN
@@ -1585,7 +1585,7 @@ impl TimelineView {
         if !line.trim().is_empty() {
             writeln!(w, "{}", line.trim_end()).unwrap();
         }
-        let line = format!("{:head$}{}", "closes |, arrivals v", trim(&events));
+        let line = format!("{:head$}{}", "ends |, queries v", trim(&events));
         writeln!(w, "{}", line.trim_end()).unwrap();
         for (index, lane) in self.lanes.iter().enumerate() {
             for track in 0..lane.tracks {
@@ -1629,7 +1629,7 @@ impl TimelineView {
                 writeln!(w, "{}", line.trim_end()).unwrap();
             }
         }
-        writeln!(w, "\ndata split (once per task):").unwrap();
+        writeln!(w, "\nhow tasks are split into copies:").unwrap();
         let mut seen = BTreeSet::new();
         let mut any = false;
         for bracket in &self.brackets {
@@ -1645,9 +1645,9 @@ impl TimelineView {
             .unwrap();
         }
         if !any {
-            writeln!(w, "  none: every run is one copy").unwrap();
+            writeln!(w, "  none: every task runs as one copy").unwrap();
         }
-        writeln!(w, "\nruns (start-end ticks):").unwrap();
+        writeln!(w, "\nwhat runs (start-end, in units):").unwrap();
         let mut bars: Vec<&TimelineBar> = self.bars.iter().collect();
         bars.sort_by_key(|bar| (bar.start, bar.lane, bar.track));
         for bar in bars {
@@ -1685,7 +1685,7 @@ impl TimelineView {
             )
             .unwrap();
         }
-        writeln!(w, "\ncommits:").unwrap();
+        writeln!(w, "\nviews stored:").unwrap();
         if self.commits.is_empty() {
             writeln!(w, "  none").unwrap();
         }
@@ -1702,7 +1702,7 @@ impl TimelineView {
             )
             .unwrap();
         }
-        writeln!(w, "\narrivals:").unwrap();
+        writeln!(w, "\nqueries arrive:").unwrap();
         for arrival in &self.arrivals {
             writeln!(w, "  {:>3} {}", arrival.at, arrival.label).unwrap();
         }

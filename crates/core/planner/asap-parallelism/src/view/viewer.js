@@ -262,7 +262,7 @@ function dataText(data) {
     case 'by_series': return `×${data.copies} by series_id % ${data.copies}`;
     case 'by_time': return `range queries only: up to ${data.steps_in_flight} steps in flight`;
     case 'on_collector': return 'on the collector';
-    default: return 'serial (one copy)';
+    default: return 'one copy';
   }
 }
 
@@ -372,7 +372,7 @@ function render(view, legend) {
   const LEDE = {
     timeline: 'How the engines run this plan over time. A lane is one thread; a bar is one run of (a copy of) a task, its fill its data parallelism, its border when it is built. '
       + 'Different tasks on different lanes at once are node parallelism; copies of one run side by side (×N) are data parallelism. Solid red arrows: the receiver waits (sync); a query bar\'s "reads N views" tag: it reads stored views (no blocking; click it for the dashed arrows). '
-      + 'Schematic time: the order is meaningful, the lengths are not measured. Click a bar for its task.',
+      + 'The order is meaningful, the lengths are not measured. Click a bar for its task.',
     tasks: 'How the engines run this plan; data flows down. A box is one task (node parallelism); a node\'s fill is its data parallelism; mix = node parallelism between tasks, data parallelism inside them. Edges between tasks run box to box; click a node or a task for its details and its node-level edges.',
   };
   const show = (title, rows) => {
@@ -388,7 +388,7 @@ function render(view, legend) {
     ['outputs', task.outputs.join(', ')],
     ['waits for', task.waits_for.join(', ') || '-'],
     ['one window at a time', task.built ? (task.one_window_at_a_time ? 'yes' : 'no') : ''],
-    ['shared', task.built ? '' : (task.shared ? 'yes: single flight' : 'no')],
+    ['shared', task.built ? '' : (task.shared ? 'yes: computed once for all queries that read it' : 'no')],
     ['why', task.why],
   ];
 
@@ -406,7 +406,7 @@ function render(view, legend) {
   };
 
   const laneMeta = {
-    ingest: lane => [el('b', {}, 'ingest'), el('code', {}, `shards ${lane.shards}, close-time workers ${lane.close_time_workers}`)],
+    ingest: lane => [el('b', {}, 'ingest'), el('code', {}, `${lane.shards} ingest threads, ${lane.close_time_workers} precompute threads`)],
     query: lane => [el('b', {}, 'query'), el('code', {}, `workers ${lane.workers}`),
       el('div', {}, `data parallelism by time: up to ${lane.range_steps_in_flight} range steps in flight (range queries only)`)],
   };
@@ -569,10 +569,10 @@ const TL = Object.freeze({
 });
 
 const POOL_TEXT = {
-  ingest_shards: size => (size === 1 ? 'ingest shards · 1 thread'
-    : `ingest shards · ${size} threads · each sample goes to shard series_id % ${size}`),
+  ingest_shards: size => (size === 1 ? 'ingest threads · 1 thread'
+    : `ingest threads · ${size} threads · each sample goes to thread series_id % ${size}`),
   collector: () => 'collector',
-  close_time_workers: size => `close-time workers · ${size} thread${size === 1 ? '' : 's'}`,
+  close_time_workers: size => `precompute threads · ${size} thread${size === 1 ? '' : 's'}`,
   query_workers: size => `query workers · ${size} thread${size === 1 ? '' : 's'}`,
 };
 
