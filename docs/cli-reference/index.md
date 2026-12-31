@@ -164,7 +164,7 @@ asapdb plan --from-plan plan.json \
 |---|---|---|
 | `--config <CONFIG>` |  | The configuration file (YAML). A setting that the file leaves out takes its default |
 | `--set <KEY=VALUE>` |  | Set one setting. This overrides the configuration file. The name is the one in the file, for example `threads.ingest=8`, and the value is read as YAML. The name can also be a whole group, such as `existing_database`: the value then replaces the group, and settings that it leaves out take their defaults. You can give this flag several times |
-| `--deployment-capabilities <FILE>` |  | A file that says what the planner may use, such as raw samples or some kinds of sketches (the setting `planning.deployment_capabilities`) |
+| `--deployment-capabilities <FILE>` |  | A file that says what the planner may use, such as raw samples or some kinds of sketches, which are small summaries that give approximate answers (the setting `planning.deployment_capabilities`) |
 | `--cost-inputs <FILE>` |  | A file with the prices of CPU work, memory and disk, by which the planner compares plans (the setting `planning.cost_inputs`) |
 | `--ignore-accuracy-guarantees` | off | Take the cheapest plan, even if it is not proven to meet the accuracy targets (the setting `planning.ignore_accuracy_guarantees`) |
 | `--sql-tables <FILE>` |  | A file with the tables that the SQL queries read. A workload with SQL queries needs it (the setting `planning.sql_tables`) |

@@ -119,8 +119,9 @@ pub struct PlanningSettings {
     /// the column `value`.
     pub sql_tables: Option<PathBuf>,
     /// A JSON file that says what the planner may use: whether AsapDB may keep
-    /// raw samples, which kinds of sketches it may keep, and parts of a plan
-    /// that you rule out. The
+    /// raw samples, which kinds of sketches it may keep (a sketch is a small
+    /// summary of many samples that gives approximate answers), and rules for
+    /// what a plan must not contain. The
     /// [format](../api-reference/formats/deployment-capabilities.md) lists the
     /// fields. Without a file, or for a field that the file leaves out, the
     /// planner may use all that this server can do. Set it to rule something
@@ -541,12 +542,12 @@ impl ExistingDatabase {
 pub struct IngestSettings {
     /// Samples can arrive late, so AsapDB does not compute a window at the
     /// moment it ends. This setting is the time, in milliseconds, that it waits
-    /// first: it computes the window when it receives a sample that is this
-    /// much newer than the window's end, or, when no more samples arrive, when
-    /// its clock shows that time. A sample that arrives even later is added to
-    /// the finished window, or dropped if AsapDB no longer keeps that window.
-    /// Raise it when many samples arrive that late; the results of every window
-    /// are then ready that much later.
+    /// first. When no more samples arrive, AsapDB uses its own clock to tell
+    /// that the time is over. A sample that arrives even later is added to the
+    /// finished window, but the answers given before were computed without it.
+    /// If AsapDB no longer keeps the window, the sample is dropped. Raise it
+    /// when many samples arrive that late; the results of every window are then
+    /// ready that much later.
     pub allowed_lateness_ms: u64,
     /// AsapDB drops a sample whose time is more than this many milliseconds
     /// ahead of the server's clock, because one such sample could end windows
@@ -712,10 +713,10 @@ pub struct PrecomputeSettings {
     /// until the window has ended and is computed. This setting limits that
     /// memory. If the limit is reached while an earlier window is about to be
     /// finished, AsapDB waits for that, because it frees memory. Otherwise it
-    /// gives up the window whose views take the most memory: queries that need
-    /// this window are not answered by the plan, and later windows are computed
-    /// again. Default: no limit. Set it when these views could use up the
-    /// machine's memory.
+    /// gives up the window whose views take the most memory: the plan does not
+    /// answer queries that need this window. Other windows are not affected.
+    /// Default: no limit. Set it when these views could use up the machine's
+    /// memory.
     pub max_memory_bytes: Option<u64>,
 }
 

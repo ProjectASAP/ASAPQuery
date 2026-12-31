@@ -60,7 +60,8 @@ pub struct PlanArgs {
     #[command(flatten)]
     pub settings: SettingsArgs,
     /// A file that says what the planner may use, such as raw samples or some
-    /// kinds of sketches (the setting `planning.deployment_capabilities`).
+    /// kinds of sketches, which are small summaries that give approximate
+    /// answers (the setting `planning.deployment_capabilities`).
     #[arg(long, value_name = "FILE", help_heading = "Settings")]
     pub deployment_capabilities: Option<PathBuf>,
     /// A file with the prices of CPU work, memory and disk, by which the
