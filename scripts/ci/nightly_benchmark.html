@@ -15,6 +15,7 @@ body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 sys
 main { max-width: 1160px; margin: 0 auto; padding: 32px 20px 64px; }
 h1 { font-size: 26px; margin: 0 0 4px; }
 h2 { font-size: 18px; margin: 36px 0 0; }
+h3 { font-size: 15px; margin: 20px 0 0; }
 p { margin: 0; color: var(--ink-2); max-width: 75ch; }
 a { color: inherit; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin: 24px 0 0; }
@@ -42,7 +43,7 @@ th:nth-child(-n+4), td:nth-child(-n+4) { text-align: left; }
 <body>
 <main>
 <h1>AsapDB nightly benchmark</h1>
-<p id="about">Every night, main runs against a fixed version of VictoriaMetrics on generated data. Each point is the median of the night's trials. A line breaks where the benchmark itself changed.</p>
+<p id="about">Every night, main runs against a fixed version of VictoriaMetrics on generated data. Each point is the median of the night's trials. The accuracy of an answer is measured against the exact one. A line breaks where the benchmark itself changed.</p>
 <div class="filters">
   <label>Machine <select id="machine"></select></label>
   <label>Nights <select id="nights"><option value="30">last 30</option><option value="90">last 90</option><option value="0">all</option></select></label>
@@ -67,6 +68,7 @@ const USE_CASES = {
   video_experience: ["Video experience", "distinct counts, quantiles and sums"],
   canary_release: ["Canary release", "quantiles"],
   top_clients: ["Top clients", "top 10"]};
+const EXACT = 1e-9; // two exact answers differ by rounding only
 const SYSTEMS = [["candidate", "AsapDB", "var(--series-1)"], ["reference", "VictoriaMetrics", "var(--series-2)"]];
 const WIDTH = 340, HEIGHT = 170, LEFT = 44, RIGHT = 12, TOP = 14, BOTTOM = 24;
 const $ = id => document.getElementById(id);
@@ -99,8 +101,29 @@ function ticks(top) {
 
 const setup = (night, useCase) => [night.asapbench_commit, night.trials, night.use_cases[useCase]?.arm].join();
 
-function chart(nights, useCase, [metric, title, unit], systems) {
-  const value = (night, role) => night.use_cases[useCase]?.[role]?.[metric];
+const errorOf = (night, useCase, query) => night.use_cases[useCase]?.answers?.[query]?.error;
+
+function percent(error) {
+  return !Number.isFinite(error) ? "" : error <= EXACT ? "exact" : +(100 * error).toPrecision(3) + "%";
+}
+
+function measured([metric, title, unit]) {
+  return {title, unit, show: number, value: (night, useCase, role) => night.use_cases[useCase]?.[role]?.[metric]};
+}
+
+function accuracy(nights, useCase) {
+  const measures = {};
+  for (const night of nights)
+    for (const [query, answer] of Object.entries(night.use_cases[useCase]?.answers ?? {})) measures[query] = answer.measure;
+  const off = Object.keys(measures).filter(query => nights.some(night => errorOf(night, useCase, query) > EXACT)).sort();
+  return {
+    exact: Object.keys(measures).filter(query => !off.includes(query)).sort(),
+    charts: off.map(query => ({title: query, unit: `mean ${measures[query]}, lower is better`, show: percent,
+      value: (night, name) => errorOf(night, name, query)}))};
+}
+
+function chart(nights, useCase, {title, unit, show: text, value: read}, systems) {
+  const value = (night, role) => read(night, useCase, role);
   const values = nights.flatMap(night => systems.map(([role]) => value(night, role))).filter(Number.isFinite);
   const figure = html("figure", {}, html("figcaption", {}, title + " ", html("span", {}, unit)));
   if (!values.length) { figure.append(html("p", {}, "Not measured")); return figure; }
@@ -111,7 +134,7 @@ function chart(nights, useCase, [metric, title, unit], systems) {
     `${title} of ${systems.map(s => s[1]).join(" and ")}, ${nights.length} nights; arrow keys move between nights`});
   for (const mark of marks) {
     plot.append(svg("line", {x1: LEFT, x2: WIDTH - RIGHT, y1: y(mark), y2: y(mark), stroke: mark ? "var(--grid)" : "var(--axis)"}));
-    plot.append(svg("text", {x: LEFT - 6, y: y(mark) + 4, "text-anchor": "end"}, number(mark)));
+    plot.append(svg("text", {x: LEFT - 6, y: y(mark) + 4, "text-anchor": "end"}, mark ? text(mark) : "0"));
   }
   plot.append(svg("text", {x: LEFT, y: HEIGHT - 6}, nights[0].date));
   if (nights.length > 1) plot.append(svg("text", {x: WIDTH - RIGHT, y: HEIGHT - 6, "text-anchor": "end"}, nights.at(-1).date));
@@ -137,7 +160,7 @@ function chart(nights, useCase, [metric, title, unit], systems) {
     tip.replaceChildren(...systems.map(([role, name, color]) => {
       const v = value(night, role);
       return html("div", {}, html("span", {class: "key", style: `background:${color}`}),
-        html("strong", {}, Number.isFinite(v) ? number(v) : "not measured"), name);
+        html("strong", {}, Number.isFinite(v) ? text(v) : "not measured"), name);
     }), html("div", {}, `${night.date}, ${night.commit.slice(0, 8)}`));
     tip.hidden = false;
     const share = x(at) / WIDTH;
@@ -168,16 +191,22 @@ function draw(history) {
   const names = [...new Set(nights.flatMap(night => Object.keys(night.use_cases)))].sort();
   $("use-cases").replaceChildren(...names.map(name => {
     const [title, what] = USE_CASES[name] ?? [name, ""];
-    return html("section", {}, html("h2", {}, title), html("p", {}, what),
-      html("div", {class: "charts"}, ...METRICS.map(metric => chart(nights, name, metric, systems))));
+    const {charts, exact} = accuracy(nights, name);
+    const section = html("section", {}, html("h2", {}, title), html("p", {}, what),
+      html("div", {class: "charts"}, ...METRICS.map(metric => chart(nights, name, measured(metric), systems))));
+    if (charts.length || exact.length) section.append(html("h3", {}, "Accuracy of AsapDB's answers"));
+    if (exact.length) section.append(html("p", {}, `Exact every night: ${exact.join(", ")}`));
+    if (charts.length) section.append(html("div", {class: "charts"}, ...charts.map(c => chart(nights, name, c, SYSTEMS.slice(0, 1)))));
+    return section;
   }));
   const row = (tag, cells) => html("tr", {}, ...cells.map(cell => html(tag, {}, cell)));
-  $("table").replaceChildren(row("th", ["Night", "AsapDB", "Use case", "System", ...METRICS.map(m => m[1])]),
+  $("table").replaceChildren(row("th", ["Night", "AsapDB", "Use case", "System", ...METRICS.map(m => m[1]), "Answer errors"]),
     ...[...nights].reverse().flatMap(night => Object.entries(night.use_cases).flatMap(([name, result]) =>
       systems.map(([role, system]) => row("td", [
         night.run_url.startsWith("https://github.com/") ? html("a", {href: night.run_url}, night.date) : night.date,
         night.commit.slice(0, 8), USE_CASES[name]?.[0] ?? name, system,
-        ...METRICS.map(([metric]) => Number.isFinite(result[role]?.[metric]) ? number(result[role][metric]) : "")])))));
+        ...METRICS.map(([metric]) => Number.isFinite(result[role]?.[metric]) ? number(result[role][metric]) : ""),
+        role === "candidate" ? Object.entries(result.answers ?? {}).map(([query, answer]) => `${query} ${percent(answer.error)}`).join(", ") : ""])))));
 }
 
 fetch("history.json").then(response => {

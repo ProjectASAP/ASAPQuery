@@ -3,10 +3,10 @@
 # quantiles (4) and top-k (5). Use cases 1 (distinct counts) and 2 (quantiles over an hour) take
 # longer and run only when asked for.
 #
-# The night gets a warning when AsapDB is more than the margin worse than in the last nights, and
-# fails when a query gets no answer. The branch `benchmarks` keeps every night of main and the page
-# that draws them. To measure a branch, run this workflow on it: it is compared with main's nights and
-# does not become one of them.
+# The night gets a warning when AsapDB is more than the margin worse than in the last nights, in
+# performance or in how far its answers are off, and fails when a query gets no answer. The branch
+# `benchmarks` keeps every night of main and the page that draws them. To measure a branch, run this
+# workflow on it: it is compared with main's nights and does not become one of them.
 #
 # GitHub's machine builds both programs, and our own machine only runs them: it needs Docker, git,
 # Python 3 and curl. This repository is public: never add a pull_request trigger, which would run a
@@ -182,6 +182,8 @@ jobs:
           path: |
             ${{ runner.temp }}/nightly/expected
             ${{ runner.temp }}/nightly/results/runs/index.json
+            ${{ runner.temp }}/nightly/results/runs/*/low_level*
+            ${{ runner.temp }}/nightly/results/runs/*/query_result.json
             ${{ runner.temp }}/nightly/logs/
           retention-days: 90
 
