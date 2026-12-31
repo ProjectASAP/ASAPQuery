@@ -2290,3 +2290,114 @@ async fn a_once_built_median_over_7_days_is_a_sketch_unless_the_plan_lives_very_
         "a lifetime of 10^12 s: the exact median"
     );
 }
+
+// ── Binary operators in one-time ingestion runs ─────────────────────────────
+
+/// The answers at [`EVALUATION_MS`] of each `(query, answer)` whose aggregate
+/// over a binary operator is kept from one ingestion run: `query`, every
+/// minute over ingesting counters on a deployment that keeps no raw data, is
+/// planned, installed and run over [`counter_samples`] and an `errors_total`
+/// counting `2 * step` for instance `a` only. Lists each query that does not plan its `BinaryOp` at ingestion time, does not run,
+/// or does not answer the one value `answer`.
+async fn one_time_binary_mismatches(queries: &[(&str, f64)]) -> Vec<String> {
+    let mut samples = counter_samples();
+    samples.extend((0..=32i64).map(|step| {
+        sample(
+            "errors_total",
+            &[("instance", "a"), ("job", "j1")],
+            EVALUATION_MS - 480_000 + step * 15_000,
+            2.0 * step as f64,
+        )
+    }));
+    let capabilities = DeploymentCapabilities {
+        raw_data_retained: false,
+        // Stage 3 estimates different input rows for a query-time and an
+        // ingestion-time state over one `@` range, which a debug assertion
+        // refuses, so the query-time states are left out.
+        excluded_candidates: vec![CandidateExclusion {
+            timing: Some(ExecutionTiming::QueryTime),
+            operator: Some(OperatorKind::SummaryAgg),
+            ..Default::default()
+        }],
+        ..DeploymentCapabilities::default()
+    };
+    let mut mismatches = Vec::new();
+    for (query, expected) in queries {
+        let mut workload = every_minute_workload(&[(query, "")]);
+        let data = workload.data_workload.as_mut().unwrap();
+        let mut counter = data.sources.remove("m").unwrap();
+        counter.metric_type = Some(asap_types::workload::PrometheusMetricType::Counter);
+        for metric in ["requests_total", "errors_total"] {
+            if query.contains(metric) {
+                data.sources.insert(metric.into(), counter.clone());
+            }
+        }
+        let planned = plan_installable(UserInput::new(
+            &workload,
+            FrontendInput::Promql,
+            PlanningModels::builtin().with_deployment_capabilities(&capabilities),
+        ))
+        .await;
+        let plan = match planned {
+            Ok((plan, _)) => plan,
+            Err(error) => {
+                mismatches.push(format!("{query}: {error}"));
+                continue;
+            }
+        };
+        if !plan.dag.nodes.iter().any(|node| {
+            matches!(node.payload, Operator::NonASAP(NonASAPOp::BinaryOp { .. }))
+                && node.output_state.timing == ExecutionTiming::IngestionTime
+        }) {
+            mismatches.push(format!("{query}: no ingestion-time BinaryOp"));
+            continue;
+        }
+        match try_installed_answers(&plan, &samples, None) {
+            Ok(answered) => match answered[0].as_slice() {
+                [(labels, value)] if labels.is_empty() && (value - expected).abs() <= 1e-9 => {}
+                other => mismatches.push(format!("{query}: {other:?}, expected {expected}")),
+            },
+            Err(error) => mismatches.push(format!("{query}: {error}")),
+        }
+    }
+    mismatches
+}
+
+/// An ingestion run matches the two sides of a binary operator as a query
+/// run does. Over `(3120 s, 3420 s]` the four series of [`counter_samples`]
+/// increase by 20 and 40 (job `j1`) and by 60 and 80 (`j2`), over the last
+/// minute by 4, 8, 12 and 16; `errors_total`, of the first series only, by
+/// 40 in 5 minutes.
+/// - Many-to-one: each series over its job's largest is 1/2, 1, 3/4 and 1,
+///   median 7/8. Its last minute over its job's largest 5 minutes is 1/10,
+///   1/5, 3/20 and 1/5, largest 1/5.
+/// - One-to-one: only the first series has errors, 40 / 20 = 2; the others
+///   have no result.
+/// - A comparison keeps the samples it holds for: 40 and 80 exceed their
+///   job's average (30 and 70), and the least is 40.
+#[tokio::test]
+async fn an_ingestion_run_matches_binary_operands_as_a_query_run_does() {
+    let mismatches = one_time_binary_mismatches(&[
+        (
+            "quantile(0.5, increase(requests_total[5m] @ 3420) \
+             / on(job) group_left max by (job) (increase(requests_total[5m] @ 3420)))",
+            0.875,
+        ),
+        (
+            "max(increase(requests_total[1m] @ 3420) \
+             / on(job) group_left max by (job) (increase(requests_total[5m] @ 3420)))",
+            0.2,
+        ),
+        (
+            "max(increase(errors_total[5m] @ 3420) / increase(requests_total[5m] @ 3420))",
+            2.0,
+        ),
+        (
+            "min(increase(requests_total[5m] @ 3420) \
+             > on(job) group_left avg by (job) (increase(requests_total[5m] @ 3420)))",
+            40.0,
+        ),
+    ])
+    .await;
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
