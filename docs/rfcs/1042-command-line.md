@@ -386,10 +386,10 @@ An unsupported combination is an error. So is a type whose query language is not
 the workload's: that database could not answer any of the workload's queries. One
 database is enough because all queries in a workload share one language.
 
-For `prometheus` and `victoriametrics`, AsapDB also sends the existing database
-the other read requests of the Prometheus API, such as `/api/v1/labels`, which
-Grafana needs. It never passes on requests that write or delete data. Samples reach the
-existing database only as `ingest_through` says.
+For `prometheus` and `victoriametrics`, AsapDB also passes on every request it
+does not serve itself, such as `/api/v1/labels`, which Grafana needs. The one
+exception is the path of a data source that `data_sources` does not list: the
+server refuses it, because the samples would otherwise bypass AsapDB.
 
 Each type also takes `timeout_seconds`, and `clickhouse` takes `database`. With
 `ingest_through: asapdb`, two more settings limit the samples waiting to be
@@ -508,6 +508,9 @@ A maintainer has chosen each option below.
 
 ## Open questions
 
+- **Should AsapDB pass write and delete requests on to the existing database?**
+  It does for now, as today's forward mode does.
+  [#1301](https://github.com/ProjectASAP/AsapDB/issues/1301) will decide.
 - **What is the format of a batch query file?**
   [#1047](https://github.com/ProjectASAP/AsapDB/issues/1047) will decide.
 - **Where does AsapDB itself store raw samples?** `existing_database` settles how
