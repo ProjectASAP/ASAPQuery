@@ -4,7 +4,7 @@
 //! stops after a chosen stage (`asap_planner`).
 
 use asap_frontend_sql::SqlCatalog;
-use asap_memo::SearchSpacePruning;
+use asap_memo::{InvariantViolation, SearchSpacePruning};
 pub use asap_planner::RunUntil;
 use asap_planner::{run_planning_until, PlanSearchSettings, PlanningModels, PlanningRun};
 use asap_stage1_pass1_per_computation_candidates::PerComputationCandidateError;
@@ -91,6 +91,9 @@ pub enum PlanningStagesError {
     Pass1(String),
     /// The frontends' roots or a composed candidate failed validation.
     Validation(String),
+    /// Stage 0's or Pass 1's memo breaks one of its invariants: a planner
+    /// bug, not a query it cannot plan.
+    Invariant(InvariantViolation),
 }
 
 impl std::fmt::Display for PlanningStagesError {
@@ -98,6 +101,7 @@ impl std::fmt::Display for PlanningStagesError {
         match self {
             Self::Pass1(error) => write!(f, "Pass 1: {error}"),
             Self::Validation(error) => write!(f, "validation: {error}"),
+            Self::Invariant(violation) => write!(f, "{violation}"),
         }
     }
 }
@@ -176,7 +180,10 @@ fn run_until(
                 PerComputationCandidateError::Structure(error) => {
                     PlanningStagesError::Validation(error.to_string())
                 }
-                error => PlanningStagesError::Pass1(error.to_string()),
+                error => match error.invariant_violation() {
+                    Some(violation) => PlanningStagesError::Invariant(violation.clone()),
+                    None => PlanningStagesError::Pass1(error.to_string()),
+                },
             }
         })?;
     Ok(PlanningStagesRun {

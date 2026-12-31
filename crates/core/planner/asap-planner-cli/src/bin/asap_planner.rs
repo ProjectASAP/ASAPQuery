@@ -458,7 +458,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     });
     // A stage that failed: the output is still written, then the run exits 1.
     let mut failure = match &result {
-        Err(PlanningStagesError::Pass1(error)) => Some(format!("Pass 1: {error}")),
+        Err(error @ (PlanningStagesError::Pass1(_) | PlanningStagesError::Invariant(_))) => {
+            Some(error.to_string())
+        }
         Ok(run) => match &run.run.selection {
             Err(SelectionError::NotRun) | Ok(_) => None,
             Err(error) => Some(error.to_string()),
@@ -548,7 +550,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
                 materialized_views.as_ref(),
                 verbose,
             ),
-            Err(PlanningStagesError::Pass1(error)) => format!("error: Pass 1: {error}\n"),
+            Err(error @ (PlanningStagesError::Pass1(_) | PlanningStagesError::Invariant(_))) => {
+                format!("error: {error}\n")
+            }
             Err(error) => return Err(error.to_string().into()),
         };
         for exceeded in exceeded_latency_targets {
@@ -611,8 +615,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
 }
 
 /// The document for a run that ended with `result` over the frontends'
-/// `roots`. A Pass 1 failure still gives a document: the Stage 0 DAG and
-/// the error under Stage 1. A failed validation gives none.
+/// `roots`. A Pass 1 failure, or a memo invariant Stage 0 or Pass 1 broke,
+/// still gives a document: the Stage 0 DAG and the error under Stage 1. A
+/// failed validation gives none.
 fn document_of(
     queries: Vec<Value>,
     roots: &[QueryRoot],
@@ -624,15 +629,17 @@ fn document_of(
     let queries = with_default_metrics(queries, roots);
     match result {
         Ok(run) => Ok(document(queries, &run, plan_cost, materialized_views)),
-        Err(PlanningStagesError::Pass1(error)) => Ok(json!({
-            "format": "asap-stage-pipeline/v2",
-            "run_until": run_until.name(),
-            "workload": { "queries": queries },
-            "stage0_query_language_frontends": { "dag": export(roots) },
-            "stage1_logical_asap_optimization": { "error": format!("Pass 1: {error}") },
-            "stage2_physical_asap_optimization": null,
-            "stage3_plan_selection": null,
-        })),
+        Err(error @ (PlanningStagesError::Pass1(_) | PlanningStagesError::Invariant(_))) => {
+            Ok(json!({
+                "format": "asap-stage-pipeline/v2",
+                "run_until": run_until.name(),
+                "workload": { "queries": queries },
+                "stage0_query_language_frontends": { "dag": export(roots) },
+                "stage1_logical_asap_optimization": { "error": error.to_string() },
+                "stage2_physical_asap_optimization": null,
+                "stage3_plan_selection": null,
+            }))
+        }
         Err(error @ PlanningStagesError::Validation(_)) => Err(error.to_string()),
     }
 }
@@ -1603,5 +1610,31 @@ mod tests {
         );
         assert_eq!(document["stage2_physical_asap_optimization"], Value::Null);
         assert_eq!(document["stage3_plan_selection"], Value::Null);
+    }
+
+    /// A memo invariant Stage 0 or Pass 1 broke is written under Stage 1 as
+    /// that invariant, not as a query Pass 1 cannot plan.
+    #[test]
+    fn a_broken_memo_invariant_is_written_as_itself() {
+        let violation = asap_memo::InvariantViolation {
+            check: asap_memo::InvariantCheck::OrphanGroup,
+            group: Some(MemoGroupId(3)),
+            origin: asap_memo::InvariantOrigin::Stage("stage1_pass1"),
+            detail: "no query reaches Aggregate".into(),
+        };
+        let document = document_of(
+            vec![],
+            &[],
+            Err(PlanningStagesError::Invariant(violation)),
+            RunUntil::Stage3,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            document["stage1_logical_asap_optimization"]["error"],
+            "planner bug: invariant OrphanGroup broken at group 3 by stage stage1_pass1: \
+             no query reaches Aggregate"
+        );
     }
 }

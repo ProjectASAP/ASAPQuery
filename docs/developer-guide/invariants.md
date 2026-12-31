@@ -14,6 +14,23 @@ each query's accepted accuracy meets its target.
 - Checked by: `asap-accuracy`'s tests (each summary's error bound), and plan
   selection's tests ([Testing](testing.md)).
 
+## Memo consistency
+
+After Stage 0 and each pass of Stage 1, the memo is consistent: each group's
+parents and queries are the groups and queries that read it, some query
+reaches every group, no group or candidate is there twice, every candidate
+has its group's output schema, and the stage removed nothing. Each Stage 2 candidate names a
+memo candidate, and each query's plan output has the schema of its Stage 0
+group.
+
+A broken invariant is a planner bug. Planning then fails with
+`InvariantViolation`, which names the invariant, the memo group, and the rule
+or stage that broke it. So a rule that adds a group must also add a candidate
+that reads it.
+
+- Reference: `InvariantCheck` in `asap-memo` lists every invariant.
+- Checked by: every planning run, in release builds too.
+
 ## Plan versioning
 
 A plan file carries `wire_version`; a reader of another version refuses it.

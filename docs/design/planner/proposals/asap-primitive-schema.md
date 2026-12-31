@@ -1465,8 +1465,8 @@ pub(super) fn aggregate_coverage(
 ) -> Result<AggregateCoverage, CoverageError>;
 
 /// Why an expression is not valid over its input groups: what
-/// `find_or_add_group` returns, and `add_candidate` wraps in
-/// `CandidateError::NotValidOverInputGroups`.
+/// `find_or_add_group` returns, and `add_candidate` reports as
+/// `InvariantCheck::CandidateNotValidOverInputs`.
 pub enum MemoGroupError {
     Schema(SchemaDerivationError),
     Coverage(CoverageError),

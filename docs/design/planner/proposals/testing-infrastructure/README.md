@@ -124,7 +124,7 @@ exercises them.
   - Input → output: any memo insertion → error naming the rule or stage
     that added the expression.
   - Oracle: always-on invariant.
-  - Today: none; 100 per-operator schema unit tests (81 hand-written).
+  - Today: done, `Memo::add_candidate`; 100 per-operator schema unit tests (81 hand-written).
 - **T25 Schema across stages**
   - Tests: each query's output schema is the same at every stage: its
     Stage 0 root group, its Pass 1/Pass 2 candidates, its Stage 2 physical
@@ -132,7 +132,7 @@ exercises them.
   - Input → output: any planned workload → pass / error naming the stage.
   - Oracle: always-on invariant at each stage boundary (DataFusion checks
     the schema after every optimizer rule).
-  - Today: none.
+  - Today: done (`InvariantCheck::CandidateSchema`, `PlanOutputSchema`).
   - Blocked by: none (ProjectASAP/ASAPPlanner#1207 PRs 5–6 have landed).
 - **T5 Memo consistency**
   - Tests: expressions in a group agree on schema and properties
@@ -142,7 +142,8 @@ exercises them.
     attempt (ledger bugs `1232-18`, `1232-F1`, `1234-F4`).
   - Input → output: the memo after each stage → pass / error.
   - Oracle: always-on invariant (D12).
-  - Today: none.
+  - Today: done (`Memo::check_consistency`), except `aggregate_coverage`
+    and re-inserting the memo.
 
 ### `asap_planner --run-until stage1_pass1`
 
@@ -519,7 +520,10 @@ mutations = ["shuffle"]  # rename would break the table-to-metric link
   consistency walk at each stage boundary. Debug-only would never run,
   since tests run in release (D19). If profiling shows the T5 walk is
   costly, move it behind an `asap_planner --check-invariants` flag that the
-  golden runner and fuzzer always pass.
+  golden runner and fuzzer always pass. Implemented as `InvariantCheck` in
+  `asap-memo`, always on; the comparison of a candidate's
+  `aggregate_coverage` with its group's (T5) is left out, because it rejects
+  correct candidates (#1265, #1269, #1270; #1271 brings it back).
 - **D13 Naming the culprit. Decided by D9:** an invariant error names the
   `Rule` (or stage) recorded on the candidate that broke it.
 - **D14 Panic or error. Decided: typed error, own exit code.** An

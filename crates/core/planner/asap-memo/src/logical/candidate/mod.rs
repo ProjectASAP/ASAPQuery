@@ -1,7 +1,9 @@
 //! Candidate scope: each group's candidates $v = (e_v, p^{\log}_v)$
 //! (concepts doc `memo-groups-properties-requirements.md`, section 3).
 
-use crate::{GroupProperties, LogicalRequirements, MemoGroupError, MemoGroupId, RequiredAccuracy};
+use crate::{
+    GroupProperties, InvariantViolation, LogicalRequirements, MemoGroupId, RequiredAccuracy,
+};
 use asap_types::ir::operator::asap::summary_type_of_operator;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::Operator;
@@ -136,19 +138,15 @@ pub struct CandidateExpression {
 /// A candidate [`Memo::add_candidate`](crate::Memo::add_candidate) rejects; the memo is unchanged.
 #[derive(Debug, thiserror::Error)]
 pub enum CandidateError {
-    /// The candidate's expression is not valid over its input groups (its
-    /// output schema does not derive, an input fails validation, or a merge
-    /// reads states it may not merge): a bug in the rule that built it.
-    #[error("the candidate's expression is not valid over its input groups: {0}")]
-    NotValidOverInputGroups(MemoGroupError),
     /// Its output schema or output kind differs from the group's: it does
-    /// not compute the group's result (a bug in the rule that built it).
+    /// not compute the group's result. An ordinary rejection for Pass 2's
+    /// rules, which match shapes and let the memo decide.
     #[error("the candidate's output differs from group {group:?}'s")]
     OutputDiffersFromGroup { group: MemoGroupId },
-    /// Its θ does not fit the group's output (a bug in the rule that built
-    /// it).
-    #[error("the candidate's parameters do not fit its group's output: {0}")]
-    LogicalProperties(LogicalPropertiesError),
+    /// It breaks one of the memo's invariants: a bug in the rule that built
+    /// it.
+    #[error(transparent)]
+    Invariant(InvariantViolation),
 }
 
 /// Whether θ `parameters` fit an output of sketch `algorithm` (`None`: no
@@ -167,8 +165,9 @@ pub(super) fn parameters_fit(
     }
 }
 
-/// θ that does not fit the output of a candidate's group, as
-/// [`Memo::add_candidate`](crate::Memo::add_candidate) rejects it.
+/// Why θ does not fit the output of a candidate's group:
+/// [`Memo::add_candidate`](crate::Memo::add_candidate) reports it as
+/// [`InvariantCheck::CandidateParametersDoNotFit`](crate::InvariantCheck::CandidateParametersDoNotFit).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LogicalPropertiesError {
     #[error("an exact operator has no summary parameters")]

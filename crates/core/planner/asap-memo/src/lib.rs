@@ -36,10 +36,10 @@ pub use free_variable_serving::FreeVariableServing;
 pub use logical::{
     listed_build_parameters, ranked_column_of_group, AggregateCoverage, AggregateDefinition,
     BindingTime, CandidateError, CandidateExpression, CandidateForMemoGroup,
-    CandidateForMemoGroupId, ColumnLineage, CoverageError, GroupProperties,
-    LogicalASAPMemoCandidates, LogicalEdge, LogicalPropertiesError, LogicalRequirements, Memo,
-    MemoGroup, MemoGroupError, MemoGroupId, MemoQuery, OriginOfCandidateForMemoGroup,
-    RequiredAccuracy,
+    CandidateForMemoGroupId, ColumnLineage, CoverageError, GroupProperties, InvariantCheck,
+    InvariantOrigin, InvariantViolation, LogicalASAPMemoCandidates, LogicalEdge,
+    LogicalPropertiesError, LogicalRequirements, Memo, MemoGroup, MemoGroupError, MemoGroupId,
+    MemoQuery, MemoSize, OriginOfCandidateForMemoGroup, RequiredAccuracy,
 };
 pub use physical::{
     anchor_is_evaluation_time, producer_satisfies_physical_requirements, queries_of_context,

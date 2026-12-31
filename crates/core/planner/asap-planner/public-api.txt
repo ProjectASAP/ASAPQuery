@@ -188,6 +188,7 @@ pub type asap_planner::RunUntil::Err = alloc::string::String
 pub fn asap_planner::RunUntil::from_str(&str) -> core::result::Result<Self, alloc::string::String>
 #[non_exhaustive] pub enum asap_planner::SelectionError
 pub asap_planner::SelectionError::InvalidDeploymentCapabilities(asap_types::deployment_capabilities::DeploymentCapabilitiesError)
+pub asap_planner::SelectionError::Invariant(asap_memo::logical::memo::invariants::InvariantViolation)
 pub asap_planner::SelectionError::LogicalASAPCandidates(alloc::string::String)
 pub asap_planner::SelectionError::NotRun
 pub asap_planner::SelectionError::Selection(asap_stage3_plan_selection::report::ErrorSelectingPlan)

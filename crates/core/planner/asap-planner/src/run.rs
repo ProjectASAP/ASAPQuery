@@ -7,9 +7,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use asap_memo::SearchSpacePruning;
-use asap_memo::{LogicalASAPMemoCandidates, Memo, PhysicalASAPMemoCandidates};
+use asap_memo::{
+    CandidateError, InvariantViolation, LogicalASAPMemoCandidates, Memo, MemoGroupError,
+    PhysicalASAPMemoCandidates,
+};
 use asap_stage1_pass1_per_computation_candidates::{pass1_memo, PerComputationCandidateError};
-use asap_stage1_pass2_reuse_candidates::generate_logical_asap_memo_candidates;
+use asap_stage1_pass2_reuse_candidates::{generate_logical_asap_memo_candidates, Pass2RuleError};
 use asap_stage2_physical_optimization::generate_physical_asap_memo_candidates;
 use asap_stage3_plan_selection::{select_plan, ErrorSelectingPlan, LatencyTargets, Selection};
 use asap_types::deployment_capabilities::DeploymentCapabilitiesError;
@@ -52,6 +55,10 @@ pub enum SelectionError {
     /// Stage 3 selected no plan.
     #[error("plan selection: {0}")]
     Selection(ErrorSelectingPlan),
+    /// The output of Pass 2, Stage 2 or Stage 3 breaks one of the memo's
+    /// invariants: a planner bug.
+    #[error(transparent)]
+    Invariant(#[from] InvariantViolation),
     /// The run stopped before plan selection ([`run_planning_until`]).
     #[error("plan selection did not run")]
     NotRun,
@@ -143,7 +150,8 @@ pub struct PlanningRun {
 /// `roots[i]`, with workload entry `entries[i]`), Stage 3 under
 /// `group_latency_bounds` (`QueryWorkload::group_latency_bounds`). Only a
 /// Stage 0 or Pass 1 failure is an error; a failed selection is reported
-/// in the run.
+/// in the run. Each stage's output is checked against the memo's invariants,
+/// and a broken one is such a failure ([`InvariantViolation`]).
 pub fn run_planning(
     roots: Vec<QueryRoot>,
     entries: &[QueryWorkloadEntry],
@@ -286,6 +294,7 @@ fn run_stages(
         })
         .collect();
     let initial = Memo::from_queries(roots, &accuracy_targets, data, free_variables)?;
+    initial.check_consistency(RunUntil::Stage0.name())?;
     let mut run = PlanningRun {
         stage0_memo: settings.inspect.then(|| initial.clone()),
         pass1_memo: None,
@@ -303,8 +312,11 @@ fn run_stages(
     // Pass 1: the initial candidates, without the summaries the deployment
     // excludes outright (Stage 2 prunes the rest it cannot run). A query
     // Pass 1 cannot plan is an input error.
+    let stage0_size = initial.size();
     let pass1 = pass1_memo(initial, &exclusions)?;
     run.report.pass1_ms = elapsed_ms(started);
+    pass1.check_stage_only_added(&stage0_size, RunUntil::Pass1.name())?;
+    pass1.check_consistency(RunUntil::Pass1.name())?;
     let report = &mut run.report;
     let kept_pass1_memo = &mut run.pass1_memo;
     let logical_asap_candidates = &mut run.logical_asap_candidates;
@@ -324,6 +336,7 @@ fn run_stages(
         }
         // Pass 2: the reuse rules, readout requirements and logical edges.
         let started = Instant::now();
+        let pass1_size = pass1.size();
         let logical = generate_logical_asap_memo_candidates(
             pass1,
             entries,
@@ -333,9 +346,10 @@ fn run_stages(
             models.free_variable_serving,
         );
         report.pass2_ms = elapsed_ms(started);
-        let logical = logical_asap_candidates.insert(
-            logical.map_err(|error| SelectionError::LogicalASAPCandidates(error.to_string()))?,
-        );
+        let logical = logical_asap_candidates.insert(logical.map_err(pass2_error)?);
+        let pass2 = RunUntil::Pass2.name();
+        logical.memo.check_stage_only_added(&pass1_size, pass2)?;
+        logical.memo.check_consistency(pass2)?;
         report.memo_groups = logical.memo.groups().len();
         report.logical_candidates = logical
             .memo
@@ -356,6 +370,14 @@ fn run_stages(
         );
         report.stage2_ms = elapsed_ms(started);
         let physical = physical_asap_candidates.insert(physical);
+        // Stages 2 and 3 only read the memo, so only their own output is
+        // checked.
+        let memo = &physical.logical_candidates.memo;
+        let pruned = physical.pruned_candidates.iter().map(|p| &p.candidate);
+        memo.check_candidates_exist(
+            (physical.physical_candidates.iter().chain(pruned)).map(|c| c.logical_candidate_id),
+            RunUntil::Stage2.name(),
+        )?;
         report.physical_candidates = physical.physical_candidates.len();
         report.stage2_pruned_candidates = physical.pruned_candidates.len();
         if until == RunUntil::Stage2 {
@@ -372,9 +394,23 @@ fn run_stages(
             models.deployment_capabilities.final_results_cache(),
         );
         report.stage3_ms = elapsed_ms(started);
-        selection.map_err(SelectionError::Selection)
+        let (plan, selection) = selection.map_err(SelectionError::Selection)?;
+        memo.check_plan_output_schemas(&plan, RunUntil::Stage3.name())?;
+        Ok((plan, selection))
     })();
     Ok(run)
+}
+
+/// Pass 2's failure: the memo invariant a rule broke when it added a group
+/// or candidate, or the text of any other error.
+fn pass2_error(error: Pass2RuleError) -> SelectionError {
+    match error {
+        Pass2RuleError::Group(MemoGroupError::Invariant(violation))
+        | Pass2RuleError::Candidate(CandidateError::Invariant(violation)) => {
+            SelectionError::Invariant(violation)
+        }
+        error => SelectionError::LogicalASAPCandidates(error.to_string()),
+    }
 }
 
 fn elapsed_ms(started: Instant) -> f64 {
