@@ -47,7 +47,7 @@ use asap_executor::values::Value;
 use asap_executor::Batch;
 use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use asap_planner::{InstallablePlan, PlanningWorkload};
+use asap_planner::{IngestionRefresh, InstallablePlan, PlanningWorkload};
 use asap_query_engine::EXECUTION_HEADER;
 use asap_storage_engine::stored_metric;
 use axum::body::Body;
@@ -1683,4 +1683,259 @@ async fn clickhouse_sql_queries_answer_what_clickhouse_answers() {
     }
     run("DROP DATABASE asap_sql_parity".into()).await;
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// Per-`L1` sums of `cpu_usage` over the fixed range `(start, end]`, asked
+/// every 10 s on a deployment that keeps no raw data: the plan, `start` and
+/// `end`. Its one view is refreshed once, over exactly the range.
+fn fixed_range_plan() -> (InstallablePlan, i64, i64) {
+    let (_, tables) = sql_workload();
+    let workload: PlanningWorkload = serde_json::from_value(serde_json::json!({
+        "query_workload": {"language": {"sql": "clickhouse_sql"}, "repeating_queries": [{
+            "query": "SELECT L1, SUM(value) FROM cpu_usage \
+                      WHERE time > '2023-11-14 21:58:30' AND time <= '2023-11-14 21:59:00' \
+                      GROUP BY L1",
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 10.0}}, "sources": {
+            "cpu_usage": {"series_count": 10, "metric_type": "gauge", "sample_interval": 1000},
+        }},
+    }))
+    .unwrap();
+    let mut inputs = DeploymentInputs {
+        sql_tables: tables,
+        ..DeploymentInputs::default()
+    };
+    inputs.deployment_capabilities.raw_data_retained = false;
+    let (plan, _) = plan_workload(&workload, &inputs).unwrap();
+    let end_ms = EVALUATION_MS - 60_000;
+    let start_ms = end_ms - 30_000;
+    assert!(plan.raw_data_retention().unwrap().is_empty());
+    let groups = plan.ingestion_refresh_groups().unwrap();
+    assert_eq!(groups.len(), 1);
+    let IngestionRefresh::Once(window) = groups[0].refresh else {
+        panic!("refreshed once: {:?}", groups[0].refresh);
+    };
+    assert_eq!((window.start_ms, window.end_ms), (start_ms, end_ms));
+    (plan, start_ms, end_ms)
+}
+
+/// `plan` installed with no forwarding and no allowed lateness, its stream
+/// declared to start at `stream_start_ms`, its views kept in `view_dir`.
+fn install_fixed_range_in(
+    plan: &InstallablePlan,
+    stream_start_ms: Option<i64>,
+    view_dir: Option<std::path::PathBuf>,
+) -> Result<Router, String> {
+    let options = EngineOptions {
+        view_dir,
+        clock: WallClock::stopped(),
+        no_forward: true,
+        ingestion: IngestionOptions {
+            allowed_lateness_ms: 0,
+            stream_start_ms,
+            ..IngestionOptions::default()
+        },
+        ..EngineOptions::default()
+    };
+    DataPlane::with_options(
+        serde_json::to_string(plan).unwrap(),
+        "http://127.0.0.1:1".into(),
+        options,
+    )
+    .map(|state| router(Arc::new(state)))
+    .map_err(|error| format!("{error:#}"))
+}
+
+/// [`install_fixed_range_in`] with the views in memory only.
+fn install_fixed_range(
+    plan: &InstallablePlan,
+    stream_start_ms: Option<i64>,
+) -> Result<Router, String> {
+    install_fixed_range_in(plan, stream_start_ms, None)
+}
+
+/// Writes the `points` in `(after_ms, through_ms]`, one series a sample.
+async fn write_between(app: &Router, points: &[Point], after_ms: i64, through_ms: i64) {
+    let sent = points
+        .iter()
+        .filter(|point| after_ms < point.timestamp_ms && point.timestamp_ms <= through_ms)
+        .map(|point| TimeSeries {
+            labels: point
+                .labels
+                .iter()
+                .map(|(name, value)| Label {
+                    name: name.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            samples: vec![Sample {
+                timestamp: point.timestamp_ms,
+                value: point.value,
+            }],
+        })
+        .collect();
+    common::remote_write(app, sent).await;
+}
+
+/// The per-`L1` sums of the `points` in `(after_ms, through_ms]`.
+fn sums_between(points: &[Point], after_ms: i64, through_ms: i64) -> Vec<SqlRow> {
+    let mut sums: BTreeMap<String, f64> = BTreeMap::new();
+    for point in points
+        .iter()
+        .filter(|point| after_ms < point.timestamp_ms && point.timestamp_ms <= through_ms)
+    {
+        *sums.entry(point.labels["L1"].clone()).or_default() += point.value;
+    }
+    sums.into_iter().map(|(l1, sum)| (vec![l1], sum)).collect()
+}
+
+/// A fixed range is not ready before the watermark reaches its end; then it
+/// is answered with the sums of exactly its rows, and still is long after,
+/// with the samples around it ignored. A sample of it that comes less than
+/// the retention margin late is added; a later one is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fixed_range_is_built_once_and_answered_without_raw_data() {
+    let (plan, start_ms, end_ms) = fixed_range_plan();
+    let stream_start_ms = EVALUATION_MS - 600_000;
+    let points = sql_points(stream_start_ms, 500);
+    let query = &plan.query_texts[0];
+    let app = install_fixed_range(&plan, Some(stream_start_ms)).unwrap();
+
+    let last_on_time_ms = end_ms - 10_000;
+    write_between(&app, &points, stream_start_ms, last_on_time_ms).await;
+    let unanswered = served_sql(&app, query).await;
+    assert!(
+        unanswered
+            .as_ref()
+            .is_err_and(|reason| reason.contains("does not cover the query")),
+        "not ready: {unanswered:?}"
+    );
+
+    common::barrier(&app, end_ms).await;
+    let built = sorted(served_sql(&app, query).await.unwrap());
+    let expected = sums_between(&points, start_ms, last_on_time_ms);
+    assert!(
+        same_sql_rows(&built, &expected, 1e-9),
+        "{built:?} vs {expected:?}"
+    );
+
+    // The samples after the range, then late ones of the range: 30 s past
+    // its end they are added; 60 s past it (the margin) they are not.
+    let mut added_through_ms = last_on_time_ms;
+    for (passed_ms, late_through_ms, added) in [
+        (30_000, last_on_time_ms + 5_000, true),
+        (60_000, end_ms, false),
+    ] {
+        write_between(
+            &app,
+            &points,
+            end_ms + passed_ms - 30_000,
+            end_ms + passed_ms,
+        )
+        .await;
+        common::barrier(&app, end_ms + passed_ms).await;
+        let expected = sums_between(&points, start_ms, added_through_ms);
+        let kept = sorted(served_sql(&app, query).await.unwrap());
+        assert!(
+            same_sql_rows(&kept, &expected, 1e-9),
+            "{passed_ms} ms past: {kept:?} vs {expected:?}"
+        );
+        write_between(&app, &points, added_through_ms, late_through_ms).await;
+        common::barrier(&app, end_ms + passed_ms + 1).await;
+        if added {
+            added_through_ms = late_through_ms;
+        }
+        let expected = sums_between(&points, start_ms, added_through_ms);
+        let after_late = sorted(served_sql(&app, query).await.unwrap());
+        assert!(
+            same_sql_rows(&after_late, &expected, 1e-9),
+            "late, {passed_ms} ms past: {after_late:?} vs {expected:?}"
+        );
+    }
+}
+
+/// A fixed range built before a restart answers alike after it, and is not
+/// built again from the samples that come after the restart, though some
+/// are in the range. A restart before the range is built leaves it not
+/// ready: the samples before the restart are gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_keeps_a_fixed_range_and_never_builds_it_from_part_of_its_samples() {
+    let (plan, start_ms, end_ms) = fixed_range_plan();
+    let stream_start_ms = EVALUATION_MS - 600_000;
+    let points = sql_points(stream_start_ms, 600);
+    let query = &plan.query_texts[0];
+    let restart_ms = start_ms + 10_000;
+    for built in [true, false] {
+        let dir =
+            std::env::temp_dir().join(format!("asap-fixed-range-{built}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let install =
+            || install_fixed_range_in(&plan, Some(stream_start_ms), Some(dir.clone())).unwrap();
+        let app = install();
+        let through_ms = if built { end_ms } else { restart_ms };
+        write_between(&app, &points, stream_start_ms, through_ms).await;
+        common::barrier(&app, through_ms).await;
+        drop(app);
+
+        let app = install();
+        for resent_from_ms in [None, Some(restart_ms)] {
+            if let Some(from_ms) = resent_from_ms {
+                write_between(&app, &points, from_ms, end_ms + 10_000).await;
+                common::barrier(&app, end_ms + 10_000).await;
+            }
+            let answer = served_sql(&app, query).await;
+            if built {
+                let answer = sorted(answer.unwrap());
+                let expected = sums_between(&points, start_ms, end_ms);
+                assert!(
+                    same_sql_rows(&answer, &expected, 1e-9),
+                    "{resent_from_ms:?}: {answer:?} vs {expected:?}"
+                );
+            } else {
+                assert!(
+                    answer
+                        .as_ref()
+                        .is_err_and(|reason| reason.contains("does not cover the query")),
+                    "{resent_from_ms:?}: {answer:?}"
+                );
+            }
+        }
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// The range starts before the declared stream start: its earlier samples
+/// never come, so the plan is refused at install.
+#[test]
+fn a_fixed_range_before_the_stream_start_is_refused_at_install() {
+    let (plan, start_ms, _) = fixed_range_plan();
+    let refused = install_fixed_range(&plan, Some(start_ms + 1_000)).unwrap_err();
+    assert!(refused.contains("starts before the stream"), "{refused}");
+    assert!(install_fixed_range(&plan, Some(start_ms)).is_ok());
+}
+
+/// Without a declared stream start, the range is built only when the first
+/// sample is at or before its start; else its earlier samples may have been
+/// missed, and it is never answered, late samples or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_declared_stream_start_a_fixed_range_needs_a_first_sample_before_it() {
+    let (plan, start_ms, end_ms) = fixed_range_plan();
+    let points = sql_points(EVALUATION_MS - 600_000, 500);
+    for (after_ms, built) in [(start_ms - 10_000, true), (start_ms + 10_000, false)] {
+        let app = install_fixed_range(&plan, None).unwrap();
+        write_between(&app, &points, after_ms, end_ms).await;
+        common::barrier(&app, end_ms + 10_000).await;
+        write_between(&app, &points, start_ms, start_ms + 1_000).await;
+        common::barrier(&app, end_ms + 11_000).await;
+        let answer = served_sql(&app, &plan.query_texts[0]).await;
+        assert_eq!(
+            answer.is_ok(),
+            built,
+            "samples after {after_ms}: {answer:?}"
+        );
+    }
 }
