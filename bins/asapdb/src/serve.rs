@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use asap_data_plane_server::settings::QueryFallback;
-use asap_data_plane_server::startup::{ServerInputs, WorkloadToPlan};
+use asap_data_plane_server::startup::{ServerBuild, ServerInputs, WorkloadToPlan};
 use asap_data_plane_server::{planning_router, router, PLANNING_MESSAGE};
 use clap::ArgGroup;
 use tokio::net::TcpListener;
@@ -15,6 +15,7 @@ use tokio::signal::unix::{signal, Signal, SignalKind};
 use tracing_subscriber::EnvFilter;
 
 use crate::server_args::ServerArgs;
+use crate::VERSION;
 
 /// Run a server: it ingests samples from the data sources, keeps the plan's
 /// views, and answers queries. Given a workload, it opens its port, plans
@@ -68,7 +69,7 @@ async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
     }
     // A plan given or saved needs no planning.
     let saved = match &inputs.workload {
-        Some(workload) => workload.saved_plan()?,
+        Some(workload) => workload.saved_plan(server_build())?,
         None => inputs.plan.clone(),
     };
     let plan = match (saved, &inputs.workload) {
@@ -216,7 +217,7 @@ async fn make_plan(
         };
         let _ = tokio::join!(http.into_future(), grpc);
     });
-    let planning = tokio::task::spawn_blocking(move || workload.make_plan());
+    let planning = tokio::task::spawn_blocking(move || workload.make_plan(server_build()));
     let plan = tokio::select! {
         plan = planning => plan??,
         () = shutdown.received() => return Ok(None),
@@ -230,6 +231,14 @@ async fn make_plan(
         server.abort();
     }
     Ok(Some(plan))
+}
+
+/// This executable, as `build.rs` describes it.
+fn server_build() -> ServerBuild {
+    ServerBuild {
+        version: VERSION,
+        uncommitted_changes: VERSION.contains("uncommitted changes"),
+    }
 }
 
 /// A second handle of `listener`'s socket: the port stays open between the

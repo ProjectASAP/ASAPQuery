@@ -34,9 +34,12 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 static malloc_conf: &[u8] =
     b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:8\0";
 
+/// The package version and the git commit built, from `build.rs`.
+const VERSION: &str = env!("ASAPDB_VERSION");
+
 /// AsapDB: plan a workload, run a server, and ask it.
 #[derive(Parser, Debug)]
-#[command(name = "asapdb", version)]
+#[command(name = "asapdb", version = VERSION)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

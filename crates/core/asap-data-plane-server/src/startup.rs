@@ -19,7 +19,7 @@ use asap_query_prometheus_http::PrometheusHttpFallback;
 use crate::collector_views_file;
 use crate::engine::EngineOptions;
 use crate::planning::{load_plan, read_json};
-pub use crate::saved_plan::WorkloadToPlan;
+pub use crate::saved_plan::{ServerBuild, WorkloadToPlan};
 use crate::settings::{DataSource, QueryFallback, Settings};
 use crate::{DataPlane, IngestRoutes, DEFAULT_FORWARD_TIMEOUT};
 

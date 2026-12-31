@@ -3,7 +3,7 @@
 # workload at its first start and reuses the plan while the workload does not
 # change. Run from this directory:
 #
-#   docker compose up --build
+#   ASAPDB_COMMIT=$(git rev-parse HEAD) docker compose up --build
 #   WORKLOAD=/path/to/workload.json PROMETHEUS_URL=http://prometheus:9090 docker compose up
 #   docker compose exec asapdb asapdb status
 #   docker compose down -v
@@ -16,6 +16,9 @@ services:
     build:
       context: ..
       dockerfile: deployment/Dockerfile
+      args:
+        # Part of the version: a server plans again when it changed.
+        ASAPDB_COMMIT: ${ASAPDB_COMMIT:-}
     image: asapdb
     command:
       - serve

@@ -67,11 +67,20 @@ To keep every raw sample in VictoriaMetrics, use the `--raw-store-url` flag
 
 A server given `--workload` opens its ports, then plans. Until the plan is
 ready, `asapdb status` prints `planning`, data and queries get 503, and OTLP
-over gRPC gets `UNAVAILABLE`; Prometheus and OTLP senders retry both. The server saves the plan in the data directory
-(`plan.json`) and reuses it at the next start, unless the workload, the
-`planning` settings or the AsapDB version changed. A changed plan discards
-the stored views. If planning fails, the server exits with the
-planner's error.
+over gRPC gets `UNAVAILABLE`; Prometheus and OTLP senders retry both. If
+planning fails, the server exits with the planner's error.
+
+The server saves the plan in the data directory (`plan.json`) and reuses it at
+the next start, unless the workload, the `planning` settings or the AsapDB
+version changed. A changed plan discards the stored views. `asapdb --version`
+prints the version, which includes the git commit the executable was built
+from:
+
+- A build with uncommitted changes always plans again, because its planner may
+  differ from that of any earlier build. The log says so.
+- A build without git data (a source archive, or an image built without
+  `ASAPDB_COMMIT`) knows only the package version, and reuses the plan of any
+  build of that version. To plan again, delete `plan-inputs.json`.
 
 To review or fix a plan first, make it with `asapdb plan --workload
 workload.json --out plan.json` and start the server with `--plan plan.json`.

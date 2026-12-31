@@ -1,8 +1,13 @@
 # syntax=docker/dockerfile:1
 # The asapdb executable in an image. Build from the repository root:
 #
-#   docker build -f deployment/Dockerfile -t asapdb .
+#   docker build -f deployment/Dockerfile -t asapdb \
+#     --build-arg ASAPDB_COMMIT=$(git rev-parse HEAD) .
 #   docker run --rm asapdb serve --help
+#
+# ASAPDB_COMMIT becomes part of the version. A server plans again when its
+# version changed; without the commit, an image built from a changed planner
+# reuses the plan an earlier image saved.
 #
 # deployment/docker-compose.yml serves a workload.
 FROM rust:1.99.0-slim-bookworm AS build
@@ -14,10 +19,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
+ARG ASAPDB_COMMIT=
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p asapdb \
+    ASAPDB_COMMIT=$ASAPDB_COMMIT cargo build --release --locked -p asapdb \
  && install -m 0755 target/release/asapdb /usr/local/bin/
 
 FROM debian:bookworm-20261104-slim

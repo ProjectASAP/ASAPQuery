@@ -105,8 +105,9 @@ fn running_plan(url: &str) -> String {
 
 /// Given a workload, the port opens first: while the server plans, `status`
 /// says so with exit code 5, and writes and queries get 503. Then the same
-/// write is accepted and the plan answers. A restart reuses the saved plan;
-/// another planning setting makes a new one. The saved plan is a plan file,
+/// write is accepted and the plan answers. A restart reuses the saved plan,
+/// unless this build has uncommitted changes; another planning setting makes
+/// a new one. The saved plan is a plan file,
 /// and a server given it refuses the negative samples the workload rules
 /// out, as the server that planned did.
 #[test]
@@ -147,7 +148,10 @@ fn serve_plans_a_workload_and_a_restart_reuses_the_plan() {
     server.wait_ready();
     assert_eq!(running_plan(&server.url()), plan);
     let (_, log) = server.terminate();
-    assert!(!log.contains("planning the workload"), "{log}");
+    let (version, _) = exits_with(0, &["--version"]);
+    let uncommitted = version.contains("uncommitted changes");
+    assert_eq!(log.contains("planning the workload"), uncommitted, "{log}");
+    assert_eq!(log.contains("not reusing the saved plan"), uncommitted);
 
     let setting = ["--set", "planning.ignore_accuracy_guarantees=true"];
     let mut server = Server::start(dir, &[&from_workload[..], &setting].concat());
