@@ -337,10 +337,10 @@ async fn an_empty_label_value_is_no_label() {
         .unwrap()
         .0;
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            common::no_forward_options(),
+            common::test_options(),
+            None,
         )
         .unwrap(),
     );
