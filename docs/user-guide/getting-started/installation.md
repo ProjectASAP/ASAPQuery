@@ -1,50 +1,94 @@
 # Installation
 
-Install AsapDB with Docker, Cargo, or from source.
+Install the `asapdb` command, then follow a quickstart.
 
-## Docker image
+| Method | Best for | You need |
+|---|---|---|
+| [Docker](#docker) | Running AsapDB without a Rust toolchain | Docker |
+| [Cargo](#cargo) | Having `asapdb` on your `PATH` | Rust and a C/C++ toolchain |
+| [Build from source](#build-from-source) | Changing AsapDB | Rust and a C/C++ toolchain |
 
-There is no published image yet. Build one from the repository root; it
-holds both executables:
+There is no published Docker image or crate yet, so every method starts from a
+checkout:
+
+```sh
+git clone https://github.com/ProjectASAP/AsapDB
+cd AsapDB
+```
+
+## Docker
+
+Build the image:
 
 ```sh
 docker build -f deployment/Dockerfile -t asapdb .
 ```
 
-`deployment/docker-compose.yml` uses that image to plan a workload and
-serve it ([Configuration](../operate/configuration.md#docker) lists its
-environment variables).
-
-## Cargo install
-
-The crates are not published to crates.io yet. Install from a checkout
-instead:
+The image runs `asapdb`, so its arguments are `asapdb`'s arguments:
 
 ```sh
-cargo install --locked --path bins/asapdb-server
-cargo install --locked --path bins/asapdb-cli
+docker run --rm asapdb --help
+```
+
+To follow the [standalone quickstart](quickstart.md) with Docker, start the
+server like this:
+
+```sh
+docker run --rm --name asapdb -p 8088:8088 \
+  -v "$PWD/docs/examples/planner-layering-example1.json:/workload.json:ro" \
+  asapdb serve --workload /workload.json
+```
+
+Then run the other commands inside that container. For example, `asapdb status`
+becomes:
+
+```sh
+docker exec asapdb asapdb status
+```
+
+## Cargo
+
+Install the [build requirements](#build-requirements), then:
+
+```sh
+cargo install --locked --path bins/asapdb
 ```
 
 ## Build from source
 
-You need a Rust stable toolchain and a C/C++ toolchain with `cmake` and
-`libclang` (for the compression and protobuf dependencies):
+Install the [build requirements](#build-requirements), then:
 
 ```sh
-git clone https://github.com/ProjectASAP/AsapDB
-cd AsapDB
-cargo build --release -p asapdb-server -p asapdb-cli
+cargo build --release --locked -p asapdb
+export PATH="$PWD/target/release:$PATH"
 ```
 
-The executables are `target/release/asapdb-server` and
-`target/release/asapdb-cli`. Building from source is covered in more
-detail in [Build and test](../../developer-guide/build-and-test.md).
+The executable is `target/release/asapdb`. The second line lets this terminal run
+it as `asapdb`. [Build and test](../../developer-guide/build-and-test.md) has more
+detail.
+
+## Build requirements
+
+Cargo and source builds need:
+
+- Rust stable
+- A C/C++ toolchain, `cmake` and `libclang`
+
+On Debian or Ubuntu, this installs everything except Rust:
+
+```sh
+sudo apt-get install git make cmake g++ libclang-dev
+```
 
 ## Check the install
 
 ```sh
-asapdb-server --help
-asapdb-cli --help
+asapdb --help
 ```
 
-Both print every flag, as listed in the [CLI reference](../../cli-reference/index.md).
+It lists the commands. `asapdb serve --help` lists the flags of one command.
+
+## Next steps
+
+- [Standalone quickstart](quickstart.md): AsapDB is your only database.
+- [Drop-in quickstart](drop-in-quickstart.md): AsapDB sits in front of your Prometheus.
