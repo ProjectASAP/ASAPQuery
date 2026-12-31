@@ -506,12 +506,26 @@ each flag. The CLI reference must be updated to describe the configuration keys
 when the configuration file is implemented.
 
 A `--no-...` flag becomes a key with the opposite meaning, whose default is
-`true`. Five flags have no key:
+`true`. These flags have no key:
 
 - `--workload`, `--plan` and `--collector-views`: they stay flags of `asapdb serve`.
 - `--no-forward`: leaving out `existing_database` has the same effect.
-- `--max-persist-backlog-bytes`: it limits nothing. View windows waiting to be
-  written beyond it are only counted in a metric, so it becomes a fixed value.
+- `--measured-operation-costs`: the `cost_inputs` file already has a field for the
+  measured costs. `asapdb plan` drops this flag too.
+- The flags below. They choose how the server works internally, so a user has no
+  reason to change them. The server keeps today's defaults, and tests and
+  benchmarks can still change the values in code.
+
+| Removed flag | What it sets |
+|---|---|
+| `--no-label-pushdown` | Read every series and filter by label later, for comparison |
+| `--no-shared-results` | Compute a result that several queries share once per query, for comparison |
+| `--view-read` | The system call that reads view files |
+| `--view-segment-ms` | How much time one view file covers |
+| `--push-batch-samples`, `--push-batch-max-ms` | How many samples are grouped before they are added to views |
+| `--query-time-results-retention-ms` | How long shared query results are kept; `query_time_results_max_bytes` still limits their memory |
+| `--ingest-batch-size` | Rows of a file handed to the engine at once |
+| `--max-persist-backlog-bytes` | Nothing: windows waiting to be written beyond it are only counted in a metric |
 
 **Top level**
 
@@ -532,7 +546,6 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 | `--sql-tables` | `sql_tables` |
 | `--deployment-capabilities` | `deployment_capabilities` |
 | `--cost-inputs` | `cost_inputs` |
-| `--measured-operation-costs` | `measured_operation_costs` |
 | `--ignore-accuracy-guarantees` | `ignore_accuracy_guarantees` |
 
 **`listen`**
@@ -565,7 +578,6 @@ the collector views file.
 | `--ingest-timestamp-unit` | `timestamp_unit` |
 | `--ingest-start-ts-ms` | `start_ts_ms` |
 | `--ingest-ts-step-ms` | `ts_step_ms` |
-| `--ingest-batch-size` | `batch_size` |
 
 **`existing_database`**
 
@@ -599,8 +611,6 @@ the collector views file.
 | `--view-sync-interval-ms` | `view_sync_interval_ms` |
 | `--view-cache-max-bytes` | `view_cache_max_bytes` |
 | `--view-cache-idle-ms` | `view_cache_idle_ms` |
-| `--view-segment-ms` | `view_segment_ms` |
-| `--view-read` | `view_read` |
 
 `data_dir` replaces `--view-dir` with the parent directory: views move to
 `data_dir/views/`.
@@ -611,8 +621,6 @@ the collector views file.
 |---|---|
 | `--no-result-cache` | `result_cache` |
 | `--result-cache-bytes` | `result_cache_max_bytes` |
-| `--no-shared-results` | `shared_results` |
-| `--query-time-results-retention-ms` | `query_time_results_retention_ms` |
 | `--query-time-results-max-bytes` | `query_time_results_max_bytes` |
 
 **`precompute`**
@@ -621,8 +629,6 @@ the collector views file.
 |---|---|
 | `--precompute-mode` | `mode` |
 | `--precompute-memory-budget-bytes` | `memory_budget_bytes` |
-| `--push-batch-samples` | `push_batch_samples` |
-| `--push-batch-max-ms` | `push_batch_max_ms` |
 
 **`threads`** (`asapdb explain` uses the same names)
 
