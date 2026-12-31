@@ -41,7 +41,7 @@ developers. The design docs in `docs/design/` had 58 of the
 We define two kinds of documents. (1) A Request For ~Comment~ Change (RFC) describes a substantial addition or update to the design of the AsapDB system. An RFC reflects a design decision that was made at some point in time (and may not be accurate in the current state of the code). Tracking design changes as RFCs helps us keep track of how the design of AsapDB has evolved.
 (2) The second kind of document (ideally) reflects the current state of the code. This includes guides for users, developers, and researchers. User guides are used by those who want to use AsapDB as it is. Developer guides are for those who want to contribute to AsapDB by adding features, such as new synopses or new database connectors. Architecture guides describe the design of AsapDB at a higher-level and are useful for both developers and researchers. (The line between developers and researchers is blurred nowadays.)
 
-### Folders
+## Folder layout
 
 ```text
 docs/
@@ -96,10 +96,14 @@ and it may differ from today's code.**
 
 `architecture/` explains the architecture and design of the system. This includes the design of the planning algorithm, how plans are represented and stored, how plans are executed, etc. Details of crates, types and functions go in `developer-guide/`.
 
-### RFCs
+## RFCs
+
+### When to write one
 
 RFCs should be written for substantial design changes such as a new planning algorithm, a new execution engine, a new IR inside the planner, etc.
 Deciding whether something is substantial or not is subjective, and at the discretion of the maintainers.
+
+### File name and header
 
 An RFC is one file, `<PR number>-<name>.md`, numbered after the PR that adds it.
 It starts with a header:
@@ -113,7 +117,7 @@ superseded_by: other.md    # only if superseded
 ---
 ```
 
-### RFC lifecycle
+### Lifecycle
 
 Before an RFC merges, its PR shows its state. After that, its header does.
 
@@ -134,7 +138,7 @@ other than the author, like any other PR.
 An `accepted` RFC can still be edited. An `implemented` RFC is frozen: only its
 status and links change. The file never moves.
 
-### Workflow: new RFC
+### Workflow
 
 1. **Propose.** Open a draft PR with the RFC. Add the PR number to the file name.
 2. **Iterate.** Iterate on the RFC with collaborators. During this process you may also end up creating a tracking issue that describes how this design will be implemented.
@@ -144,7 +148,9 @@ status and links change. The file never moves.
 
 A feature that needs no RFC only has step 4, without the RFC edits.
 
-### Workflow: change to something that exists
+## Keeping the other docs current
+
+Once an RFC is implemented, we stop updating it and maintain the other docs instead. A PR that changes the system updates the docs that describe it. A PR that changes a decision also adds a new RFC.
 
 | Change | RFC | Other docs |
 |---|---|---|
@@ -160,7 +166,7 @@ For example, take the single `asapdb` command line, once its RFC is accepted:
 - After it ships, we add a `--quiet` flag. That PR updates only `reference/`.
 - After it ships, we split out a separate client. This reverses the decision to have one executable, so it needs a new RFC.
 
-### Checks
+## Checks
 
 - `scripts/ci/check_docs.py` checks each RFC's header, and that the index in `rfcs/README.md` is current.
 - The PR template asks which docs were updated, or why none were.
