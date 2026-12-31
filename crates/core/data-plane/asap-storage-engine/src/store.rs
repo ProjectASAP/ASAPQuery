@@ -40,6 +40,7 @@ use asap_executor::planner::ir::operator::Source;
 use asap_executor::planner::ir::schema::{DataType, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::plan::materialized_view::{MaterializedView, ViewRetention};
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPNodeId;
+use asap_executor::planner::workload::bounds::{source_name, source_names};
 use asap_executor::runtime::{OutputStream, RunContext};
 use asap_executor::sources::{DataStore, MaterializedViewRequest, RawDataRequest};
 use asap_executor::values::{SchemaRef, Value};
@@ -2787,16 +2788,7 @@ pub fn scanned_metrics<'a>(
         Item = &'a asap_executor::planner::plan::physical_asap_dag::PhysicalASAPDAGNode,
     >,
 ) -> BTreeSet<String> {
-    use asap_executor::planner::ir::{NonASAPOp, Operator};
-    nodes
-        .into_iter()
-        .filter_map(|node| match &node.payload {
-            Operator::NonASAP(NonASAPOp::Scan { source, .. }) => {
-                Some(stored_metric(source).to_string())
-            }
-            _ => None,
-        })
-        .collect()
+    source_names(nodes).into_iter().map(str::to_owned).collect()
 }
 
 /// The stored metric a `Scan` of `source` reads: a time series' metric,
@@ -2804,10 +2796,7 @@ pub fn scanned_metrics<'a>(
 /// only; a table's rows are its metric's samples, each with its time, its
 /// `value` and its labels as the table's other columns ([`column_kind`]).
 pub fn stored_metric(source: &Source) -> &str {
-    match source {
-        Source::TimeSeries { metric } => metric,
-        Source::Table { table_ref } => table_ref,
-    }
+    source_name(source)
 }
 
 #[cfg(test)]

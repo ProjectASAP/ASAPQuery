@@ -6,13 +6,12 @@
 //! and how far back each raw-data source is retained; it needs only this
 //! crate to do so.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ir::operator::Source;
 use crate::ir::properties::ExecutionTiming;
-use crate::ir::{FreeVariableId, NonASAPOp, Operator};
+use crate::ir::FreeVariableId;
 use crate::plan::materialized_view::{
     IngestionRefreshGroup, InstallableDagError, MaterializedView, RawDataRetention,
 };
@@ -20,7 +19,7 @@ use crate::plan::physical_asap_dag::{
     PhysicalASAPDAG, PhysicalASAPDAGValidationError, PhysicalASAPNodeId,
 };
 use crate::plan::{Lifetime, ValueSign, INSTALLABLE_PLAN_WIRE_VERSION};
-use crate::workload::bounds::declared_sign;
+use crate::workload::bounds::{declared_sign, source_names};
 use crate::workload::{
     DataWorkload, FreeVariable, FreeVariableDomain, FreeVariableSource, PrometheusMetricType,
 };
@@ -58,29 +57,18 @@ pub struct InstallablePlan {
 pub struct MetricSign {
     /// The metric, or the SQL table of the same name.
     pub metric: String,
-    /// `NonNegative` or `NonPositive`; a metric of `Unknown` sign has no entry.
+    /// `non_negative` or `non_positive`; a metric of `Unknown` sign has no entry.
     pub sign: ValueSign,
     /// Whether the workload itself says the sign: in `column_signs`, or by
     /// `metric_type: "counter"`. `false` for a histogram or summary's `_sum`
     /// and `_count`, which the planner takes as counters though the data may
     /// break it (a `_sum` of negative observations).
-    pub declared: bool,
+    pub declared_by_workload: bool,
 }
 
 /// The [`MetricSign`]s `data` gives the metrics `dag` scans, by name.
 fn metric_signs(dag: &PhysicalASAPDAG, data: &DataWorkload) -> Vec<MetricSign> {
-    let scanned: BTreeSet<&str> = dag
-        .nodes
-        .iter()
-        .filter_map(|node| match &node.payload {
-            Operator::NonASAP(NonASAPOp::Scan { source, .. }) => Some(match source {
-                Source::TimeSeries { metric } => metric.as_str(),
-                Source::Table { table_ref } => table_ref.as_str(),
-            }),
-            _ => None,
-        })
-        .collect();
-    scanned
+    source_names(&dag.nodes)
         .into_iter()
         .filter_map(|metric| {
             let sign = declared_sign(data, metric, "value");
@@ -89,7 +77,7 @@ fn metric_signs(dag: &PhysicalASAPDAG, data: &DataWorkload) -> Vec<MetricSign> {
             (sign != ValueSign::Unknown).then(|| MetricSign {
                 metric: metric.to_owned(),
                 sign,
-                declared: facts.column_signs.contains_key("value")
+                declared_by_workload: facts.column_signs.contains_key("value")
                     || own_type == Some(PrometheusMetricType::Counter),
             })
         })
@@ -205,7 +193,7 @@ pub enum InstallablePlanError {
     /// Bad input (a plan file): written for another plan-file format; `None`
     /// for a file without `wire_version`, written before version 11.
     #[error(
-        "unsupported installable plan wire version {} (expected {INSTALLABLE_PLAN_WIRE_VERSION})",
+        "unsupported installable plan wire version {} (expected {INSTALLABLE_PLAN_WIRE_VERSION}): plan the workload again with this version",
         .0.map_or_else(|| "none".to_string(), |version| version.to_string())
     )]
     UnsupportedWireVersion(Option<u32>),

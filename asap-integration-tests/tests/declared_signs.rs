@@ -383,8 +383,8 @@ fn the_plan_file_carries_the_signs_of_the_metrics_it_scans() {
     assert_eq!(
         file["metric_signs"],
         json!([
-            {"metric": "h_sum", "sign": "non_negative", "declared": false},
-            {"metric": "requests_total", "sign": "non_negative", "declared": true},
+            {"metric": "h_sum", "sign": "non_negative", "declared_by_workload": false},
+            {"metric": "requests_total", "sign": "non_negative", "declared_by_workload": true},
         ])
     );
     file.as_object_mut().unwrap().remove("metric_signs");

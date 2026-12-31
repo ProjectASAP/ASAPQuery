@@ -49,7 +49,7 @@ of 8 nodes, trimmed here:
     "topk by (job) (10, sum_over_time(http_requests_total[1m]))"
   ],
   "metric_signs": [
-    {"metric": "http_requests_total", "sign": "NonNegative", "declared": true}
+    {"metric": "http_requests_total", "sign": "non_negative", "declared_by_workload": true}
   ]
 }
 ```

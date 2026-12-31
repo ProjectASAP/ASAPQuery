@@ -47,10 +47,10 @@ impl DeclaredSigns {
         for MetricSign {
             metric,
             sign,
-            declared,
+            declared_by_workload,
         } in &plan.metric_signs
         {
-            let other_sign = match declared {
+            let other_sign = match declared_by_workload {
                 true => OtherSign::Refused,
                 false => OtherSign::Counted,
             };
