@@ -26,7 +26,7 @@ fn a_plan_file_of_an_older_wire_version_is_refused_by_version() {
             .unwrap_err()
             .to_string(),
         format!(
-            "unsupported installable plan wire version {} (expected {INSTALLABLE_PLAN_WIRE_VERSION})",
+            "unsupported installable plan wire version {} (expected {INSTALLABLE_PLAN_WIRE_VERSION}): plan the workload again with this version",
             INSTALLABLE_PLAN_WIRE_VERSION - 1
         )
     );
