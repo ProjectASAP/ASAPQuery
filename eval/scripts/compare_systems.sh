@@ -1,19 +1,19 @@
 #!/bin/bash
-# ASAP data plane vs VictoriaMetrics demo, one command:
+# ASAP data plane vs VictoriaMetrics, one command:
 #
-#   SERIES=1000 QUERY_PHASE_S=600 WORKLOADS="demo/dashboard-heavy" scripts/run_vm_demo.sh
+#   SERIES=1000 QUERY_PHASE_S=600 WORKLOADS="eval/dashboard-heavy" scripts/compare_systems.sh
 #
 # For each workload: prepare (scaled manifest, feeder table, ASAPPlanner's
 # plan through the backend's control plane, timed as a one-time offline
 # cost), run the arms one after another on the same feed, then report.py
-# and demo_table.py (the absolute-numbers table, also exported to Grafana).
+# and comparison_table.py (the absolute-numbers table, also exported to Grafana).
 #
 # Environment (defaults in brackets):
 #   ASAPQ_BENCH    base directory: this repository's eval/ (required)
 #   BIN_DIR        binaries; pinned releases are downloaded here when missing (required)
 #   SERIES         series per metric, one run per value, each a multiple of 200
 #                  (4 regions x 5 services x 10 jobs x label_0) ["1000 10000"]
-#   WORKLOADS      set/workload list [seed-862/workload-01 seed-862/workload-02 seed-862/workload-03 demo/dashboard-heavy]
+#   WORKLOADS      set/workload list [seed-862/workload-01 seed-862/workload-02 seed-862/workload-03 eval/dashboard-heavy]
 #   ARMS           [victoriametrics,asap]  (accuracy reference: VictoriaMetrics, rate/increase via
 #                  rate_prometheus/increase_prometheus; add prometheus to run that arm too)
 #   QUERY_PHASE_S  seconds of queries after the ingest phase (the longest window) [600]
@@ -24,7 +24,7 @@
 #   PROFILE        1: CPU-profile VM and the data plane in each query phase [0]; PROFILE_SECONDS [60]
 #   BACKEND_DIR    AsapDB checkout: builds asapdb into BIN_DIR when
 #                  missing, and its crates/benchmarks/scripts/profile.sh profiles the data plane [$ASAPQ_BENCH/backend]
-#   RUN_TAG        prefix of run directories [vmdemo]
+#   RUN_TAG        prefix of run directories [compare]
 #   SCREENSHOTS    1: render the asap-vs-vm dashboard (whole page and every panel) over each run's
 #                  time range into <run>/screenshots (../deployment/monitoring/screenshot.sh) [0]
 #   MODES          measurement groups, run and reported apart ["instant range"]:
@@ -48,14 +48,14 @@ mkdir -p "$MON/grafana/dashboards" "$MON/textfile"
 BASE=$ASAPQ_BENCH
 SERIES=${SERIES:-1000 10000}
 ARM_CORES=${ARM_CORES:-16}
-WORKLOADS=${WORKLOADS:-seed-862/workload-01 seed-862/workload-02 seed-862/workload-03 demo/dashboard-heavy}
+WORKLOADS=${WORKLOADS:-seed-862/workload-01 seed-862/workload-02 seed-862/workload-03 eval/dashboard-heavy}
 ARMS=${ARMS:-victoriametrics,asap}
 QUERY_PHASE_S=${QUERY_PHASE_S:-600}
 CONCURRENT=${CONCURRENT:-0}
 PROFILE=${PROFILE:-0}
 PROFILE_SECONDS=${PROFILE_SECONDS:-60}
 export BACKEND_DIR=${BACKEND_DIR:-$BASE/backend}
-RUN_TAG=${RUN_TAG:-vmdemo}
+RUN_TAG=${RUN_TAG:-compare}
 MODES=${MODES:-instant range}
 RANGE=${RANGE:-15:3600}
 HARNESS_METRICS_PORT=19093
@@ -153,8 +153,8 @@ for w in $WORKLOADS; do
   python3 compression.py "$R" "${VICTORIAMETRICS_BIN:-$BIN_DIR/victoria-metrics-${VICTORIAMETRICS_VERSION:-v1.156.0}}" \
     > "$R.compression.txt" 2>&1 || log "compression.py failed: see $R.compression.txt"
   python3 report.py --prep "$P" --run "$R" > "$R.summary.txt" 2>&1 || log "report.py failed: see $R.summary.txt"
-  python3 demo_table.py --prep "$P" --run "$R" --textfile-dir "$MON/textfile" \
-    | tee "$R.demo_table.txt" || true
+  python3 comparison_table.py --prep "$P" --run "$R" --textfile-dir "$MON/textfile" \
+    | tee "$R.comparison_table.txt" || true
   # Disk limits (run.py: each engine's data dir is its own loop-mounted filesystem of the
   # planner's disk limit): unmount them now that the reference and reports are done; the
   # images stay in the run directory (<data dir>.img).
@@ -168,5 +168,5 @@ for w in $WORKLOADS; do
 done
 done
 done
-[ "$FAILED" = 0 ] || { log "VM_DEMO_FAILED: at least one workload did not run"; exit 1; }
-log VM_DEMO_DONE
+[ "$FAILED" = 0 ] || { log "COMPARISON_FAILED: at least one workload did not run"; exit 1; }
+log COMPARISON_DONE

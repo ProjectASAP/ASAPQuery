@@ -955,7 +955,7 @@ cores.
 
 - **Build.** The demo branch with push merged in, one binary for both arms;
   only `precompute.mode` differs.
-- **Workload.** The demo's own workload (`demo48`, docs/design/demo-plan.md
+- **Workload.** The demo's own workload (docs/design/demo-plan.md
   §8): 19 queries over 14 metrics, 2,800 series per base label set at
   10 samples/s (about 342k samples/s routed to views, 4 paced feeders, Zipf
   values), every query from the stream start, 4 query users, 2 s allowed

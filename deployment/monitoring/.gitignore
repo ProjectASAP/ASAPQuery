@@ -2,8 +2,3 @@
 /textfile/
 /data/
 /grafana/dashboards/
-# Dropped in by a run (the live demo: eval/demo/run_live_demo.sh).
-/prometheus/scrape.d/
-/process-exporter/demo.yml
-/grafana/provisioning/datasources/live.yml
-/.env

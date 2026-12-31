@@ -5,7 +5,7 @@
 #   deployment/monitoring/screenshot.sh <dashboard uid> <from> <to> <out dir> [NAME=VALUE ...]
 #
 # <from>/<to>: epoch milliseconds (sent to Grafana as ISO-8601 UTC) or relative times (now-1h, now).
-# NAME=VALUE sets a dashboard variable (e.g. run=vmdemo.demo.smoke.s1000).
+# NAME=VALUE sets a dashboard variable (e.g. run=compare.eval.smoke.s1000).
 # Grafana stays on 127.0.0.1 (host network); GRAFANA_PORT [13000].
 set -euo pipefail
 UID_=${1:?dashboard uid}; FROM=${2:?from}; TO=${3:?to}; OUT=${4:?out dir}; shift 4

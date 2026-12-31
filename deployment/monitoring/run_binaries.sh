@@ -11,9 +11,6 @@
 set -euo pipefail
 BIN_DIR=${BIN_DIR:?set BIN_DIR}
 MON=$(cd "$(dirname "$0")" && pwd)   # this repository's deployment/monitoring
-# Settings a run drops in (the live demo's PROCESS_EXPORTER_CONFIG), as
-# compose reads them.
-if [ -f "$MON/.env" ]; then set -a; . "$MON/.env"; set +a; fi
 MON_DATA=${MON_DATA:-$MON/data}
 GRAFANA_PORT=${GRAFANA_PORT:-13000}
 PIDS=$MON_DATA/pids
@@ -38,7 +35,7 @@ start)
   start_one node_exporter "$BIN_DIR/node_exporter-1.12.1" --web.listen-address=127.0.0.1:19091 \
     --collector.textfile.directory="$MON/textfile"
   SUDO=""; if sudo -n true 2>/dev/null; then SUDO="sudo -n"; fi
-  start_one process_exporter $SUDO "$BIN_DIR/process-exporter-0.8.7" --config.path="$MON/process-exporter/${PROCESS_EXPORTER_CONFIG:-config.yml}" \
+  start_one process_exporter $SUDO "$BIN_DIR/process-exporter-0.8.7" --config.path="$MON/process-exporter/config.yml" \
     --web.listen-address=127.0.0.1:19092 --threads=false
   G=$BIN_DIR/grafana-12.4.14
   mkdir -p "$MON_DATA/grafana"
