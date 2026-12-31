@@ -331,6 +331,11 @@ async fn ready(State(state): State<Arc<DataPlane>>) -> StatusCode {
     }
 }
 
+/// What a server that is still planning its workload tells the requests it
+/// refuses, over HTTP and gRPC.
+pub const PLANNING_MESSAGE: &str =
+    "the server is planning its workload; try again once it is ready";
+
 /// The routes of a server that is still planning its workload:
 /// `/api/v1/status/asap` answers `{"state": "planning"}`, and every other
 /// path 503, which a Remote Write sender retries.
@@ -340,8 +345,10 @@ pub fn planning_router() -> Router {
         (headers, r#"{"state":"planning"}"#)
     };
     let refused = || async {
-        let message = "the server is planning its workload; try again once it is ready\n";
-        (StatusCode::SERVICE_UNAVAILABLE, message)
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{PLANNING_MESSAGE}\n"),
+        )
     };
     Router::new()
         .route("/api/v1/status/asap", get(status))

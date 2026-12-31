@@ -36,5 +36,6 @@ impl prost::message::Message for asap_ingest_otlp::Status
 pub fn asap_ingest_otlp::Status::clear(&mut self)
 pub fn asap_ingest_otlp::Status::encoded_len(&self) -> usize
 pub fn asap_ingest_otlp::decode_samples(&[u8], core::option::Option<&str>, &asap_ingest_otlp::LabelOptions, &asap_ingest_otlp::Limits) -> core::result::Result<asap_ingest_otlp::Decoded<asap_storage_engine::store::RawSample, &'static asap_storage_engine::series_ids::Series>, asap_ingest_otlp::OtlpError>
+pub async fn asap_ingest_otlp::refuse_grpc(&'static str, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
 pub fn asap_ingest_otlp::router(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_otlp::Limits, asap_ingest_otlp::LabelOptions) -> axum::routing::Router
 pub async fn asap_ingest_otlp::serve_grpc(asap_ingest_engine::engine::InstalledPrecompute, asap_ingest_otlp::Limits, asap_ingest_otlp::LabelOptions, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>

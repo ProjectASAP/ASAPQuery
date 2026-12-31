@@ -263,5 +263,6 @@ pub fn asap_data_plane_server::DataPlane::with_raw_forward(self, asap_ingest_eng
 impl core::ops::drop::Drop for asap_data_plane_server::DataPlane
 pub fn asap_data_plane_server::DataPlane::drop(&mut self)
 pub const asap_data_plane_server::DEFAULT_FORWARD_TIMEOUT: core::time::Duration
+pub const asap_data_plane_server::PLANNING_MESSAGE: &str
 pub fn asap_data_plane_server::planning_router() -> axum::routing::Router
 pub fn asap_data_plane_server::router(alloc::rcs::arc::Arc<asap_data_plane_server::DataPlane>) -> axum::routing::Router

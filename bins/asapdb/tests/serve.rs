@@ -6,6 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
+use opentelemetry_proto::tonic::collector::metrics::v1::metrics_service_client::MetricsServiceClient;
+use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
+use opentelemetry_proto::tonic::common::v1::{any_value, AnyValue, KeyValue};
+use opentelemetry_proto::tonic::metrics::v1::{
+    metric::Data, number_data_point, Gauge, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics,
+};
 use reqwest::Method;
 
 mod common;
@@ -159,6 +165,83 @@ fn serve_plans_a_workload_and_a_restart_reuses_the_plan() {
     assert!(!log.contains("planning the workload"), "{log}");
 }
 
+/// An OTLP request of `value` for `data{job="a"}` at each second in
+/// `(from_s, to_s]`.
+fn otlp_request(value: f64, from_s: i64, to_s: i64) -> ExportMetricsServiceRequest {
+    let job = AnyValue {
+        value: Some(any_value::Value::StringValue("a".into())),
+    };
+    let point = |s: i64| NumberDataPoint {
+        attributes: vec![KeyValue {
+            key: "job".into(),
+            value: Some(job.clone()),
+        }],
+        time_unix_nano: s as u64 * 1_000_000_000,
+        value: Some(number_data_point::Value::AsDouble(value)),
+        ..Default::default()
+    };
+    let metric = Metric {
+        name: "data".into(),
+        data: Some(Data::Gauge(Gauge {
+            data_points: (from_s + 1..=to_s).map(point).collect(),
+        })),
+        ..Default::default()
+    };
+    ExportMetricsServiceRequest {
+        resource_metrics: vec![ResourceMetrics {
+            scope_metrics: vec![ScopeMetrics {
+                metrics: vec![metric],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+    }
+}
+
+/// The OTLP gRPC port opens before planning too: an export gets
+/// `Unavailable` while the server plans, and the same export on the same
+/// channel is accepted once the plan is installed, which then answers from
+/// it.
+#[test]
+fn otlp_over_grpc_is_refused_while_planning_and_accepted_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    let start_s = recent_s();
+    let stream_start = format!("ingest.stream_start_ms={}", start_s * 1000);
+    let args = [
+        "--workload",
+        arg(&workload),
+        "--set",
+        "data_sources=[{type: otlp, grpc_listen: '127.0.0.1:0'}]",
+        "--set",
+        "ingest.allowed_lateness_ms=0",
+        "--set",
+        &stream_start,
+    ];
+    let mut server = Server::start_with_env(dir.path(), &args, &SLOW_PLANNING);
+    let grpc_url = server.grpc_url();
+    let request = otlp_request(1.0, start_s, start_s + 11);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut client = runtime
+        .block_on(MetricsServiceClient::connect(grpc_url))
+        .unwrap();
+    let refused = runtime
+        .block_on(client.export(request.clone()))
+        .unwrap_err();
+    assert_eq!(refused.code(), tonic::Code::Unavailable, "{refused}");
+    assert!(refused.message().contains("planning"), "{refused}");
+    let url = server.url();
+    exits_with(5, &["status", "--server", &url]);
+
+    server.wait_ready();
+    let reply = runtime.block_on(client.export(request)).unwrap();
+    assert_eq!(reply.into_inner().partial_success, None);
+    wait_for_answer(&url, start_s + 10, "10");
+    drop(client);
+    let (code, log) = server.terminate();
+    assert_eq!(code, Some(0), "{log}");
+}
+
 /// SIGTERM ends a server that is still planning, with exit code 0 and no
 /// plan saved.
 #[test]
@@ -305,13 +388,15 @@ fn a_wrong_start_is_refused() {
     exits_with(2, &[&["serve"], &both[..]].concat());
     exits_with(2, &["serve", arg(&workload)]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let taken = format!("listen.http={}", taken.local_addr().unwrap());
-    let args = ["serve", "--workload", arg(&workload), "--set"];
-    for (setting, expected) in [
-        ("threads.ingests=1", "threads.ingests"),
-        (&taken, "listening on 127.0.0.1:"),
+    let taken = taken.local_addr().unwrap().to_string();
+    let taken_grpc = format!("data_sources=[{{type: otlp, grpc_listen: '{taken}'}}]");
+    let args = ["serve", "--workload", arg(&workload), "--listen"];
+    for (listen, set, expected) in [
+        ("127.0.0.1:0", "threads.ingests=1", "threads.ingests"),
+        (&taken, "log.level=info", "listening on 127.0.0.1:"),
+        ("127.0.0.1:0", &taken_grpc, "listening on 127.0.0.1:"),
     ] {
-        let output = exits_with(1, &[&args[..], &[setting]].concat());
+        let output = exits_with(1, &[&args[..], &[listen, "--set", set]].concat());
         let output = output.0 + &output.1;
         assert!(output.contains(expected), "{output}");
         assert!(!output.contains("planning the workload"), "{output}");

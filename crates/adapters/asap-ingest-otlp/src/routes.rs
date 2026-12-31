@@ -140,6 +140,24 @@ pub async fn serve_grpc(
     Ok(())
 }
 
+/// Answers every gRPC request on `listener` with `Unavailable` and
+/// `message`, which OTLP senders retry, until the server fails, or until
+/// `shutdown` completes and the requests in flight are answered: for a
+/// server that cannot ingest yet, before [`serve_grpc`] on the same port.
+pub async fn refuse_grpc(
+    message: &'static str,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let refused = move || async move { tonic::Status::unavailable(message).into_http() };
+    let incoming = tonic::transport::server::TcpIncoming::from_listener(listener, true, None)?;
+    tonic::transport::Server::builder()
+        .add_routes(Router::new().fallback(refused).into())
+        .serve_with_incoming_shutdown(incoming, shutdown)
+        .await?;
+    Ok(())
+}
+
 /// The samples and collector view metrics of an OTLP metrics body
 /// (`Decoder::decode`), each point's series interned, within `limits`'
 /// decompressed size and point limits, with the points it rejected and

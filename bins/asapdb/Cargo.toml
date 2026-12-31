@@ -41,6 +41,9 @@ asap-data-plane-server = { workspace = true, features = ["test-support"] }
 # The Remote Write requests the tests send.
 asap-ingest-prometheus-remote-write.workspace = true
 form_urlencoded = "1"
+# The OTLP/gRPC exports the tests send.
+opentelemetry-proto = { version = "0.28", default-features = false, features = ["gen-tonic", "metrics"] }
+tonic = { version = "0.12", default-features = false, features = ["channel"] }
 # SIGTERM to the server a test runs.
 libc = "0.2"
 tempfile = "3"

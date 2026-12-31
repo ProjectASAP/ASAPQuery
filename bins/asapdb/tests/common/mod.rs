@@ -108,6 +108,14 @@ impl Server {
         format!("http://{}", address.split_whitespace().next().unwrap())
     }
 
+    /// The address OTLP over gRPC is accepted on, once its port is open.
+    pub fn grpc_url(&mut self) -> String {
+        self.wait_for_log("gRPC listening address=");
+        let log = self.log();
+        let address = log.split("gRPC listening address=").nth(1).unwrap();
+        format!("http://{}", address.split_whitespace().next().unwrap())
+    }
+
     /// Waits until the server is ready.
     pub fn wait_ready(&mut self) {
         let url = format!("{}/-/ready", self.url());

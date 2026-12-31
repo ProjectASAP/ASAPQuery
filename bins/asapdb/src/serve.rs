@@ -1,12 +1,14 @@
 //! `asapdb serve`: runs a server until SIGTERM or SIGINT.
 
+use std::future::IntoFuture;
+use std::os::fd::AsFd;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use asap_data_plane_server::settings::QueryFallback;
 use asap_data_plane_server::startup::{ServerInputs, WorkloadToPlan};
-use asap_data_plane_server::{planning_router, router};
+use asap_data_plane_server::{planning_router, router, PLANNING_MESSAGE};
 use clap::ArgGroup;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, Signal, SignalKind};
@@ -53,13 +55,14 @@ async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
     }
     // The ports open before planning, which can take minutes, and before
     // the stored views are read: an address in use fails the start at once.
-    let mut listener = listen(&settings.listen.http).await?;
+    let listener = listen(&settings.listen.http).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
-    let grpc_address = settings.otlp().and_then(|otlp| otlp.grpc_listen.as_ref());
-    let mut grpc_listener = match grpc_address {
-        Some(address) => Some(listen(address).await?),
-        None => None,
-    };
+    let mut grpc_listener = None;
+    if let Some(address) = settings.otlp().and_then(|otlp| otlp.grpc_listen.as_ref()) {
+        let bound = listen(address).await?;
+        tracing::info!(address = %bound.local_addr()?, "OTLP over gRPC listening");
+        grpc_listener = Some(bound);
+    }
     if let Some(fallback) = &settings.query_fallback {
         tokio::spawn(warn_unless_it_answers(fallback.clone()));
     }
@@ -72,24 +75,17 @@ async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
         (Some(plan), _) => plan,
         (None, None) => anyhow::bail!("neither a workload nor a plan"),
         (None, Some(workload)) => {
-            // Closed while planning, so that a collector's connection is
-            // refused and it retries, instead of waiting for an answer.
-            drop(grpc_listener.take());
-            let made = make_plan(workload.clone(), listener, &mut shutdown).await?;
-            let Some((plan, still_open)) = made else {
-                return Ok(());
-            };
-            listener = still_open;
-            if let Some(address) = grpc_address {
-                grpc_listener = Some(listen(address).await?);
+            let while_planning = (
+                second_handle(&listener)?,
+                grpc_listener.as_ref().map(second_handle).transpose()?,
+            );
+            match make_plan(workload.clone(), while_planning, &mut shutdown).await? {
+                Some(plan) => plan,
+                None => return Ok(()),
             }
-            plan
         }
     };
     let state = Arc::new(inputs.install(&plan)?);
-    if let Some(listener) = &grpc_listener {
-        tracing::info!(address = %listener.local_addr()?, "OTLP over gRPC listening");
-    }
     tracing::info!(
         plan_id = state.engine.plan_id(),
         queries = state.queries.len(),
@@ -190,24 +186,36 @@ async fn serve(inputs: ServerInputs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plans the workload while answering on `listener` that the server is
-/// planning ([`planning_router`]); returns the plan and `listener`, or
-/// `None` when a shutdown signal came first.
+/// Plans the workload while answering on the HTTP and the OTLP gRPC
+/// listener that the server is planning ([`planning_router`],
+/// [`asap_ingest_otlp::refuse_grpc`]); returns the plan, or `None` when a
+/// shutdown signal came first.
 async fn make_plan(
     workload: WorkloadToPlan,
-    listener: TcpListener,
+    (http, grpc): (TcpListener, Option<TcpListener>),
     shutdown: &mut ShutdownSignals,
-) -> anyhow::Result<Option<(String, TcpListener)>> {
+) -> anyhow::Result<Option<String>> {
     tracing::info!("planning the workload");
-    // A second handle of the socket, so the port stays open between the two
-    // servers.
-    let listener = listener.into_std()?;
-    let while_planning = TcpListener::from_std(listener.try_clone()?)?;
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = axum::serve(while_planning, planning_router()).with_graceful_shutdown(async {
-        let _ = stopped.await;
+    // Dropped once the plan is made, which ends every receiver's wait.
+    let (stop, stopped) = tokio::sync::watch::channel(());
+    let until_planned = |mut stopped: tokio::sync::watch::Receiver<()>| async move {
+        let _ = stopped.changed().await;
+    };
+    let http =
+        axum::serve(http, planning_router()).with_graceful_shutdown(until_planned(stopped.clone()));
+    let mut server = tokio::spawn(async move {
+        let grpc = async {
+            if let Some(listener) = grpc {
+                let served = asap_ingest_otlp::refuse_grpc(
+                    PLANNING_MESSAGE,
+                    listener,
+                    until_planned(stopped),
+                );
+                let _ = served.await;
+            }
+        };
+        let _ = tokio::join!(http.into_future(), grpc);
     });
-    let mut server = tokio::spawn(async move { server.await });
     let planning = tokio::task::spawn_blocking(move || workload.make_plan());
     let plan = tokio::select! {
         plan = planning => plan??,
@@ -221,7 +229,14 @@ async fn make_plan(
     {
         server.abort();
     }
-    Ok(Some((plan, TcpListener::from_std(listener)?)))
+    Ok(Some(plan))
+}
+
+/// A second handle of `listener`'s socket: the port stays open between the
+/// server that answers while planning and the one after it.
+fn second_handle(listener: &TcpListener) -> anyhow::Result<TcpListener> {
+    let socket = listener.as_fd().try_clone_to_owned()?;
+    Ok(TcpListener::from_std(socket.into())?)
 }
 
 /// A listener bound to `address`.

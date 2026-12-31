@@ -950,11 +950,13 @@ dependencies = [
  "clap",
  "form_urlencoded",
  "libc",
+ "opentelemetry-proto",
  "reqwest",
  "serde_json",
  "tempfile",
  "tikv-jemallocator",
  "tokio",
+ "tonic",
  "tracing",
  "tracing-subscriber",
 ]
