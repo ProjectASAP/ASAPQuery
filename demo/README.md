@@ -16,7 +16,7 @@ command with `down -v` instead of `up -d --build`.
 |---|---|---|
 | `COMPARED_SYSTEM` | `prometheus` | The system to compare with: `prometheus` or `victoriametrics` |
 | `WORKLOAD` | the quickstart's workload | Your own [workload file](../docs/api-reference/formats/workload-file.md), by its absolute path. It needs PromQL queries. |
-| `CPUS`, `MEMORY` | no limit | The same limit for AsapDB and for the compared system, e.g. `CPUS=2 MEMORY=4g` |
+| `CPUS`, `MEMORY` | no limit | The same limit for AsapDB, for the compared system and for the database behind AsapDB, e.g. `CPUS=2 MEMORY=4g` |
 
 The settings of [`deployment/`](../deployment/) work too, such as `DATABASE`
 for `drop-in.yml`. Set the same values for `down` as for `up`.
@@ -44,7 +44,8 @@ sample data ──> compared <─┘
 ## Reading the dashboard
 
 - **Cost in drop-in mode** counts the database behind AsapDB on AsapDB's side:
-  you run both. `CPUS` and `MEMORY` do not limit that database.
+  you run both. VictoriaMetrics takes memory according to what it may use, so
+  without `MEMORY` its number depends on the machine.
 - **The first two minutes** do not count. AsapDB refuses most queries until it
   has the data of their whole window, while the compared system answers from the
   part it has. The two start to get data at slightly different moments, so the
