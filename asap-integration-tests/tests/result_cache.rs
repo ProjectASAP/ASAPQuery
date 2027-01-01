@@ -11,11 +11,9 @@ use std::sync::Arc;
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::StatusCode;
 use axum::Router;
 use serde_json::{json, Value};
-use tower::ServiceExt;
 
 /// Answered from materialized views only (no raw samples kept).
 const VIEWS_QUERY: &str = "sum by (job) (sum_over_time(data[10s]))";
@@ -161,23 +159,23 @@ async fn an_instant_query_reads_the_range_step_at_its_time() {
     }
 }
 
-/// A step after the watermark, whose raw samples may still arrive, is
-/// answered but not kept: once its samples arrive, the next request runs
-/// it again and answers with them.
+/// A step after the watermark, whose raw samples may still arrive, is left
+/// out: once its samples arrived, the next request runs it and answers with
+/// them, and takes the earlier step from the cache.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_step_answered_before_its_samples_arrived_runs_again() {
+async fn a_step_is_left_out_until_its_samples_arrived() {
     let (app, state) = data_plane(common::plan_json("example1", true), true);
     let early: Vec<i64> = (1..=16).map(|s| s * 15_000).collect();
     write(&app, "http_requests_total", &early, 240_000).await;
     let before = get(&app, range_uri(RAW_QUERY, 240, 300, 60)).await;
-    assert_eq!(step_runs(&state), 2);
+    assert_eq!(step_runs(&state), 1);
     let late: Vec<i64> = (17..=20).map(|s| s * 15_000).collect();
     write(&app, "http_requests_total", &late, 300_000).await;
     let after = get(&app, range_uri(RAW_QUERY, 240, 300, 60)).await;
     assert_eq!(
         step_runs(&state),
-        3,
-        "the step at 240 s came from the cache, the one at 300 s ran again"
+        2,
+        "the step at 240 s came from the cache, the one at 300 s ran"
     );
     let value_at = |body: &Value, time_s: f64| -> Vec<Value> {
         body["data"]["result"]
@@ -189,8 +187,9 @@ async fn a_step_answered_before_its_samples_arrived_runs_again() {
             .collect()
     };
     assert_eq!(value_at(&before, 240.0), value_at(&after, 240.0));
-    assert_ne!(value_at(&before, 300.0), value_at(&after, 300.0));
-    // What a data plane that never answered early answers.
+    assert!(value_at(&before, 300.0).is_empty());
+    assert!(!value_at(&after, 300.0).is_empty());
+    // What a data plane that was asked only then answers.
     let (fresh_app, _) = data_plane(common::plan_json("example1", true), false);
     let all: Vec<i64> = (1..=20).map(|s| s * 15_000).collect();
     write(&fresh_app, "http_requests_total", &all, 300_000).await;
@@ -204,27 +203,19 @@ async fn a_step_answered_before_its_samples_arrived_runs_again() {
 /// answered from the samples left (a partial window), and not kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_reaching_evicted_samples_is_refused() {
-    let (app, state) = data_plane(common::plan_json("example1", true), true);
+    let (app, _) = data_plane(common::plan_json("example1", true), true);
     let times: Vec<i64> = (1..=40).map(|s| s * 15_000).collect();
     write(&app, "http_requests_total", &times, 600_000).await;
     // The barrier evicts the samples the 1m lookback no longer reaches;
     // a later write runs after that eviction on every shard.
     write(&app, "http_requests_total", &[600_000], 600_000).await;
-    let response = app
-        .clone()
-        .oneshot(
-            Request::get(common::instant_uri(RAW_QUERY, 120))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        common::metric(&state, "asap_result_cache_entries") as u64,
-        0,
-        "nothing cached"
-    );
+    // Twice: the refused time itself is not kept (the cache may hold the later
+    // times tried for the nearest one that works).
+    for _ in 0..2 {
+        let uri = common::instant_uri(RAW_QUERY, 120);
+        let (status, _, body) = common::get(&app, &uri).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
 }
 
 /// A late sample merged into a committed window makes the cached answers

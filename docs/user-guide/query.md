@@ -28,6 +28,22 @@ the whole request is forwarded. Every response says who answered it:
 | `forwarded` | Answered by the [existing database](two-ways-to-run.md); a planned query that could not be answered also carries `x-asap-forward-reason` |
 | `refused` | No existing database can answer it: a Prometheus `execution` error (422) giving the reason, or, for a ClickHouse query, 501 with the reason as plain text |
 
+### Which time an answer is for
+
+AsapDB prepares each query of the workload at the multiples of its `interval`, and
+waits 15 s for late samples (`ingest.allowed_lateness_ms`). You can ask for any time:
+you get the answer of the last prepared time that is ready. For a query sent "now"
+with an interval of 10 s, that is 15 to 25 s ago, plus the time until the next
+sample arrives.
+
+Each value in the response carries its time. If it is not the time you asked for, the
+response has the header `x-asap-evaluation-time`. A range query's start and end move
+back in the same way, and its step must be a multiple of the interval. The
+[HTTP API](../api-reference/index.md#the-time-of-an-answer) has the exact rules.
+
+A program that stores the answers, such as a recording rule, should use the time in
+the response, not the time of its request.
+
 ## SQL
 
 AsapDB serves ClickHouse's HTTP routes, `/clickhouse/query` (GET or POST,
@@ -42,6 +58,10 @@ a planned query except for its window's absolute time. See the
 Add `http://localhost:8088` as a Prometheus data source. Panels whose query
 is in the workload are answered by AsapDB; every other panel is forwarded,
 so existing dashboards keep working in drop-in mode.
+
+A panel needs no time shift: the newest points are left out until they are ready.
+Set the panel's *Min interval* to the query's `interval`, so that the step Grafana
+chooses is a multiple of it.
 
 ## Reading the error bound of an answer
 

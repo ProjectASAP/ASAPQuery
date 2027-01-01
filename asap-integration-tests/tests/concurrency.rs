@@ -91,9 +91,10 @@ async fn queries_are_answered_while_a_refresh_runs() {
         .expect("a query waited for the refresh");
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(value(&body), 10.0);
-    // The newer window is not refreshed yet.
-    let (status, _) = query(&app, 40).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The newer windows are not refreshed yet: a later time gets the same
+    // answer.
+    let (_, body) = query(&app, 40).await;
+    assert_eq!(common::answered_at(&body), Some(20.0), "{body}");
     assert!(!pending_barrier.is_finished());
 
     drop(held);

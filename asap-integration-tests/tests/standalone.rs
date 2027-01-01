@@ -66,10 +66,8 @@ async fn refuses_what_the_plan_cannot_answer() {
     let (status, execution, body) = common::get(&app, &instant(query, 70 * MINUTE)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(execution.as_deref(), Some("refused"));
-    assert!(
-        body["error"].as_str().unwrap().contains("no rows tiling"),
-        "{body}"
-    );
+    let error = body["error"].as_str().unwrap();
+    assert!(error.contains("does not have all the samples"), "{body}");
 
     let range = format!(
         "/api/v1/query_range?query={}&start=0&end=60&step=15",

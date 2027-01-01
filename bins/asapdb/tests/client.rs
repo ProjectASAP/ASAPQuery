@@ -155,8 +155,24 @@ async fn query_and_status_read_a_running_server() {
     lines[1..].sort();
     assert_eq!(lines.join("\n") + "\n", expected, "{table}");
 
-    let (code, stdout, _) = outcome(&[&query[..], &[QUERY, "--time", "100000"]].concat()).await;
-    assert_eq!((code, stdout.as_str()), (Some(0), "(no series)\n"));
+    // A later time is answered at the last one that is ready, and the command
+    // says which.
+    let (code, later, stderr) = outcome(&[&query[..], &[QUERY, "--time", "100000"]].concat()).await;
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        stderr,
+        format!(
+            "answered by AsapDB\nfor the time {time}, the last one ready at or before the time \
+             you asked for\n"
+        )
+    );
+    let mut later: Vec<&str> = later.lines().collect();
+    later[1..].sort();
+    assert_eq!(later, lines);
+    let times = ["--start", "95", "--end", "1000", "--step", "10"];
+    let (code, _, stderr) = outcome(&[&query[..], &[QUERY], &times[..]].concat()).await;
+    assert_eq!(code, Some(0));
+    assert!(stderr.contains("for the times 90 to 120, "), "{stderr}");
     let (code, _, stderr) = outcome(&[&query[..], &["up"]].concat()).await;
     assert_eq!(code, Some(1));
     assert!(stderr.starts_with("query not answered\n"), "{stderr}");

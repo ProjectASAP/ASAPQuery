@@ -28,10 +28,10 @@ fn plan_json() -> String {
 
 /// A data plane with two series of `data` sampled every second for 60 s,
 /// every window closed.
-async fn data_plane() -> Router {
+async fn data_plane() -> (Arc<DataPlane>, Router) {
     let options = common::test_options();
     let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
-    let app = router(state);
+    let app = router(state.clone());
     let timeseries = ["a", "b"]
         .iter()
         .enumerate()
@@ -56,7 +56,7 @@ async fn data_plane() -> Router {
         .collect();
     common::remote_write(&app, timeseries).await;
     common::barrier(&app, 60_000).await;
-    app
+    (state, app)
 }
 
 fn encoded(query: &str) -> String {
@@ -67,7 +67,7 @@ fn encoded(query: &str) -> String {
 /// and each step's values are the instant answer at that time.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_planned_range_query_answers_as_its_steps_do() {
-    let app = data_plane().await;
+    let (_, app) = data_plane().await;
     let (status, execution, body) = common::get(
         &app,
         &format!(
@@ -110,7 +110,7 @@ async fn a_planned_range_query_answers_as_its_steps_do() {
 /// reason, as an instant one is.
 #[tokio::test]
 async fn refuses_an_unplanned_range_query() {
-    let app = data_plane().await;
+    let (_, app) = data_plane().await;
     let (status, execution, body) =
         common::get(&app, "/api/v1/query_range?query=up&start=0&end=60&step=15").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -125,9 +125,7 @@ async fn refuses_an_unplanned_range_query() {
 /// query's, not as instant queries.
 #[tokio::test(flavor = "multi_thread")]
 async fn range_steps_are_measured_apart_from_instant_queries() {
-    let options = common::test_options();
-    let state = Arc::new(DataPlane::install(plan_json(), options, None).unwrap());
-    let app = router(state.clone());
+    let (state, app) = data_plane().await;
     let (status, _, body) = common::get(
         &app,
         &format!(
@@ -136,9 +134,7 @@ async fn range_steps_are_measured_apart_from_instant_queries() {
         ),
     )
     .await;
-    // Nothing written: every step is missing its windows, and the range
-    // stops at the first one.
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     let metrics = state.engine.render_metrics();
     let line = |prefix: &str| {
         metrics
@@ -153,7 +149,7 @@ async fn range_steps_are_measured_apart_from_instant_queries() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!((1..=4).contains(&steps), "{steps} steps run");
+    assert_eq!(steps, 4);
     assert!(line("asap_phase_runs_total{phase=\"query\",").ends_with(" 0"));
     assert!(line("asap_query_latency_seconds_count{").ends_with(" 0"));
 }

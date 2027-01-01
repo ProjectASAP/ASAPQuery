@@ -218,7 +218,9 @@ pub enum InstallablePlanError {
     /// Bad input (a plan file): `evaluation_intervals_ms` has not one entry
     /// per query, or an interval that is not a positive number of ms an `i64`
     /// holds.
-    #[error("the evaluation intervals are not one positive number of milliseconds, or null, per query")]
+    #[error(
+        "the evaluation intervals are not one positive number of milliseconds, or null, per query"
+    )]
     InvalidEvaluationIntervals,
     /// Unsatisfiable request: query `entry_index` is a standalone scalar
     /// query (e.g. `scalar(sum(m))`), which no node of the DAG answers, so

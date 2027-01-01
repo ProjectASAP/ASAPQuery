@@ -668,7 +668,7 @@ mod query_engine_tests {
 
     use asap_query_engine::{Fallback, NotAnswered, QueryLanguage, QueryRequest, QueryResult};
 
-    use super::EngineHandle;
+    use super::{EngineHandle, EngineOptions};
     use crate::planning::test_support::one_query_plan;
     use crate::test_support;
 
@@ -678,8 +678,15 @@ mod query_engine_tests {
     async fn engine(
         plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
     ) -> EngineHandle {
+        engine_with(plan, test_support::options()).await
+    }
+
+    async fn engine_with(
+        plan: &asap_executor::planner::plan::installable_plan::InstallablePlan,
+        options: EngineOptions,
+    ) -> EngineHandle {
         let plan_json = serde_json::to_string(plan).unwrap();
-        let (engine, _) = EngineHandle::spawn(plan_json, test_support::options(), true).unwrap();
+        let (engine, _) = EngineHandle::spawn(plan_json, options, true).unwrap();
         engine
             .ingest()
             .try_ingest(test_support::samples(30_000, 1.0))
@@ -694,8 +701,9 @@ mod query_engine_tests {
     async fn answers_a_planned_query_and_leaves_others_unmatched() {
         let engine = engine(&one_query_plan(QUERY, false)).await;
         let query_engine = engine.query_engine();
-        let Ok(answer) = query_engine.instant(&format!(" {QUERY} "), 30_000).await else {
-            panic!("not answered");
+        let answer = query_engine.instant(&format!(" {QUERY} "), 30_000).await;
+        let Ok((30_000, answer)) = answer else {
+            panic!("not answered at 30 s: {answer:?}");
         };
         let values: Vec<f64> = answer.iter().map(|sample| sample.value).collect();
         assert_eq!(values, [10.0]);
@@ -707,26 +715,32 @@ mod query_engine_tests {
         );
     }
 
-    /// A planned query at a time whose window is not stored yet is not
-    /// ready; a range with such a step is not ready either.
+    /// A planned query at a time whose window is not stored, here from before
+    /// the first sample with no stream start declared, is not ready; a range
+    /// with such a step is not ready either. With an existing database to
+    /// forward to, no nearest time is searched for.
     #[tokio::test]
-    async fn a_window_not_stored_yet_is_not_ready() {
-        let engine = engine(&one_query_plan(QUERY, false)).await;
+    async fn a_window_that_is_not_stored_is_not_ready() {
+        let mut options = test_support::options();
+        options.ingestion.stream_start_ms = None;
+        let engine = engine_with(&one_query_plan(QUERY, false), options).await;
         let query_engine = engine.query_engine();
-        let outcome = query_engine.instant(QUERY, 60_000).await;
+        let outcome = query_engine.instant(QUERY, -60_000).await;
         let Err(reason @ NotAnswered::NotReady(_)) = outcome else {
             panic!("expected not ready, got {outcome:?}");
         };
         let NotAnswered::NotReady(why) = reason.clone() else {
             unreachable!();
         };
+        assert!(
+            why.contains("for the time -60") && !why.contains("nearest"),
+            "{why}"
+        );
         assert_eq!(
             Fallback::new(reason, QUERY, true),
             Fallback::Forward { reason: Some(why) }
         );
-        let range = query_engine
-            .range(QUERY, [30_000, 40_000].into_iter())
-            .await;
+        let range = query_engine.range(QUERY, -60_000, 30_000, 10_000).await;
         assert!(matches!(range, Err(NotAnswered::NotReady(_))));
     }
 

@@ -75,6 +75,11 @@ impl ExecutorQueryEngine {
         self.installed.get()
     }
 
+    /// Whether another database answers what this engine does not.
+    pub(crate) fn has_existing_database(&self) -> bool {
+        self.options.has_existing_database
+    }
+
     /// `plan`'s queries compiled, one run per task of its parallelism
     /// plan; refused when the tasks disagree with the DAG, and when
     /// the engine cannot run one and no other database would answer it;

@@ -56,7 +56,9 @@ use settings::{DatabaseType, ExistingDatabase};
 use tokio::sync::watch;
 
 // What a client reads who answered its query from.
-pub use asap_query_engine::{ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, REFUSED};
+pub use asap_query_engine::{
+    ANSWERED_BY_PLAN, EVALUATION_TIME_HEADER, EXECUTION_HEADER, FORWARDED, REFUSED,
+};
 
 /// The route that answers a server's [`ServerState`] and, once a plan is
 /// installed, its plan and counters.

@@ -98,9 +98,71 @@ impl InstalledQueries {
         answer
     }
 
+    /// The last evaluation time at or before `time_ms` that is ready: a
+    /// multiple of `interval_ms` for which everything the query resolved to
+    /// `source` reads has arrived and is stored. `None` while there is none.
+    pub(crate) fn last_ready_time_ms(
+        &self,
+        source: &AnswerSource,
+        interval_ms: i64,
+        time_ms: i64,
+    ) -> Result<Option<i64>, QueryRunError> {
+        let root = self.root(source)?;
+        let complete_through_ms = self.compiled.complete_through_ms(root, &self.snapshot());
+        Ok(
+            complete_through_ms
+                .map(|through_ms| at_or_before(through_ms.min(time_ms), interval_ms)),
+        )
+    }
+
+    /// The first evaluation time after `unanswered_ms` that the query
+    /// resolved to `source` can be answered for; `None` if the last ready one
+    /// cannot. Data is dropped oldest first, so this searches for the time
+    /// from which on the answers work, and runs the query at each time it
+    /// tries: about 10 runs for an hour of 5 s intervals.
+    pub(crate) async fn first_answerable_after_ms(
+        &self,
+        source: &AnswerSource,
+        interval_ms: i64,
+        unanswered_ms: i64,
+    ) -> Option<i64> {
+        let root = self.root(source).ok()?;
+        let snapshot = self.snapshot();
+        let can_answer = |time_ms| {
+            let snapshot = snapshot.clone();
+            async move {
+                self.compiled.cached(root, time_ms, &snapshot).is_some()
+                    || self
+                        .run_on_worker(root, None, time_ms, Some(snapshot))
+                        .await
+                        .is_ok()
+            }
+        };
+        let mut unanswered_ms = unanswered_ms;
+        let mut answered_ms = self
+            .last_ready_time_ms(source, interval_ms, i64::MAX)
+            .ok()??;
+        if answered_ms <= unanswered_ms || !can_answer(answered_ms).await {
+            return None;
+        }
+        while answered_ms - unanswered_ms > interval_ms {
+            let middle_ms = at_or_before(
+                unanswered_ms + (answered_ms - unanswered_ms) / 2,
+                interval_ms,
+            );
+            if can_answer(middle_ms).await {
+                answered_ms = middle_ms;
+            } else {
+                unanswered_ms = middle_ms;
+            }
+        }
+        Some(answered_ms)
+    }
+
     /// Answers `query`, resolved to `source`, at every time of `times_ms`,
     /// the steps in parallel on the query workers; unanswered if any step
-    /// is.
+    /// is, with the error of the last such step, so that a range starting
+    /// after it has an answer.
     pub(crate) async fn range(
         &self,
         source: &AnswerSource,
@@ -149,7 +211,10 @@ impl InstalledQueries {
             .buffered(self.range_steps_in_flight)
             .collect()
             .await;
-        let steps: Vec<_> = results.into_iter().collect::<Result<_, _>>()?;
+        if let Some(Err(error)) = results.iter().rfind(|step| step.is_err()) {
+            return Err(error.clone());
+        }
+        let steps: Vec<_> = results.into_iter().flatten().collect();
         if let Some(index) = metrics {
             let metrics = &self.compiled.metrics()[index].1;
             metrics
@@ -220,6 +285,11 @@ impl InstalledQueries {
     pub fn range_steps_in_flight(&self) -> usize {
         self.range_steps_in_flight
     }
+}
+
+/// The last multiple of `interval_ms` at or before `time_ms`.
+pub(crate) fn at_or_before(time_ms: i64, interval_ms: i64) -> i64 {
+    time_ms - time_ms.rem_euclid(interval_ms)
 }
 
 /// One query for a worker thread.

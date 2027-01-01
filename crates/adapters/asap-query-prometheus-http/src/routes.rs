@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use asap_query_engine::{
     forward_reason_header_text, Fallback, NotAnswered, QueryEngine, QueryRunError,
-    ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
+    ANSWERED_BY_PLAN, EVALUATION_TIME_HEADER, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER,
+    REFUSED,
 };
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{DefaultBodyLimit, OriginalUri, RawQuery, State};
@@ -66,7 +67,8 @@ async fn proxy(
     forward_path(&state, uri.path(), method, uri.query(), &headers, body).await
 }
 
-/// Answers a planned instant query from the plan; forwards anything else.
+/// Answers a planned instant query from the plan, at its last ready
+/// evaluation time; forwards anything else.
 async fn query(
     State(state): State<Arc<QueryState>>,
     method: Method,
@@ -88,16 +90,19 @@ async fn query(
         }
     };
     // At its time, or now.
-    let time_ms = instant
+    let asked_ms = instant
         .time_ms
         .unwrap_or_else(asap_query_engine::wall_clock_ms);
-    let reason = match state.query_engine.instant(&instant.query, time_ms).await {
-        Ok(samples) => {
+    let reason = match state.query_engine.instant(&instant.query, asked_ms).await {
+        Ok((time_ms, samples)) => {
             let response = crate::VectorResponse { time_ms, samples };
             let mut response = axum::Json(response).into_response();
             response
                 .headers_mut()
                 .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
+            if time_ms != asked_ms {
+                with_evaluation_time(&mut response, seconds(time_ms).to_string());
+            }
             return response;
         }
         Err(reason) => reason,
@@ -115,8 +120,8 @@ async fn query(
     }
 }
 
-/// Answers a planned range query from the plan, one evaluation per step;
-/// forwards anything else.
+/// Answers a planned range query from the plan, one evaluation per step that
+/// is ready; forwards anything else.
 async fn query_range(
     State(state): State<Arc<QueryState>>,
     method: Method,
@@ -138,7 +143,7 @@ async fn query_range(
         }
     };
     let reason = match answer_range(&state.query_engine, &range).await {
-        Ok(body) => {
+        Ok((moved_to, body)) => {
             let mut response = (
                 [(
                     header::CONTENT_TYPE,
@@ -150,6 +155,10 @@ async fn query_range(
             response
                 .headers_mut()
                 .insert(EXECUTION_HEADER, HeaderValue::from_static(ANSWERED_BY_PLAN));
+            if let Some((first_ms, last_ms)) = moved_to {
+                let times = format!("{}/{}", seconds(first_ms), seconds(last_ms));
+                with_evaluation_time(&mut response, times);
+            }
             return response;
         }
         Err(reason) => reason,
@@ -167,6 +176,18 @@ async fn query_range(
     }
 }
 
+/// Says in `response` that it was computed for `time`, not for the time asked
+/// for (`x-asap-evaluation-time`).
+fn with_evaluation_time(response: &mut Response, time: String) {
+    let value = HeaderValue::from_str(&time).expect("digits are a valid header value");
+    response.headers_mut().insert(EVALUATION_TIME_HEADER, value);
+}
+
+/// `ms` since the epoch as the seconds the Prometheus HTTP API uses.
+fn seconds(ms: i64) -> f64 {
+    ms as f64 / 1000.0
+}
+
 /// A forwarded response, with why the plan did not answer its planned
 /// query (`x-asap-forward-reason`).
 fn with_forward_reason(mut response: Response, reason: Option<String>) -> Response {
@@ -178,13 +199,18 @@ fn with_forward_reason(mut response: Response, reason: Option<String>) -> Respon
     response
 }
 
-/// Runs a planned query at every step of `range` through the query engine
-/// and writes the response body; why not, if any step is unanswered.
+/// Runs a planned query at every ready step of `range` through the query
+/// engine and writes the response body, with the first and the last step when
+/// they are not the ones asked for; why not, if any step is unanswered.
 async fn answer_range(
     query_engine: &QueryEngine,
     range: &RangeQuery,
-) -> Result<Vec<u8>, NotAnswered> {
-    let steps = query_engine.range(&range.query, range.times_ms()).await?;
+) -> Result<(Option<(i64, i64)>, Vec<u8>), NotAnswered> {
+    let steps = query_engine
+        .range(&range.query, range.start_ms, range.end_ms, range.step_ms)
+        .await?;
+    let ends = |steps: &[(i64, _)]| Some((steps.first()?.0, steps.last()?.0));
+    let moved_to = ends(&steps).filter(|&used| used != (range.start_ms, range.last_step_ms()));
     // Grouping every step's answer by series and writing the JSON takes
     // long for a long range of many series (241 steps of 2,800 series:
     // about 0.85 s), all of it without an await, even when every step is
@@ -193,12 +219,13 @@ async fn answer_range(
     // every worker so busy no timer or socket is polled: built on the
     // blocking pool instead.
     let failed = |error: String| NotAnswered::new(QueryRunError::Execution(error));
-    tokio::task::spawn_blocking(move || {
+    let body = tokio::task::spawn_blocking(move || {
         crate::range_response_body(&steps)
             .map_err(|error| failed(format!("the range response: {error}")))
     })
     .await
-    .map_err(|error| failed(format!("building the range response: {error}")))?
+    .map_err(|error| failed(format!("building the range response: {error}")))??;
+    Ok((moved_to, body))
 }
 
 /// Without an existing database, the answer to a query the plan does not answer: a

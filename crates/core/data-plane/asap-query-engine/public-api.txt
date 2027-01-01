@@ -31,7 +31,9 @@ pub asap_query_engine::QueryResult::Table(asap_query_engine::Table)
 pub asap_query_engine::QueryResult::Vector(asap_query_engine::InstantVector)
 pub enum asap_query_engine::QueryRunError
 pub asap_query_engine::QueryRunError::Execution(alloc::string::String)
-pub asap_query_engine::QueryRunError::MissingRows(alloc::string::String)
+pub asap_query_engine::QueryRunError::MissingRows
+pub asap_query_engine::QueryRunError::MissingRows::evaluation_time_ms: i64
+pub asap_query_engine::QueryRunError::MissingRows::reason: alloc::string::String
 pub asap_query_engine::QueryRunError::PlanChanged
 pub asap_query_engine::QueryRunError::Unsupported(alloc::string::String)
 pub enum asap_query_engine::TableValue
@@ -66,9 +68,9 @@ pub async fn asap_query_engine::QueryEngine::answer(&self, &asap_query_engine::Q
 pub fn asap_query_engine::QueryEngine::check(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<(), asap_installed_plan::InstallError>
 pub fn asap_query_engine::QueryEngine::install(&self, &asap_installed_plan::InstalledPlan) -> core::result::Result<(), asap_installed_plan::InstallError>
 pub fn asap_query_engine::QueryEngine::installed(&self) -> core::option::Option<&asap_query_engine::InstalledQueries>
-pub async fn asap_query_engine::QueryEngine::instant(&self, &str, i64) -> core::result::Result<asap_query_engine::Answer, asap_query_engine::NotAnswered>
+pub async fn asap_query_engine::QueryEngine::instant(&self, &str, i64) -> core::result::Result<(i64, asap_query_engine::Answer), asap_query_engine::NotAnswered>
 pub fn asap_query_engine::QueryEngine::new(asap_query_engine::QueryOptions, asap_storage_engine::open::Snapshots) -> Self
-pub async fn asap_query_engine::QueryEngine::range(&self, &str, impl core::iter::traits::iterator::Iterator<Item = i64>) -> core::result::Result<alloc::vec::Vec<(i64, asap_query_engine::Answer)>, asap_query_engine::NotAnswered>
+pub async fn asap_query_engine::QueryEngine::range(&self, &str, i64, i64, i64) -> core::result::Result<alloc::vec::Vec<(i64, asap_query_engine::Answer)>, asap_query_engine::NotAnswered>
 pub struct asap_query_engine::QueryEngineError
 pub struct asap_query_engine::QueryOptions
 pub asap_query_engine::QueryOptions::has_existing_database: bool
@@ -112,6 +114,7 @@ pub struct asap_query_engine::Table
 pub asap_query_engine::Table::columns: alloc::vec::Vec<alloc::string::String>
 pub asap_query_engine::Table::rows: alloc::vec::Vec<alloc::vec::Vec<asap_query_engine::TableValue>>
 pub const asap_query_engine::ANSWERED_BY_PLAN: &str
+pub const asap_query_engine::EVALUATION_TIME_HEADER: &str
 pub const asap_query_engine::EXECUTION_HEADER: &str
 pub const asap_query_engine::FORWARDED: &str
 pub const asap_query_engine::FORWARD_REASON_HEADER: &str

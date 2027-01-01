@@ -1922,6 +1922,7 @@ pub asap_types::plan::installable_plan::InstallablePlanError::FreeVariableReadBe
 pub asap_types::plan::installable_plan::InstallablePlanError::FreeVariableReadBeforeQueryTime::free_variable: asap_types::ir::free_variable::FreeVariableId
 pub asap_types::plan::installable_plan::InstallablePlanError::FreeVariableReadBeforeQueryTime::node: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
 pub asap_types::plan::installable_plan::InstallablePlanError::InvalidDag(asap_types::plan::physical_asap_dag::PhysicalASAPDAGValidationError)
+pub asap_types::plan::installable_plan::InstallablePlanError::InvalidEvaluationIntervals
 pub asap_types::plan::installable_plan::InstallablePlanError::Json(serde_json::error::Error)
 pub asap_types::plan::installable_plan::InstallablePlanError::MaterializedViewNotExecutable
 pub asap_types::plan::installable_plan::InstallablePlanError::MaterializedViewNotExecutable::node_id: asap_types::plan::physical_asap_dag::PhysicalASAPNodeId
@@ -1941,6 +1942,7 @@ impl core::convert::From<asap_types::plan::materialized_view::InstallableDagErro
 pub fn asap_types::plan::installable_plan::InstallablePlanError::from(asap_types::plan::materialized_view::InstallableDagError) -> Self
 pub struct asap_types::plan::installable_plan::InstallablePlan
 pub asap_types::plan::installable_plan::InstallablePlan::dag: asap_types::plan::physical_asap_dag::PhysicalASAPDAG
+pub asap_types::plan::installable_plan::InstallablePlan::evaluation_intervals_ms: alloc::vec::Vec<core::option::Option<u64>>
 pub asap_types::plan::installable_plan::InstallablePlan::free_variables: alloc::vec::Vec<asap_types::plan::installable_plan::InstalledFreeVariable>
 pub asap_types::plan::installable_plan::InstallablePlan::metric_signs: alloc::vec::Vec<asap_types::plan::installable_plan::MetricSign>
 pub asap_types::plan::installable_plan::InstallablePlan::query_texts: alloc::vec::Vec<alloc::string::String>
@@ -1949,7 +1951,7 @@ impl asap_types::plan::installable_plan::InstallablePlan
 pub fn asap_types::plan::installable_plan::InstallablePlan::from_json(&str) -> core::result::Result<Self, asap_types::plan::installable_plan::InstallablePlanError>
 pub fn asap_types::plan::installable_plan::InstallablePlan::ingestion_refresh_groups(&self) -> core::result::Result<alloc::vec::Vec<asap_types::plan::materialized_view::IngestionRefreshGroup>, asap_types::plan::installable_plan::InstallablePlanError>
 pub fn asap_types::plan::installable_plan::InstallablePlan::materialized_views(&self) -> core::result::Result<alloc::vec::Vec<asap_types::plan::materialized_view::MaterializedView>, asap_types::plan::installable_plan::InstallablePlanError>
-pub fn asap_types::plan::installable_plan::InstallablePlan::of_dag(asap_types::plan::physical_asap_dag::PhysicalASAPDAG, alloc::vec::Vec<alloc::string::String>, &[asap_types::workload::FreeVariable], &asap_types::workload::DataWorkload) -> core::result::Result<Self, asap_types::plan::installable_plan::InstallablePlanError>
+pub fn asap_types::plan::installable_plan::InstallablePlan::of_dag(asap_types::plan::physical_asap_dag::PhysicalASAPDAG, &[asap_types::workload::QueryWorkloadEntry], &[asap_types::workload::FreeVariable], &asap_types::workload::DataWorkload) -> core::result::Result<Self, asap_types::plan::installable_plan::InstallablePlanError>
 pub fn asap_types::plan::installable_plan::InstallablePlan::raw_data_retention(&self) -> core::result::Result<alloc::vec::Vec<asap_types::plan::materialized_view::RawDataRetention>, asap_types::plan::installable_plan::InstallablePlanError>
 pub fn asap_types::plan::installable_plan::InstallablePlan::validate(&self) -> core::result::Result<(), asap_types::plan::installable_plan::InstallablePlanError>
 pub struct asap_types::plan::installable_plan::InstalledFreeVariable

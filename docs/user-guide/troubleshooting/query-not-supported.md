@@ -12,7 +12,10 @@ A query is refused, always forwarded, or the workload does not plan.
   `x-asap-forward-reason`.** Its text is not one of the workload's
   queries. The text must match exactly; dashboard variables change it.
 - **A query is refused.** Without an `existing_database`, the server answers
-  only the workload's queries and says why it refused this one.
+  only the workload's queries and says why it refused this one. When the time is
+  the problem, the message starts with "AsapDB prepares this query every …" and
+  says which step or time works, if there is one
+  ([Which time an answer is for](../query.md#which-time-an-answer-is-for)).
 
 ## Change the configuration
 

@@ -68,7 +68,7 @@ Times are in milliseconds.
 | Field | Required | Holds |
 |---|---|---|
 | `query` | yes | The query text, exactly as it will be sent |
-| `demand` | yes | How often it is asked: `{"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}}` (every 10 s, at times that are multiples of 10 s plus the phase), `{"scheduled": [t1, t2, …]}` or `{"estimated_rate": {"expected_rate": 0.1, "observed_at": null, "valid_for": null}}` |
+| `demand` | yes | How often it is asked: `{"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}}` (every 10 s, at times that are multiples of 10 s plus the phase; a request for another time gets [the last one that is ready](../index.md#the-time-of-an-answer)), `{"scheduled": [t1, t2, …]}` or `{"estimated_rate": {"expected_rate": 0.1, "observed_at": null, "valid_for": null}}` |
 | `requirements` | yes | Its [requirements](#requirements) |
 | `predictability` | yes | `{"predictable": {"known_at": null}}`, `"ad_hoc"` or `"unknown"` |
 | `range_evaluation` | no | For a range query: `{"step_ms": 60000, "span_ms": 3600000}` (the last hour at 1 min steps) |
