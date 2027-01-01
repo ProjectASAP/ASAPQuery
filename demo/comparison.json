@@ -82,36 +82,6 @@
         }
       },
       {
-        "name": "shown",
-        "type": "query",
-        "hide": 2,
-        "datasource": {
-          "type": "prometheus",
-          "uid": "monitoring"
-        },
-        "query": {
-          "query": "query_result(count_values(\"n\", clamp_max(count(max by (series) (comparison_answer{query=\"$query\", series=~\"$series\"})), $count) or vector(0)))",
-          "refId": "shown"
-        },
-        "regex": "/n=\"(.*)\"}/",
-        "refresh": 2
-      },
-      {
-        "name": "total",
-        "type": "query",
-        "hide": 2,
-        "datasource": {
-          "type": "prometheus",
-          "uid": "monitoring"
-        },
-        "query": {
-          "query": "query_result(label_replace(count_values(\"n\", count(max by (series) (comparison_answer{query=\"$query\"})) or vector(0)), \"n\", \"20 or more\", \"n\", \"20\"))",
-          "refId": "total"
-        },
-        "regex": "/n=\"(.*)\"}/",
-        "refresh": 2
-      },
-      {
         "name": "compared",
         "type": "query",
         "hide": 2,
@@ -134,7 +104,7 @@
       "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "**AsapDB** and **$compared** get the same samples and the same queries at the same moment. In drop-in mode, the cost of the database behind AsapDB counts as AsapDB's. Ignore the first two minutes: until AsapDB has the data of a query's whole window, it refuses some queries and answers others, such as rate(), with too low values."
+        "content": "**AsapDB** and **$compared** get the same input data and the same queries at the same time. This demo shows both systems' answers, the CPU, memory and disk they use, query latency, and query accuracy."
       },
       "id": 1,
       "gridPos": {
@@ -159,7 +129,7 @@
     },
     {
       "type": "timeseries",
-      "title": "AsapDB: $shown of $total series",
+      "title": "AsapDB",
       "description": "The newest value of each series in AsapDB's answers, for the same times and with the same axis as the graph beside it. Show and Series at the top select the series. The comparison records the first 20 series of an answer, in the order of their labels.",
       "datasource": {
         "type": "prometheus",
@@ -225,7 +195,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No answer from both systems yet: AsapDB can refuse a query until it has the data of its whole window.",
+          "noValue": "The two systems have not answered for the same time yet.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -260,7 +230,7 @@
     },
     {
       "type": "timeseries",
-      "title": "$compared: $shown of $total series",
+      "title": "$compared",
       "description": "The newest value of each series in $compared's answers, for the same times and with the same axis as the graph beside it. Show and Series at the top select the series. The comparison records the first 20 series of an answer, in the order of their labels.",
       "datasource": {
         "type": "prometheus",
@@ -326,7 +296,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No answer from both systems yet: AsapDB can refuse a query until it has the data of its whole window.",
+          "noValue": "The two systems have not answered for the same time yet.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -375,7 +345,7 @@
     {
       "type": "timeseries",
       "title": "CPU cores",
-      "description": "CPU time that each system's own process reports, per second. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "CPU time that each system's own process reports, per second. AsapDB's reads a little low when it is nearly idle, by about 0.001 cores. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -387,8 +357,17 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (system) (label_replace(label_replace(sum(rate(asap_thread_cpu_seconds_total[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"compared\"}[1m])), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
-          "legendFormat": "{{system}}"
+          "expr": "sum(rate(asap_thread_cpu_seconds_total[1m])) + (sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])) or vector(0))",
+          "legendFormat": "AsapDB"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum(rate(process_cpu_seconds_total{job=\"compared\"}[1m]))",
+          "legendFormat": "$compared"
         }
       ],
       "fieldConfig": {
@@ -471,8 +450,17 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (system) (label_replace(label_replace(sum(process_resident_memory_bytes{job=\"asapdb\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"database\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"compared\"}), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
-          "legendFormat": "{{system}}"
+          "expr": "sum(process_resident_memory_bytes{job=\"asapdb\"}) + (sum(process_resident_memory_bytes{job=\"database\"}) or vector(0))",
+          "legendFormat": "AsapDB"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum(process_resident_memory_bytes{job=\"compared\"})",
+          "legendFormat": "$compared"
         }
       ],
       "fieldConfig": {
@@ -625,174 +613,14 @@
       }
     },
     {
-      "type": "table",
-      "title": "By process",
-      "description": "What each process uses now, and its CPU seconds since it started. In drop-in mode, AsapDB's cost is that of its own process and of the database behind it.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "monitoring"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (part) (label_replace(label_replace(sum(rate(asap_thread_cpu_seconds_total[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"compared\"}[1m])), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (part) (label_replace(label_replace(sum(asap_thread_cpu_seconds_total), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_cpu_seconds_total{job=\"database\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_cpu_seconds_total{job=\"compared\"}), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (part) (label_replace(label_replace(sum(process_resident_memory_bytes{job=\"asapdb\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"database\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"compared\"}), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (part) (label_replace(label_replace(label_replace(comparison_disk_bytes, \"part\", \"$compared\", \"folder\", \"compared\"), \"part\", \"database behind AsapDB\", \"folder\", \"database\"), \"part\", \"AsapDB\", \"folder\", \"asapdb\"))",
-          "format": "table",
-          "instant": true
-        }
-      ],
-      "transformations": [
-        {
-          "id": "joinByField",
-          "options": {
-            "byField": "part",
-            "mode": "outer"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Time 1": true,
-              "Time 2": true,
-              "Time 3": true,
-              "Time 4": true
-            },
-            "renameByName": {
-              "Value #A": "CPU cores",
-              "Value #B": "CPU seconds",
-              "Value #C": "Memory",
-              "Value #D": "Disk",
-              "part": "Process",
-              "text": "Text"
-            }
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "CPU cores"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "short"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "CPU seconds"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "short"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Memory"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "bytes"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Disk"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "bytes"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Process"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 260
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm"
-      },
-      "id": 9,
-      "gridPos": {
-        "x": 0,
-        "y": 23,
-        "w": 24,
-        "h": 6
-      }
-    },
-    {
       "type": "row",
       "title": "Performance",
       "collapsed": false,
       "panels": [],
-      "id": 10,
+      "id": 9,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 23,
         "w": 24,
         "h": 1
       }
@@ -800,7 +628,7 @@
     {
       "type": "timeseries",
       "title": "Query latency, p50",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
+      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. Skipped requests have no latency, so a system that skips many looks faster here than it is: see 'Answered in time'. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -873,18 +701,18 @@
           "sort": "desc"
         }
       },
-      "id": 11,
+      "id": 10,
       "gridPos": {
         "x": 0,
-        "y": 30,
-        "w": 8,
+        "y": 24,
+        "w": 6,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "Query latency, p95",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
+      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. Skipped requests have no latency, so a system that skips many looks faster here than it is: see 'Answered in time'. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -957,18 +785,18 @@
           "sort": "desc"
         }
       },
-      "id": 12,
+      "id": 11,
       "gridPos": {
-        "x": 8,
-        "y": 30,
-        "w": 8,
+        "x": 6,
+        "y": 24,
+        "w": 6,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "Query latency, p99",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result. Over the few requests of a small workload, this is nearly the slowest one.",
+      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. Skipped requests have no latency, so a system that skips many looks faster here than it is: see 'Answered in time'. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result. Over the few requests of a small workload, this is nearly the slowest one.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1041,340 +869,18 @@
           "sort": "desc"
         }
       },
-      "id": 13,
+      "id": 12,
       "gridPos": {
-        "x": 16,
-        "y": 30,
-        "w": 8,
+        "x": 12,
+        "y": 24,
+        "w": 6,
         "h": 8
       }
     },
     {
-      "type": "table",
-      "title": "Latency by query",
-      "description": "Over the last 5 minutes, and the requests that both systems answered.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "monitoring"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "max by (query, text) (comparison_query_info)",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.50, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.50, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.95, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "E",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.95, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "F",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.99, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "G",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.99, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        }
-      ],
-      "transformations": [
-        {
-          "id": "joinByField",
-          "options": {
-            "byField": "query",
-            "mode": "outer"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Time 1": true,
-              "Time 2": true,
-              "Time 3": true,
-              "Time 4": true,
-              "Time 5": true,
-              "Time 6": true,
-              "Time 7": true,
-              "Value #A": true,
-              "Info": true
-            },
-            "renameByName": {
-              "Value #A": "Info",
-              "Value #B": "AsapDB p50",
-              "Value #C": "Compared p50",
-              "Value #D": "AsapDB p95",
-              "Value #E": "Compared p95",
-              "Value #F": "AsapDB p99",
-              "Value #G": "Compared p99",
-              "query": "Query",
-              "text": "Text"
-            }
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p50"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p50"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p95"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p95"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p99"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p99"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p50"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "$compared p50"
-              },
-              {
-                "id": "custom.width",
-                "value": 155
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p95"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "$compared p95"
-              },
-              {
-                "id": "custom.width",
-                "value": 155
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p99"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "$compared p99"
-              },
-              {
-                "id": "custom.width",
-                "value": 155
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Query"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 60
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p50"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 100
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p95"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 100
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p99"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 100
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Text"
-            },
-            "properties": [
-              {
-                "id": "custom.minWidth",
-                "value": 90
-              },
-              {
-                "id": "custom.inspect",
-                "value": true
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm"
-      },
-      "id": 14,
-      "gridPos": {
-        "x": 0,
-        "y": 38,
-        "w": 24,
-        "h": 7
-      }
-    },
-    {
       "type": "timeseries",
-      "title": "Not answered per minute",
-      "description": "Refused (HTTP 4xx), failed or empty answers, and for AsapDB also those that it forwarded to the database behind it. Until AsapDB has the data of a query's whole window, it refuses some queries.",
+      "title": "Failed queries per minute",
+      "description": "Requests that were sent and got no answer that counts: refused (HTTP 4xx), failed (HTTP 5xx, a broken connection or answer, or none within 60 s), or empty. For AsapDB, also those that the database behind it answered. Late answers and skipped requests are not in this number, see 'Answered in time'.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1386,7 +892,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (system) (rate(comparison_requests_total{outcome!=\"answered\"}[1m])) * 60 or sum by (system) (comparison_requests_total) * 0",
+          "expr": "sum by (system) (rate(comparison_requests_total{outcome=~\"refused|failed|empty|forwarded\"}[1m])) * 60",
           "legendFormat": "{{system}}"
         }
       ],
@@ -1397,7 +903,8 @@
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never"
+            "showPoints": "never",
+            "spanNulls": false
           }
         },
         "overrides": [
@@ -1442,21 +949,22 @@
           ]
         },
         "tooltip": {
-          "mode": "multi"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
-      "id": 15,
+      "id": 13,
       "gridPos": {
-        "x": 0,
-        "y": 45,
-        "w": 8,
+        "x": 18,
+        "y": 24,
+        "w": 6,
         "h": 8
       }
     },
     {
-      "type": "table",
-      "title": "Answers by query",
-      "description": "'By the plan' is the share of the requests of the last 5 minutes that AsapDB answered from its plan. The error is of the latest answer. 'Skipped' counts the times not asked for in the last 5 minutes, because the queries before took too long.",
+      "type": "timeseries",
+      "title": "Answered in time",
+      "description": "The share of the requests that were due and that the system answered before the same query was due again. Each system has its own schedule, so a slow one does not delay the other. While a system still works on a query, the next requests for that query are skipped for that system; they are not in the latency, but count here.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1468,191 +976,74 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "max by (query, text) (comparison_query_info)",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (query) (increase(comparison_requests_total{system=\"AsapDB\", outcome=\"answered\"}[5m])) / sum by (query) (increase(comparison_requests_total{system=\"AsapDB\"}[5m]))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "max by (query) (comparison_relative_error{over=\"max\"})",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (query) (increase(comparison_skipped_total[5m]))",
-          "format": "table",
-          "instant": true
-        }
-      ],
-      "transformations": [
-        {
-          "id": "joinByField",
-          "options": {
-            "byField": "query",
-            "mode": "outer"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Time 1": true,
-              "Time 2": true,
-              "Time 3": true,
-              "Time 4": true,
-              "Value #A": true,
-              "Info": true
-            },
-            "renameByName": {
-              "Value #A": "Info",
-              "Value #B": "By the plan",
-              "Value #C": "Error",
-              "Value #D": "Skipped",
-              "query": "Query",
-              "text": "Text"
-            }
-          }
+          "expr": "sum by (system) (rate(comparison_requests_total{outcome=\"answered\"}[1m])) / sum by (system) (rate(comparison_requests_total[1m]))",
+          "legendFormat": "{{system}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
+          "unit": "percentunit",
+          "min": 0,
           "custom": {
-            "align": "auto"
-          }
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "max": 1
         },
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "By the plan"
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "percentunit"
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
               }
             ]
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "Error"
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "percentunit"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Skipped"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "short"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Query"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 60
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "By the plan"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 90
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Error"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 75
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Skipped"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 75
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Text"
-            },
-            "properties": [
-              {
-                "id": "custom.minWidth",
-                "value": 90
-              },
-              {
-                "id": "custom.inspect",
-                "value": true
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
               }
             ]
           }
         ]
       },
       "options": {
-        "showHeader": true,
-        "cellHeight": "sm"
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
-      "id": 16,
+      "id": 14,
       "gridPos": {
-        "x": 8,
-        "y": 45,
-        "w": 16,
-        "h": 8
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 6
       }
     },
     {
@@ -1660,18 +1051,18 @@
       "title": "Accuracy",
       "collapsed": false,
       "panels": [],
-      "id": 17,
+      "id": 15,
       "gridPos": {
         "x": 0,
-        "y": 53,
+        "y": 38,
         "w": 24,
         "h": 1
       }
     },
     {
       "type": "timeseries",
-      "title": "Largest error of an answer",
-      "description": "|AsapDB - $compared| / |$compared|, the largest over the answer's values. In the first two minutes it is large: AsapDB answers some queries, such as rate(), with too low values until it has the data of their whole window (#1318). $compared is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: $compared answered 0 and AsapDB did not.",
+      "title": "Error compared with $compared",
+      "description": "How far AsapDB's answer is from $compared's, in percent of $compared's. An answer has many series; the graph shows the largest error among those that both systems returned. It is for the latest time that both answered. After a restart of AsapDB, and for queries over more than the 11 minutes of data that the demo starts with, it can be large until AsapDB has the data of the whole window (#1318). $compared is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: $compared answered 0 and AsapDB did not.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1713,189 +1104,12 @@
           "sort": "desc"
         }
       },
-      "id": 18,
+      "id": 16,
       "gridPos": {
         "x": 0,
-        "y": 54,
-        "w": 12,
-        "h": 8
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Series and points in only one of the two answers",
-      "description": "Series that only one system returned, and points that only one returned of a series in both, in the latest answer. The error does not cover them. With topk, two systems may choose different series of nearly equal value.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "monitoring"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "max by (query) (comparison_unmatched_series)",
-          "legendFormat": "{{query}} series"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "max by (query) (comparison_unmatched_points)",
-          "legendFormat": "{{query}} points"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0,
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 19,
-      "gridPos": {
-        "x": 12,
-        "y": 54,
-        "w": 12,
-        "h": 8
-      }
-    },
-    {
-      "type": "table",
-      "title": "Latest answers, side by side",
-      "description": "The newest values in the graphs at the top. At most 20 series. Both systems answered for the same time.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "monitoring"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "comparison_answer{system=\"AsapDB\", query=\"$query\"}",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "comparison_answer{system!=\"AsapDB\", query=\"$query\"}",
-          "format": "table",
-          "instant": true
-        }
-      ],
-      "transformations": [
-        {
-          "id": "joinByField",
-          "options": {
-            "byField": "series",
-            "mode": "outer"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Time 1": true,
-              "Time 2": true,
-              "__name__": true,
-              "__name__ 1": true,
-              "__name__ 2": true,
-              "system": true,
-              "system 1": true,
-              "system 2": true,
-              "query": true,
-              "query 1": true,
-              "query 2": true,
-              "instance": true,
-              "instance 1": true,
-              "instance 2": true,
-              "job": true,
-              "job 1": true,
-              "job 2": true
-            },
-            "renameByName": {
-              "Value #A": "AsapDB",
-              "Value #B": "Compared",
-              "series": "Series",
-              "text": "Text"
-            }
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "$compared"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Series"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 260
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm"
-      },
-      "id": 20,
-      "gridPos": {
-        "x": 0,
-        "y": 62,
+        "y": 39,
         "w": 24,
-        "h": 9
+        "h": 8
       }
     }
   ]

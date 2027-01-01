@@ -17,12 +17,24 @@ services:
     volumes: [compared-victoriametrics:/storage]
     healthcheck: {test: [CMD, wget, -q, --spider, "http://127.0.0.1:9090/health"]}
 
-  # Where AsapDB's sample data goes in drop-in mode, for database.yml: to Prometheus,
-  # which sends AsapDB a copy, or to AsapDB, which writes it to VictoriaMetrics.
+  # Where AsapDB's sample data goes in drop-in mode, for database.yml.
+  #
+  # To Prometheus, which sends AsapDB a copy, but only of samples newer than its own
+  # start. So AsapDB gets the samples of the past directly, and the live ones too
+  # until those from Prometheus arrive. It ignores a sample that it already has.
   sample-data-prometheus:
-    command: [--workload=/workload.json, "--url=http://database:9090/api/v1/write"]
-  sample-data-victoriametrics:
-    command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write"]
+    init: true
+    entrypoint:
+      - sh
+      - -c
+      - |
+        send() { exec send-workload-data --workload=/workload.json --url=http://$$1/api/v1/write --backfill-seconds=660 --backfill-done-file=/tmp/$$1; }
+        send asapdb:8088 & direct=$$!
+        send database:9090 &
+        until [ -e /tmp/asapdb:8088 ] && [ -e /tmp/database:9090 ]; do sleep 0.2; done
+        sleep 5; kill $$direct; touch /tmp/backfill-done; wait
+  # To AsapDB, which writes them to VictoriaMetrics.
+  sample-data-victoriametrics: {}
 
   # The database behind AsapDB shows the newest samples too.
   database-prometheus: {}
