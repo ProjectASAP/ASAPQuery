@@ -17,7 +17,7 @@ sample data ──> Prometheus <──┘
 ## Prerequisites
 
 - Docker with Docker Compose
-- 4 CPU cores and 20 GB of free disk space
+- 4 CPU cores and 30 GB of free disk space
 - Available ports: 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus)
 
 ## Start the demo
@@ -28,8 +28,8 @@ cd AsapDB
 docker compose -f demo/standalone.yml up -d --build
 ```
 
-The first run compiles AsapDB and the demo's tools, which takes about 10 minutes on a large
-server and longer on a laptop. Subsequent runs start in less than a minute.
+The first run compiles AsapDB and the demo's tools, which takes 10 to 15 minutes on a large
+server and can take longer on a laptop. Subsequent runs start in less than a minute.
 
 ## View the dashboard
 
