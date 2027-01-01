@@ -120,7 +120,7 @@ flowchart LR
 
 | Guide | For |
 |---|---|
-| [User guide](docs/user-guide/index.md) | Running AsapDB: workloads, loading data, querying, operating |
+| [User guide](docs/user-guide/index.md) | Running AsapDB: workloads, ingesting data, querying, operating |
 | [Library user guide](docs/library-user-guide/index.md) | Embedding the planner in your own Rust program |
 | [CLI reference](docs/cli-reference/index.md) | Every command and flag |
 | [API reference](docs/api-reference/index.md) | HTTP routes and file formats |

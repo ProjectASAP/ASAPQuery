@@ -16,7 +16,7 @@ developer guide; you do not need them to run AsapDB.
 | Cost | user-facing | The planner's prediction of what a plan uses per second under a cost model, not a measured time or a bill ([Cost](cost.md)). |
 | Deployment capabilities | user-facing | What the deployment can run and keep, which the planner plans for ([format](../../api-reference/formats/deployment-capabilities.md)). |
 | Drop-in | user-facing | AsapDB in front of the existing database: it answers the workload and forwards every other query ([Two ways to run](../two-ways-to-run.md)). |
-| Event-time barrier | user-facing | A message from a sender that says that it has sent every sample up to a time. AsapDB then computes the windows up to that time at once ([Load data](../load-data.md#closing-windows-now)). |
+| Event-time barrier | user-facing | A message from a sender that says that it has sent every sample up to a time. AsapDB then computes the windows up to that time at once ([Ingest data](../ingest-data.md#closing-windows-now)). |
 | Existing database | user-facing | The database AsapDB runs in front of in drop-in mode, named by the `existing_database` setting (Prometheus, VictoriaMetrics or ClickHouse). It keeps all raw samples and answers the queries the plan does not ([Two ways to run](../two-ways-to-run.md)). |
 | Final query answer | user-facing | What a query returns at one evaluation time. With `query.result_cache`, the server keeps it for later requests at that time. |
 | Forwarded query | user-facing | A query the plan does not answer, sent on to the existing database; its response carries `x-asap-execution: forwarded`. |

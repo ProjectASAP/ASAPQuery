@@ -110,5 +110,5 @@ about 20 GB.
 
 - Use your own queries: [write a workload](../workload/writing-a-workload.md).
 - Send your own data: start AsapDB [without the demo](../operate/configuration.md#docker),
-  then [load data](../load-data.md).
+  then [ingest data](../ingest-data.md).
 - [Install AsapDB](installation.md) without Docker.
