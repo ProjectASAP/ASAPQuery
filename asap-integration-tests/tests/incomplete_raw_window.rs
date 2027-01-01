@@ -12,6 +12,7 @@ use std::sync::Arc;
 use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::settings::{DatabaseType, ExistingDatabase};
 use asap_data_plane_server::{router, DataPlane};
+use asap_ingest_engine::{WallClock, MAX_TIME_MS};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -30,10 +31,18 @@ fn data_plane(
     view_dir: Option<&Path>,
     existing_database: Option<&ExistingDatabase>,
 ) -> (Router, Arc<DataPlane>) {
-    let mut options = EngineOptions {
+    let options = EngineOptions {
         view_dir: view_dir.map(Path::to_path_buf),
         ..common::test_options()
     };
+    data_plane_with(options, stream_start_ms, existing_database)
+}
+
+fn data_plane_with(
+    mut options: EngineOptions,
+    stream_start_ms: Option<i64>,
+    existing_database: Option<&ExistingDatabase>,
+) -> (Router, Arc<DataPlane>) {
     options.ingestion.stream_start_ms = stream_start_ms;
     options.ingestion.allowed_lateness_ms = LATENESS_MS;
     let plan = common::plan_json("example1", true);
@@ -112,6 +121,60 @@ async fn a_query_is_refused_until_a_whole_window_arrived() {
         let expected = answer(&whole, time_s).await;
         assert_eq!(expected.len(), 2);
         assert_eq!(answer(&app, time_s).await, expected);
+    }
+}
+
+/// The server's clock is 4 minutes behind its senders', whose samples it
+/// still takes: the start is the first sample's time, not the clock's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_clock_behind_the_senders_does_not_move_the_start_back() {
+    let options = EngineOptions {
+        clock: WallClock::manual(1_000_000),
+        ..common::test_options()
+    };
+    let (app, _state) = data_plane_with(options, None, None);
+    write(&app, METRIC, &every_5s(1240, 1260)).await;
+    assert_refused(
+        &app,
+        1260,
+        "the raw samples are complete only after 1250000",
+    )
+    .await;
+}
+
+/// A sample dropped for its time, too far in the future or the past, does
+/// not set the start, alone or before others in its request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sample_dropped_for_its_time_does_not_set_the_start() {
+    let clock_s = 1000;
+    for dropped_ms in [(clock_s + 301) * 1000, -MAX_TIME_MS - 1] {
+        let options = EngineOptions {
+            clock: WallClock::manual(clock_s * 1000),
+            ..common::test_options()
+        };
+        let (app, _state) = data_plane_with(options, None, None);
+        let send = |times_ms: Vec<i64>| {
+            let series = TimeSeries {
+                labels: vec![Label {
+                    name: "__name__".into(),
+                    value: METRIC.into(),
+                }],
+                samples: times_ms
+                    .into_iter()
+                    .map(|timestamp| Sample {
+                        timestamp,
+                        value: 1.0,
+                    })
+                    .collect(),
+            };
+            common::remote_write(&app, vec![series])
+        };
+        send(vec![dropped_ms]).await;
+        common::barrier(&app, 100_000).await;
+        assert_refused(&app, 100, "no sample was received").await;
+        send(vec![dropped_ms, 800_000]).await;
+        common::barrier(&app, 800_000).await;
+        assert_refused(&app, 860, "the raw samples are complete only after 810000").await;
     }
 }
 

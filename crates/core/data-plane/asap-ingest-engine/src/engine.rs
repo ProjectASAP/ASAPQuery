@@ -292,8 +292,7 @@ struct Shared {
     admission: RwLock<()>,
     /// When the first sample admitted since the start was taken, whether
     /// or not the plan reads its metric, so a metric that appears later is
-    /// answered at once. At most the wall clock then: a sender whose clock
-    /// runs ahead does not delay the first answers.
+    /// answered at once. A sample dropped for its time does not count.
     first_received_ms: OnceLock<i64>,
     /// Windows closed and not yet refreshed.
     precompute_backlog: AtomicU64,
@@ -878,7 +877,13 @@ impl InstalledPrecompute {
     /// [`Self::try_ingest`] for the errors.
     fn queue(&self, samples: Vec<RawSample>) -> Result<(), IngestError> {
         self.check_takes_writes()?;
-        let first_ms = samples.first().map(|sample| sample.timestamp_ms);
+        let first_ms = if self.shared.first_received_ms.get().is_none() {
+            let routing = self.shared.routing.read();
+            let routing = routing.unwrap_or_else(|e| e.into_inner());
+            routing.first_taken_ms(&samples, self.shared.clock.now_ms())
+        } else {
+            None
+        };
         // Each series' samples go to one shard, in order.
         let mut by_shard: Vec<Vec<RawSample>> = Vec::new();
         if self.shards.len() == 1 {
@@ -906,9 +911,8 @@ impl InstalledPrecompute {
         admit_shards(&self.shared.shard_queued, &counts, self.max_queued_samples)?;
         let shared = &self.shared;
         if let Some(first_ms) = first_ms {
-            shared
-                .first_received_ms
-                .get_or_init(|| first_ms.min(shared.clock.now_ms()));
+            // Another request may have set it meanwhile; the first one stays.
+            let _ = shared.first_received_ms.set(first_ms);
         }
         for (shard, samples) in by_shard.into_iter().enumerate() {
             let count = samples.len() as u64;
