@@ -573,8 +573,9 @@ pub struct IngestSettings {
     pub max_future_ms: u64,
     /// A server usually starts in the middle of a window. It may have missed
     /// samples of that window, so it does not compute it, and the plan does not
-    /// answer queries for it. The same holds for a query that reads raw samples
-    /// from before AsapDB received all of them. If AsapDB receives your data
+    /// answer queries for it. It does not answer a query that reads raw samples
+    /// either, until all of them were taken more than `allowed_lateness_ms`
+    /// after the first sample that arrived. If AsapDB receives your data
     /// from its very first sample on, set this to the time of that sample (Unix
     /// time in milliseconds), and AsapDB computes the window that contains it
     /// too, and answers from the first query on. Do not set it when your

@@ -53,12 +53,12 @@ working directory.
 
 ## Send sample data
 
-The bundled load generator sends 35 s of samples for 20 series of
-`http_requests_total`:
+The bundled load generator sends 5 minutes of samples for 20 series of
+`http_requests_total`. Leave it running and go on in another terminal:
 
 ```sh
 cargo run --release -p asap-examples --example remote_write_load -- \
-  127.0.0.1:8088 http_requests_total 0 20 1 35 $(($(date +%s) * 1000)) 1
+  127.0.0.1:8088 http_requests_total 0 20 1 300 $(($(date +%s) * 1000)) 1
 ```
 
 With your own data, point Prometheus `remote_write` at
@@ -75,14 +75,14 @@ target/release/asapdb query \
 cover is refused, since no existing database is set to answer it. AsapDB skips the first
 window of each view (it may have started before the
 server), and a window closes 15 s after a later
-sample passes its end, so the first answers arrive at least one window
-plus 15 s after samples start; until then the query is refused. The answer carries no error bound. The bound is the
+sample passes its end, so the first answers arrive about 75 s
+after the samples start; until then the query is refused. The answer carries no error bound. The bound is the
 accuracy target the workload set for the query, which the plan meets
 ([Accuracy targets](../concepts/accuracy-targets.md)).
 
 The server speaks the Prometheus query API, so `curl` works too; its
 `x-asap-execution` response header says who answered. A range query over the last minute, one step every 10 s (Example 1's plan
-keeps about a minute of history):
+keeps about a minute of history), is answered from about 135 s after the samples start:
 
 ```sh
 curl -sG http://localhost:8088/api/v1/query_range \

@@ -94,6 +94,11 @@ parse stops the server. With `close_windows_at_end_of_file`, AsapDB does not wai
 late samples at the end of the file: once it has read the last row, it computes every window up to the
 file's newest sample. This needs the file to be the only data source.
 
+When the file holds your data from its very first sample on, set
+`ingest.first_sample_timestamp_ms` to the time of that sample, so that queries
+over the beginning of the file are answered too
+([The first window](operate/configuration.md#the-first-window)).
+
 ## What happens to each sample
 
 - Only metrics some query of the plan reads are stored; others are counted

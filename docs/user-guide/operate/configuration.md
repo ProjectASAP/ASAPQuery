@@ -84,6 +84,11 @@ AsapDB forwards it to your existing database, or, without one, refuses it and gi
 the reason. For example, after a restart whose first sample is from 12:00:00,
 `rate(x[1m])` is answered for times from 12:01:15 on.
 
+One case goes unnoticed. After an outage, one sender may send its old samples
+again while another sender has lost its own. The first sample is then an old one,
+so AsapDB takes the samples since then as complete, and answers without the lost
+ones.
+
 If AsapDB receives your data from its very first sample on, set
 `ingest.first_sample_timestamp_ms` to the time of that sample (Unix time in
 milliseconds). The server then also computes the window that contains it, and

@@ -377,9 +377,10 @@ description of every route is in the
 - **First window.** The first window each refresh group sees may have
   started before the server did, so it is skipped, unless
   `ingest.first_sample_timestamp_ms` says where the producers' stream starts.
-  A query-time `Scan` follows the same rule: a sample arrives at most the
+  A query-time `Scan` needs complete samples too: a sample arrives at most the
   allowed lateness after it was taken, so the raw samples are complete from
-  the first received sample's time (of any metric) plus that lateness. A read
+  the first received sample's time (of any metric) plus that lateness. (The
+  first view window does not add the lateness.) A read
   that starts earlier fails, as one of a missing view window does, and the
   query is forwarded or refused. After a restart with persisted views the
   setting no longer holds for raw samples, which are not persisted.
