@@ -104,8 +104,8 @@ Stop all containers and delete the demo's data:
 docker compose -p asapdb-demo down -v
 ```
 
-Stop the demo when you no longer need it. Prometheus writes about 18 GB per hour to
-disk, up to about 20 GB.
+Stop the demo when you no longer need it. Prometheus writes about 20 GB per hour to
+disk.
 
 ## Next steps
 
