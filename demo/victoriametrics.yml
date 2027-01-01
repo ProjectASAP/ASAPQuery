@@ -19,6 +19,7 @@ services:
 
   compared-data:
     extends: {file: ../deployment/standalone.yml, service: sample-data}
+    image: asapbench-datagen-compared  # two parallel builds cannot write one image name
     command: [--workload=/workload.json, "--url=http://compared:9090/api/v1/write"]
     depends_on: !override
       compared: {condition: service_healthy}
