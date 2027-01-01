@@ -89,6 +89,7 @@ async fn sql_sum_projection_before_and_after_summary_rewrite() {
                 asap_types::ir::Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                     child: state,
                     counter_readout: None,
+                    variance_readout: None,
                 }),
                 node.schema.clone(),
             ));

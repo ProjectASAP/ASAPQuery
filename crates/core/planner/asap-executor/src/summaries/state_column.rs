@@ -1,5 +1,5 @@
 //! The summary states of one batch column.
-use super::float_reductions::RunningAvg;
+use super::float_reductions::{Moments, RunningAvg};
 use super::mapped_states::{
     exact_record_bytes, state_view_bytes, MappedRecords, MappedSketchKernel, MappedSketches,
     ViewLayout,
@@ -42,8 +42,8 @@ pub(crate) enum StateStorage {
     /// One kernel object per state: sketches, and states read from rows.
     Objects(Vec<Arc<dyn AggregateCore>>),
     /// One fixed-size numeric record per state, for an exact accumulator
-    /// (sum, count, min, max, rate, increase) of one population: one
-    /// contiguous buffer, no allocation per state.
+    /// (sum, count, min, max, rate, increase, sum of squared deviations) of
+    /// one population: one contiguous buffer, no allocation per state.
     Exact(ExactRecords),
     /// Sketch states in their view layout, read through read-only views
     /// ([`super::mapped_states`]): sealed DDSketch, KLL and Count-Min
@@ -75,6 +75,8 @@ pub(crate) enum ExactRecords {
     LastSample(Optional<(i64, f64)>),
     /// avg: Prometheus' running mean.
     Avg(Box<[(f64, f64, u64)]>),
+    /// stddev and variance: count, mean and sum of squared deviations.
+    SumOfSquaredDeviations(Box<[Moments]>),
     /// Records of any exact kind in their view layout, in bytes something
     /// outside the run holds ([`StateColumn::from_views`]).
     Mapped(MappedRecords),
@@ -188,6 +190,15 @@ impl ExactRecords {
                     })
                     .collect(),
             ),
+            ExactKind::SumOfSquaredDeviations => Self::SumOfSquaredDeviations(
+                states
+                    .into_iter()
+                    .map(|state| match state {
+                        ScalarState::SumOfSquaredDeviations(moments) => moments,
+                        _ => wrong(),
+                    })
+                    .collect(),
+            ),
         }
     }
 
@@ -202,6 +213,9 @@ impl ExactRecords {
             Self::LastTwoSamples(records) => ScalarState::LastTwoSamples(records[index]),
             Self::LastSample(records) => ScalarState::LastSample(records.get(index)),
             Self::Avg(records) => ScalarState::Avg(RunningAvg::from_words(records[index])),
+            Self::SumOfSquaredDeviations(records) => {
+                ScalarState::SumOfSquaredDeviations(records[index])
+            }
             Self::Mapped(records) => records.get(index),
         }
     }
@@ -216,6 +230,7 @@ impl ExactRecords {
             Self::LastTwoSamples(records) => records.len(),
             Self::LastSample(records) => records.values.len(),
             Self::Avg(records) => records.len(),
+            Self::SumOfSquaredDeviations(records) => records.len(),
             Self::Mapped(records) => records.len(),
         }
     }
@@ -230,6 +245,7 @@ impl ExactRecords {
             Self::LastTwoSamples(records) => std::mem::size_of_val(&**records),
             Self::LastSample(records) => records.memory_bytes(),
             Self::Avg(records) => std::mem::size_of_val(&**records),
+            Self::SumOfSquaredDeviations(records) => std::mem::size_of_val(&**records),
             // Held outside the run; `StateColumn::from_views` sizes them.
             Self::Mapped(_) => 0,
         }

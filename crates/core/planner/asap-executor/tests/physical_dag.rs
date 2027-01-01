@@ -205,6 +205,7 @@ fn summary_construction_merge_and_evaluation_at_both_phases() {
             asap_executor::summary_kernels::exact::ExactEvaluation {
                 statistic: ExactKind::Sum,
                 counter_readout: None,
+                variance_readout: None,
                 lookback_ms: None,
                 offset_ms: 0,
                 anchored_at_ms: None,
@@ -541,6 +542,7 @@ fn exact_state_and_family_validation() {
             asap_executor::summary_kernels::exact::ExactEvaluation {
                 statistic: ExactKind::Sum,
                 counter_readout: None,
+                variance_readout: None,
                 lookback_ms: None,
                 offset_ms: 0,
                 anchored_at_ms: None,
@@ -671,6 +673,7 @@ fn empty_exact_count_is_an_integer_state_evaluation() {
         asap_executor::summary_kernels::exact::ExactEvaluation {
             statistic: ExactKind::Count,
             counter_readout: None,
+            variance_readout: None,
             lookback_ms: None,
             offset_ms: 0,
             anchored_at_ms: None,
@@ -688,6 +691,54 @@ fn empty_exact_count_is_an_integer_state_evaluation() {
     dag.add(1, vec![0], build, Lifetime::None).unwrap();
     dag.add(2, vec![1], read, Lifetime::None).unwrap();
     assert!(matches!(run(&dag, 2, query())[0][0], Value::Int64(0)));
+}
+
+// A global SQL population variance over no rows reads NULL: the empty
+// global group's sum-of-squared-deviations state has no value, and its
+// state-only row is nullable as a global MIN/MAX's is.
+#[test]
+fn empty_global_population_variance_reads_null() {
+    let input = schema(&[("value", DataType::Float64, false)]);
+    let build = Operator::per_group_summary_build(
+        input.clone(),
+        FieldDataType::ExactAggregate(
+            ExactKind::SumOfSquaredDeviations,
+            ExactParams::SumOfSquaredDeviations,
+        ),
+        None,
+        0,
+        None,
+        vec![],
+    )
+    .unwrap()
+    .with_emit_empty_global(true, None)
+    .unwrap();
+    let read = Operator::exact_evaluation(
+        build.schema(),
+        0,
+        asap_executor::summary_kernels::exact::ExactEvaluation {
+            statistic: ExactKind::SumOfSquaredDeviations,
+            counter_readout: None,
+            variance_readout: Some(
+                asap_executor::planner::summary_type::VarianceReadout::PopulationVariance,
+            ),
+            lookback_ms: None,
+            offset_ms: 0,
+            anchored_at_ms: None,
+        },
+    )
+    .unwrap();
+    let mut dag = PhysicalDAG::default();
+    dag.add(
+        0,
+        vec![],
+        Operator::source(input, vec![]).unwrap(),
+        Lifetime::None,
+    )
+    .unwrap();
+    dag.add(1, vec![0], build, Lifetime::None).unwrap();
+    dag.add(2, vec![1], read, Lifetime::None).unwrap();
+    assert!(matches!(run(&dag, 2, query())[0][0], Value::Null));
 }
 
 // Float extrema have the same NaN behavior as the exact summary kernels.

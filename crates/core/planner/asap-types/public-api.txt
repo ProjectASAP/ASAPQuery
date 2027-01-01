@@ -528,6 +528,7 @@ pub asap_types::ir::operator::asap::ASAPOp::Extension::name: alloc::string::Stri
 pub asap_types::ir::operator::asap::ASAPOp::FinalizeExactAccumulator
 pub asap_types::ir::operator::asap::ASAPOp::FinalizeExactAccumulator::child: C
 pub asap_types::ir::operator::asap::ASAPOp::FinalizeExactAccumulator::counter_readout: core::option::Option<asap_types::summary_type::CounterReadout>
+pub asap_types::ir::operator::asap::ASAPOp::FinalizeExactAccumulator::variance_readout: core::option::Option<asap_types::summary_type::VarianceReadout>
 pub asap_types::ir::operator::asap::ASAPOp::MaintainPopulation
 pub asap_types::ir::operator::asap::ASAPOp::MaintainPopulation::child: C
 pub asap_types::ir::operator::asap::ASAPOp::MaintainPopulation::population: asap_types::ir::operator::maintained_population::MaintainedPopulation<asap_types::ir::operator::node::OperatorNode>
@@ -1603,6 +1604,7 @@ pub asap_types::ir::ASAPOp::Extension::name: alloc::string::String
 pub asap_types::ir::ASAPOp::FinalizeExactAccumulator
 pub asap_types::ir::ASAPOp::FinalizeExactAccumulator::child: C
 pub asap_types::ir::ASAPOp::FinalizeExactAccumulator::counter_readout: core::option::Option<asap_types::summary_type::CounterReadout>
+pub asap_types::ir::ASAPOp::FinalizeExactAccumulator::variance_readout: core::option::Option<asap_types::summary_type::VarianceReadout>
 pub asap_types::ir::ASAPOp::MaintainPopulation
 pub asap_types::ir::ASAPOp::MaintainPopulation::child: C
 pub asap_types::ir::ASAPOp::MaintainPopulation::population: asap_types::ir::operator::maintained_population::MaintainedPopulation<asap_types::ir::operator::node::OperatorNode>
@@ -2302,8 +2304,9 @@ pub asap_types::summary_type::ExactKind::LastOrStaleMarker
 pub asap_types::summary_type::ExactKind::Max
 pub asap_types::summary_type::ExactKind::Min
 pub asap_types::summary_type::ExactKind::Sum
+pub asap_types::summary_type::ExactKind::SumOfSquaredDeviations
 impl asap_types::summary_type::ExactKind
-pub fn asap_types::summary_type::ExactKind::measure(self, core::option::Option<asap_types::ir::schema::ColumnId>, core::option::Option<asap_types::summary_type::CounterReadout>) -> core::option::Option<asap_types::ir::operator::agg_intent::AggIntent>
+pub fn asap_types::summary_type::ExactKind::measure(self, core::option::Option<asap_types::ir::schema::ColumnId>, core::option::Option<asap_types::summary_type::CounterReadout>, core::option::Option<asap_types::summary_type::VarianceReadout>) -> core::option::Option<asap_types::ir::operator::agg_intent::AggIntent>
 pub fn asap_types::summary_type::ExactKind::tracks_counter_increase(&self) -> bool
 impl asap_types::summary_type::ExactKind
 pub fn asap_types::summary_type::ExactKind::sealed_state_bytes(self) -> u64
@@ -2317,6 +2320,7 @@ pub asap_types::summary_type::ExactParams::LastOrStaleMarker
 pub asap_types::summary_type::ExactParams::Max
 pub asap_types::summary_type::ExactParams::Min
 pub asap_types::summary_type::ExactParams::Sum
+pub asap_types::summary_type::ExactParams::SumOfSquaredDeviations
 pub enum asap_types::summary_type::FreeVariableShape
 pub asap_types::summary_type::FreeVariableShape::AnyRowPredicate
 pub asap_types::summary_type::FreeVariableShape::FrequencyMomentFunction
@@ -2448,6 +2452,15 @@ pub asap_types::summary_type::SummaryInputExpr::Column(asap_types::ir::scalar::e
 pub asap_types::summary_type::SummaryInputExpr::Constant(f64)
 pub asap_types::summary_type::SummaryInputExpr::EntityIdentity(asap_types::summary_type::EntityIdentity)
 pub asap_types::summary_type::SummaryInputExpr::Tuple(alloc::vec::Vec<asap_types::summary_type::SummaryInputExpr>)
+pub enum asap_types::summary_type::VarianceReadout
+pub asap_types::summary_type::VarianceReadout::PopulationStdDev
+pub asap_types::summary_type::VarianceReadout::PopulationVariance
+pub asap_types::summary_type::VarianceReadout::SampleStdDev
+pub asap_types::summary_type::VarianceReadout::SampleVariance
+impl asap_types::summary_type::VarianceReadout
+pub fn asap_types::summary_type::VarianceReadout::for_intent(&asap_types::ir::operator::agg_intent::AggIntent) -> core::option::Option<Self>
+pub fn asap_types::summary_type::VarianceReadout::population(self) -> bool
+pub fn asap_types::summary_type::VarianceReadout::standard_deviation(self) -> bool
 pub enum asap_types::summary_type::WaveletKind
 pub asap_types::summary_type::WaveletKind::Haar
 pub enum asap_types::summary_type::WaveletParams

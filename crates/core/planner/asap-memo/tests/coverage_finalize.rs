@@ -13,7 +13,10 @@ use asap_types::ir::scalar::expr_ir::{CompareOpKind, ScalarValue};
 use asap_types::ir::scalar::ColumnRef;
 use asap_types::ir::schema::FieldDataType;
 use asap_types::ir::{ASAPOp, ExprSemantics, Operator, Predicate};
-use asap_types::summary_type::{CounterReadout, ExactKind, SummaryInputExpr, SummaryUpdate};
+use asap_types::summary_type::{
+    CounterReadout, ExactKind, SummaryInputExpr, SummaryTypeCapability, SummaryUpdate,
+    VarianceReadout,
+};
 use asap_types::workload::DataWorkload;
 
 /// The `value` and `pod` columns of [`scan_group`]`(m, [pod])`.
@@ -33,6 +36,18 @@ fn finalize(child: MemoGroupId, counter_readout: Option<CounterReadout>) -> Oper
     Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child,
         counter_readout,
+        variance_readout: None,
+    })
+}
+/// `child`'s sum-of-squared-deviations state read as `variance_readout`.
+fn finalize_variance(
+    child: MemoGroupId,
+    variance_readout: Option<VarianceReadout>,
+) -> Operator<MemoGroupId> {
+    Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
+        child,
+        counter_readout: None,
+        variance_readout,
     })
 }
 /// `Scan m` (label `pod`) and `m[5m]`.
@@ -229,4 +244,119 @@ fn a_finalized_state_of_a_constant_input_has_coverage_only_when_it_counts() {
     assert_eq!(coverage(&memo, sum), None);
     assert!(coverage(&memo, direct_count).is_some());
     assert_eq!(coverage(&memo, count), coverage(&memo, direct_count));
+}
+
+/// `stddev_over_time`, `stdvar_over_time` and SQL's sample and population
+/// `stddev`/`variance` of `m[5m]` all finalize one sum-of-squared-deviations
+/// state: each readout covers what its aggregate over the same rows covers,
+/// so the four share one state.
+#[test]
+fn every_variance_readout_covers_what_its_aggregate_covers() {
+    let (mut memo, last_5m) = memo_over_last_5m();
+    let moments = add(
+        &mut memo,
+        state(
+            FieldDataType::exact(ExactKind::SumOfSquaredDeviations),
+            last_5m,
+        ),
+    );
+    for population in [false, true] {
+        for measure in [
+            AggIntent::StdDev {
+                col: None,
+                population,
+            },
+            AggIntent::Variance {
+                col: None,
+                population,
+            },
+        ] {
+            let readout = VarianceReadout::for_intent(&measure).expect("a variance readout");
+            let direct = add(
+                &mut memo,
+                aggregate(Reduction::PerEntity, measure.clone(), last_5m),
+            );
+            let finalized = add(&mut memo, finalize_variance(moments, Some(readout)));
+            assert!(coverage(&memo, direct).is_some(), "{measure:?}");
+            assert_eq!(
+                coverage(&memo, finalized),
+                coverage(&memo, direct),
+                "{measure:?}"
+            );
+        }
+    }
+}
+
+/// A sum-of-squared-deviations state is read only through a variance
+/// readout, and a variance readout fits no other state: both finalizes
+/// are refused.
+#[test]
+fn a_variance_readout_fits_only_the_sum_of_squared_deviations() {
+    let (mut memo, last_5m) = memo_over_last_5m();
+    let moments = add(
+        &mut memo,
+        state(
+            FieldDataType::exact(ExactKind::SumOfSquaredDeviations),
+            last_5m,
+        ),
+    );
+    assert!(memo
+        .find_or_add_group(finalize_variance(moments, None))
+        .is_err());
+    let sum = add(
+        &mut memo,
+        state(FieldDataType::exact(ExactKind::Sum), last_5m),
+    );
+    assert!(memo
+        .find_or_add_group(finalize_variance(
+            sum,
+            Some(VarianceReadout::PopulationStdDev)
+        ))
+        .is_err());
+}
+
+/// The state is a count, a mean and the sum of squared deviations from it
+/// (8 bytes each, no validity bit: an empty state has count 0); like a sum
+/// it merges disjoint inputs and so rolls groups up. Only the four
+/// standard-deviation and variance aggregates have a readout.
+#[test]
+fn the_sum_of_squared_deviations_state_is_24_bytes_and_merges_groups() {
+    assert_eq!(ExactKind::SumOfSquaredDeviations.sealed_state_bytes(), 24);
+    assert!(SummaryTypeCapability::merges_groups(&FieldDataType::exact(
+        ExactKind::SumOfSquaredDeviations
+    )));
+    for (intent, readout) in [
+        (
+            AggIntent::StdDev {
+                col: Some(1),
+                population: false,
+            },
+            Some(VarianceReadout::SampleStdDev),
+        ),
+        (
+            AggIntent::StdDev {
+                col: None,
+                population: true,
+            },
+            Some(VarianceReadout::PopulationStdDev),
+        ),
+        (
+            AggIntent::Variance {
+                col: None,
+                population: false,
+            },
+            Some(VarianceReadout::SampleVariance),
+        ),
+        (
+            AggIntent::Variance {
+                col: None,
+                population: true,
+            },
+            Some(VarianceReadout::PopulationVariance),
+        ),
+        (AggIntent::Avg { col: None }, None),
+        (AggIntent::Sum { col: None }, None),
+    ] {
+        assert_eq!(VarianceReadout::for_intent(&intent), readout, "{intent:?}");
+    }
 }

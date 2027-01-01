@@ -1517,6 +1517,62 @@ async fn a_distinct_count_top_k_is_ranked_from_sketches_without_raw_samples() {
     );
 }
 
+/// SQL's sample standard deviation and population variance per `L1`,
+/// planned without raw samples, answer from the mergeable variance states
+/// kept at ingestion time: the values computed from the window's samples.
+#[tokio::test(flavor = "multi_thread")]
+async fn sql_variances_are_read_from_stored_states_without_raw_samples() {
+    let queries = ["STDDEV_SAMP", "VAR_POP"].map(|function| {
+        format!(
+            "SELECT L1, {function}(value) FROM cpu_usage \
+             WHERE time BETWEEN DATEADD(s, -10, NOW()) AND NOW() GROUP BY L1"
+        )
+    });
+    let (mut workload, tables) = sql_workload();
+    let mut repeating = workload.query_workload.repeating_queries.take().unwrap();
+    repeating.truncate(2);
+    for (entry, query) in repeating.iter_mut().zip(&queries) {
+        entry.query = serde_json::from_value(serde_json::json!(query)).unwrap();
+    }
+    workload.query_workload.repeating_queries = Some(repeating);
+    let mut inputs = DeploymentInputs::default();
+    inputs.deployment_capabilities.raw_data_retained = false;
+    inputs.sql_tables = tables;
+    let (plan, _) = plan_workload(&workload, &inputs).unwrap_or_else(|e| panic!("{e}"));
+    assert!(plan.raw_data_retention().unwrap().is_empty());
+    let start_ms = EVALUATION_MS - reach_back_ms(&plan);
+    let points = sql_points(start_ms, 500);
+    let app = data_plane(&plan, &points, start_ms, true, Views::InMemory).await;
+    let expected = |read: fn(f64, f64) -> f64| -> Vec<SqlRow> {
+        ["a", "b", "c", "d"]
+            .iter()
+            .map(|l1| {
+                let values: Vec<f64> = points
+                    .iter()
+                    .filter(|p| p.labels["L1"] == *l1 && p.timestamp_ms > EVALUATION_MS - 10_000)
+                    .map(|p| p.value)
+                    .collect();
+                let n = values.len() as f64;
+                let mean = values.iter().sum::<f64>() / n;
+                let squared_deviations = values.iter().map(|v| (v - mean).powi(2)).sum();
+                (vec![l1.to_string()], read(squared_deviations, n))
+            })
+            .collect()
+    };
+    for (query, expected) in queries.iter().zip([
+        expected(|squared, n| (squared / (n - 1.0)).sqrt()),
+        expected(|squared, n| squared / n),
+    ]) {
+        let served = served_sql(&app, &at_time(query, EVALUATION_MS))
+            .await
+            .unwrap_or_else(|e| panic!("{query}: {e}"));
+        assert!(
+            same_sql_rows(&sorted(served.clone()), &expected, 1e-9),
+            "{query}: {served:?} vs {expected:?}"
+        );
+    }
+}
+
 /// The planned window is the Planner's `(T - w, T]` whether the query
 /// writes `BETWEEN` (SQL's `[T - w, T]`) or a half-open `[T - w, T)`: with
 /// a sample on every whole second, a 10 s window counts ten samples per

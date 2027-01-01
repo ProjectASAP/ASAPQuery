@@ -61,6 +61,7 @@ fn exact_accumulator_is_a_state_group_and_a_finalize() {
     let finalize = Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: state,
         counter_readout: None,
+        variance_readout: None,
     });
     let finalize_groups = groups_where(&memo, |e| *e == finalize);
     assert!(candidates_of(&memo, s).iter().any(|c| {
@@ -116,6 +117,7 @@ fn an_instant_selector_is_the_finalized_last_state_of_its_lookback() {
     let finalize = Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: state,
         counter_readout: None,
+        variance_readout: None,
     });
     assert!(
         candidates_of(&memo, rows)

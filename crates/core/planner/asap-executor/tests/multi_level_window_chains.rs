@@ -130,6 +130,7 @@ fn finalized_merge(windows: Rc<OperatorNode>, built: Built) -> Rc<OperatorNode> 
     node(Operator::ASAP(match built {
         Built::Sum | Built::Max => ASAPOp::FinalizeExactAccumulator {
             counter_readout: None,
+            variance_readout: None,
             child: merged,
         },
         Built::DDSketchP99 | Built::KllP99 => ASAPOp::SummaryEstimate {

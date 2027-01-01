@@ -190,6 +190,7 @@ fn asap_samples() -> Vec<ASAPOp<()>> {
         ASAPOp::FinalizeExactAccumulator {
             child: (),
             counter_readout: None,
+            variance_readout: None,
         },
         ASAPOp::MaintainPopulation {
             child: (),

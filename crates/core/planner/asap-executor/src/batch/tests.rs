@@ -291,6 +291,7 @@ fn a_batch_from_columns_holds_sealed_states_and_labels() {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap()
             .unwrap()
@@ -438,6 +439,7 @@ fn a_selective_filter_compacts_its_state_column() {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap()
                 .unwrap()
@@ -510,6 +512,7 @@ fn concat_of_different_exact_columns_keeps_records() {
                 .unwrap()
                 .evaluation(
                     planner_types::summary_type::ExactKind::Sum,
+                    None,
                     None,
                     None,
                     None,

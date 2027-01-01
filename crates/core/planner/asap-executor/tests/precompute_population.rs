@@ -151,6 +151,7 @@ fn try_state_dag(
         payload: PhysicalASAPOperatorPayload::ASAP(ASAPOp::FinalizeExactAccumulator {
             child: read_id - 1,
             counter_readout: None,
+            variance_readout: None,
         }),
         output_state: ExecutionDataState::INGESTION_ROWS,
         lifetime: Default::default(),

@@ -114,13 +114,13 @@ fn an_hll_takes_int64_and_utf8_items() {
 /// semantics, as a division by zero upstream gives (`q / 0` is +Inf,
 /// `0 / 0` NaN): a sum that sees +Inf is +Inf, then NaN once it also sees
 /// -Inf or NaN; a count counts it; min and max skip NaN unless every
-/// value is NaN. A counter's rate or increase still needs finite samples.
+/// value is NaN; a variance is NaN once it sees NaN or an infinity. A counter's rate or increase still needs finite samples.
 /// A stale marker is not a value: one that reaches the accumulator (its
 /// `TimeRange` did not drop it) is an error, not a NaN summed or counted.
 #[test]
 fn exact_accumulators_take_non_finite_values_as_promql_does() {
     use crate::values::Value;
-    use planner_types::summary_type::{ExactKind, SummaryUpdate};
+    use planner_types::summary_type::{ExactKind, SummaryUpdate, VarianceReadout};
     let update = SummaryUpdate::column(planner_types::ir::scalar::ColumnRef::SampleValue);
     let finalized = |kind: ExactKind, values: &[f64]| -> Result<Option<f64>, String> {
         let family = SummaryFamilyType::exact(kind);
@@ -134,7 +134,14 @@ fn exact_accumulators_take_non_finite_values_as_promql_does() {
             .downcast_ref::<crate::summaries::summary_kernels::exact::ExactAccumulator>()
             .expect("an exact state");
         exact
-            .evaluation(kind, None, None, None)
+            .evaluation(
+                kind,
+                None,
+                (kind == ExactKind::SumOfSquaredDeviations)
+                    .then_some(VarianceReadout::PopulationVariance),
+                None,
+                None,
+            )
             .map_err(|error| error.to_string())
     };
     let (inf, nan) = (f64::INFINITY, f64::NAN);
@@ -149,6 +156,10 @@ fn exact_accumulators_take_non_finite_values_as_promql_does() {
     assert_eq!(finalized(ExactKind::Min, &[nan, 2.0, -inf]), Ok(Some(-inf)));
     assert_eq!(finalized(ExactKind::Max, &[2.0, nan]), Ok(Some(2.0)));
     assert!(finalized(ExactKind::Max, &[nan]).unwrap().unwrap().is_nan());
+    for bad in [nan, inf] {
+        let variance = finalized(ExactKind::SumOfSquaredDeviations, &[1.0, bad]);
+        assert!(variance.unwrap().unwrap().is_nan());
+    }
     assert!(finalized(ExactKind::Counter, &[1.0, nan]).is_err());
     let stale = f64::from_bits(crate::values::STALE_MARKER);
     for kind in [
@@ -156,6 +167,7 @@ fn exact_accumulators_take_non_finite_values_as_promql_does() {
         ExactKind::Count,
         ExactKind::Min,
         ExactKind::Max,
+        ExactKind::SumOfSquaredDeviations,
     ] {
         assert!(finalized(kind, &[1.0, stale]).is_err(), "{kind:?}");
     }

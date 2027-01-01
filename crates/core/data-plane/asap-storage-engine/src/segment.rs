@@ -1157,6 +1157,7 @@ fn compact_kind(family: &FieldDataType) -> Option<CompactKind> {
             // Stored in the executor's view layout: a running mean's
             // 24-byte record (sum or mean, compensation, count).
             ExactKind::Avg => return None,
+            ExactKind::SumOfSquaredDeviations => CompactKind::SumOfSquaredDeviations,
         },
         _ => return None,
     })

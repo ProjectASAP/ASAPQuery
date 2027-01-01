@@ -448,6 +448,7 @@ fn planned_exact_range_functions_execute() {
             (200.0f64 / 3.0).sqrt(),
             Some(0.0),
         ),
+        ("stdvar_over_time(x[5m])", 5.25, 200.0 / 3.0, Some(0.0)),
         ("mad_over_time(x[5m])", 1.5, 10.0, Some(0.0)),
         ("present_over_time(x[5m])", 1.0, 1.0, Some(1.0)),
     ] {

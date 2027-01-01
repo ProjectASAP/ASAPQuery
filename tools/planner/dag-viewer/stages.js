@@ -459,9 +459,11 @@ function stageNodeLines(operator, inputSchema) {
       if (grouping) lines.push(grouping);
       break;
     case 'SummaryEstimate': lines.push(`query: ${compactWire(op.query)}`); break;
-    // A counter state is read as `rate` or `increase`.
+    // A counter state is read as `rate` or `increase`, a sum of squared
+    // deviations as a variance or standard deviation.
     case 'FinalizeExactAccumulator':
       if (op.counter_readout) lines.push(`read: ${op.counter_readout.toLowerCase()}`);
+      if (op.variance_readout) lines.push(`read: ${op.variance_readout}`);
       break;
     case 'SummaryTumblingWindowChain':
       lines.push(`summary: ${summaryTypeText(op.summary_type)}`);

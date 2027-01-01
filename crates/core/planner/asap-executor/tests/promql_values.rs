@@ -223,6 +223,7 @@ fn compile_exact_evaluation(
         ExactEvaluation {
             statistic,
             counter_readout,
+            variance_readout: None,
             lookback_ms: is_counter.then_some(lookback_ms),
             offset_ms: 0,
             anchored_at_ms: None,

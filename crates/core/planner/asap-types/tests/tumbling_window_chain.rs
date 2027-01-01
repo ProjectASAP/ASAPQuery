@@ -250,6 +250,7 @@ fn merged_windows_are_the_build_over_the_selected_range() {
                 Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
                     child: state.clone(),
                     counter_readout: None,
+                    variance_readout: None,
                 })
             } else {
                 Operator::ASAP(ASAPOp::SummaryEstimate {

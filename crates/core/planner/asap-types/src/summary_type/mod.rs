@@ -24,8 +24,8 @@ pub use family::SummaryFamily;
 pub use parameter_lists::parameter_list;
 pub use parameters::{
     CounterReadout, ExactKind, ExactParams, HydraParams, SamplingKind, SamplingParams,
-    SketchParameterRange, SketchParams, StatModelKind, StatModelParams, WaveletKind, WaveletParams,
-    KLL_MAX_K,
+    SketchParameterRange, SketchParams, StatModelKind, StatModelParams, VarianceReadout,
+    WaveletKind, WaveletParams, KLL_MAX_K,
 };
 pub use statistic::SketchStatistic;
 pub use update::{EntityIdentity, SummaryInputExpr, SummaryUpdate};

@@ -248,11 +248,11 @@ fn promql_binary_arithmetic_preserves_both_scalar_operand_orders() {
     }
 }
 
-/// An arm with no summary (`stddev_over_time`) stays plain exact work while
+/// An arm with no summary (`mad_over_time`) stays plain exact work while
 /// the other arm still binds its exact accumulator.
 #[test]
 fn promql_binary_arithmetic_keeps_an_unsupported_arm_exact() {
-    let root = lower_and_realize_summaries("rate(a[1m]) + stddev_over_time(b[1m])");
+    let root = lower_and_realize_summaries("rate(a[1m]) + mad_over_time(b[1m])");
     let Some(NonASAPOp::BinaryOp { lhs, rhs, .. }) = root.non_asap() else {
         panic!("expected BinaryOp, got {:?}", root.operator);
     };

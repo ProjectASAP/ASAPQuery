@@ -166,6 +166,7 @@ impl FieldDataType {
             ExactKind::Last => ExactParams::Last,
             ExactKind::LastOrStaleMarker => ExactParams::LastOrStaleMarker,
             ExactKind::Avg => ExactParams::Avg,
+            ExactKind::SumOfSquaredDeviations => ExactParams::SumOfSquaredDeviations,
         };
         FieldDataType::ExactAggregate(kind, params)
     }

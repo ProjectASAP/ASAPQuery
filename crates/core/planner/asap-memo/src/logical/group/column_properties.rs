@@ -515,9 +515,10 @@ fn asap_columns(op: &ASAPOp<Input<'_>>, output: &Schema) -> Vec<ColumnProperties
         FinalizeExactAccumulator {
             child,
             counter_readout,
+            variance_readout,
         } => readout_columns(child, output, |state, summary_type| match summary_type {
             FieldDataType::ExactAggregate(kind, _) => kind
-                .measure(None, *counter_readout)
+                .measure(None, *counter_readout, *variance_readout)
                 .map_or(Unknown, |measure| measure_sign(&measure, state)),
             FieldDataType::SummarySample(kind, params) => sampling_finalized_sign(kind, params),
             FieldDataType::Wavelet(kind, params) => wavelet_finalized_sign(kind, params),

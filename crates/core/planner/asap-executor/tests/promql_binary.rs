@@ -428,6 +428,7 @@ fn stored_series_evaluations_support_filters_and_sets() {
                             PhysicalASAPOperatorPayload::ASAP(ASAPOp::FinalizeExactAccumulator {
                                 child: id - 2,
                                 counter_readout: None,
+                                variance_readout: None,
                             })
                         }
                         _ => PhysicalASAPOperatorPayload::NonASAP(

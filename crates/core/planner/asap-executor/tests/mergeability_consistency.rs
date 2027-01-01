@@ -323,6 +323,7 @@ fn finalized(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
     self::node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: node,
         counter_readout: None,
+        variance_readout: None,
     }))
 }
 
@@ -330,6 +331,7 @@ pub(super) fn increase_readout(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
     self::node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: node,
         counter_readout: Some(CounterReadout::Increase),
+        variance_readout: None,
     }))
 }
 
@@ -337,6 +339,7 @@ pub(super) fn rate_readout(node: Rc<OperatorNode>) -> Rc<OperatorNode> {
     self::node(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: node,
         counter_readout: Some(CounterReadout::Rate),
+        variance_readout: None,
     }))
 }
 

@@ -1,7 +1,7 @@
 //! Evaluations over merged exact summary states.
 use crate::summaries::summary_kernels::exact::ExactAccumulator;
 use crate::values::AggregateCore;
-use planner_types::summary_type::{CounterReadout, ExactKind};
+use planner_types::summary_type::{CounterReadout, ExactKind, VarianceReadout};
 use std::sync::Arc;
 
 fn merge_exact_states(
@@ -38,12 +38,15 @@ pub fn insufficient_counter_raw_data_samples(
 }
 
 /// Merge already selected exact tumbling windows and read one population, a
-/// counter as `counter_readout`. `None` means the population is absent from
-/// the result: a counter with too few samples, or an empty MIN/MAX.
+/// counter as `counter_readout`, a sum of squared deviations as
+/// `variance_readout`. `None` means the population is absent from the
+/// result: a counter with too few samples, an empty MIN/MAX, or a variance
+/// with too few values (SQL's NULL).
 pub fn exact_evaluation(
     states: impl IntoIterator<Item = Arc<dyn AggregateCore>>,
     statistic: ExactKind,
     counter_readout: Option<CounterReadout>,
+    variance_readout: Option<VarianceReadout>,
     range_ms: Option<(i64, i64)>,
     key: Option<&[String]>,
 ) -> Result<Option<f64>, String> {
@@ -52,7 +55,7 @@ pub fn exact_evaluation(
         return Ok(None);
     }
     merged
-        .evaluation(statistic, counter_readout, range_ms, key)
+        .evaluation(statistic, counter_readout, variance_readout, range_ms, key)
         .map_err(|error| error.to_string())
 }
 
@@ -83,6 +86,7 @@ mod counter_tests {
                         kind,
                         (kind == ExactKind::Counter).then_some(CounterReadout::Rate),
                         None,
+                        None,
                         key.as_deref()
                     )
                     .unwrap(),
@@ -101,16 +105,18 @@ mod counter_tests {
         let read = Some(CounterReadout::Rate);
         let one = [Arc::new(state.clone()) as Arc<dyn AggregateCore>];
         assert_eq!(
-            exact_evaluation(one, rate, read, Some((0, 60_000)), None).unwrap(),
+            exact_evaluation(one, rate, read, None, Some((0, 60_000)), None).unwrap(),
             None
         );
         state.update(None, 20., 20_000);
         let two = || [Arc::new(state.clone()) as Arc<dyn AggregateCore>];
-        assert!(exact_evaluation(two(), rate, read, Some((0, 60_000)), None)
-            .unwrap()
-            .is_some());
-        assert!(exact_evaluation(two(), rate, read, Some((60_000, 0)), None).is_err());
-        assert!(exact_evaluation([], rate, read, Some((0, 60_000)), None).is_err());
+        assert!(
+            exact_evaluation(two(), rate, read, None, Some((0, 60_000)), None)
+                .unwrap()
+                .is_some()
+        );
+        assert!(exact_evaluation(two(), rate, read, None, Some((60_000, 0)), None).is_err());
+        assert!(exact_evaluation([], rate, read, None, Some((0, 60_000)), None).is_err());
     }
 
     // An irate state reads PromQL `irate` from its last two samples: a
@@ -129,6 +135,7 @@ mod counter_tests {
                 None,
                 None,
                 None,
+                None,
             )
         };
         // (8 - 5) over the last 10 s.
@@ -143,6 +150,8 @@ mod counter_tests {
             state.update(None, 1., 0);
             Arc::new(state) as Arc<dyn AggregateCore>
         };
-        assert!(exact_evaluation([state(), state()], ExactKind::IRate, None, None, None).is_err());
+        assert!(
+            exact_evaluation([state(), state()], ExactKind::IRate, None, None, None, None).is_err()
+        );
     }
 }

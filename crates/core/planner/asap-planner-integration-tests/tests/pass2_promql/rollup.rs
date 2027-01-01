@@ -117,10 +117,12 @@ fn different_per_series_functions_do_not_roll_up() {
     assert_eq!(rollup_count(&memo), 0);
 }
 
+/// A standard deviation's sum-of-squared-deviations state by (job)
+/// merges the finer state by (job, instance), as a sum's state does.
 #[test]
-fn a_standard_deviation_does_not_roll_up() {
+fn a_standard_deviation_rolls_up_the_finer_state() {
     let memo = pass2_memo(&["stddev by (job) (m)", "stddev by (job, instance) (m)"]);
-    assert_eq!(rollup_count(&memo), 0);
+    assert_eq!(rollup_count(&memo), 1);
 }
 
 #[test]

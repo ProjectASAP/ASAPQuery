@@ -34,6 +34,7 @@ fn plan() -> Rc<OperatorNode> {
     OperatorNode::new_shared(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: Rc::new(state),
         counter_readout: None,
+        variance_readout: None,
     }))
     .unwrap()
 }
@@ -46,6 +47,7 @@ fn batch_shares_the_summary_and_keeps_one_root_per_query() {
     let second = OperatorNode::new_shared(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: state,
         counter_readout: None,
+        variance_readout: None,
     }))
     .unwrap();
     let roots: Vec<QueryRoot> = [first, second]
@@ -382,6 +384,7 @@ fn plan_with_threshold(threshold: f64) -> PhysicalASAPDAG {
     let root = OperatorNode::new_shared(Operator::ASAP(ASAPOp::FinalizeExactAccumulator {
         child: state,
         counter_readout: None,
+        variance_readout: None,
     }))
     .unwrap();
     asap_types::test_support::forwarders::physical_asap_dag_at_query_time(&root).unwrap()

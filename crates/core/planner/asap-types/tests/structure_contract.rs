@@ -156,7 +156,8 @@ fn state_evaluations_and_passthrough_keep_their_contracts() {
     .is_ok());
     assert!(validate_asap_inputs(&ASAPOp::FinalizeExactAccumulator {
         child: state,
-        counter_readout: None
+        counter_readout: None,
+        variance_readout: None,
     })
     .is_err());
 }

@@ -344,3 +344,38 @@ fn sort_by_an_expression() {
         false,
     );
 }
+
+// `STDDEV_SAMP`, `VAR_POP` and `STDDEV` per `k` skip NULLs and read NULL
+// where SQL does: g1's x (1, 5, 2) has sample stddev √(13/3) and
+// population variance 26/9, its v (3, 1, 3) stddev √(4/3); g2's x (NULL,
+// 9) has one value, so no sample stddev (NULL) and population variance 0,
+// its v (2, 7) stddev √12.5. Values within 1e-12 of DuckDB's.
+#[test]
+fn stddev_and_variance_follow_sql() {
+    let query = "SELECT k, stddev_samp(x), var_pop(x), stddev(v) FROM t GROUP BY k";
+    let rows = sql(query, true);
+    let expected = [
+        (
+            "g1",
+            Some((13.0f64 / 3.0).sqrt()),
+            26.0 / 9.0,
+            (4.0f64 / 3.0).sqrt(),
+        ),
+        ("g2", None, 0.0, 12.5f64.sqrt()),
+    ];
+    assert_eq!(rows.len(), expected.len(), "{query}: {rows:?}");
+    let close = |value: &Value, expected: f64| matches!(value, Value::Float64(v) if (v - expected).abs() <= 1e-12 * expected.abs().max(1.0));
+    for (row, (k, stddev_samp_x, var_pop_x, stddev_v)) in rows.iter().zip(expected) {
+        assert_eq!(
+            format!("{:?}", row[0]),
+            format!("{:?}", text(k)),
+            "{query}: {rows:?}"
+        );
+        match stddev_samp_x {
+            Some(expected) => assert!(close(&row[1], expected), "{query}: {rows:?}"),
+            None => assert!(matches!(row[1], Value::Null), "{query}: {rows:?}"),
+        }
+        assert!(close(&row[2], var_pop_x), "{query}: {rows:?}");
+        assert!(close(&row[3], stddev_v), "{query}: {rows:?}");
+    }
+}

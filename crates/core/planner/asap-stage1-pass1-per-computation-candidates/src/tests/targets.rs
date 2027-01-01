@@ -41,25 +41,22 @@ fn multi_measure_aggregate_has_one_target_per_measure() {
 }
 
 /// An aggregate with no realization besides exact execution (no
-/// accumulator, no summary: `stddev`) is not a target.
+/// accumulator, no summary: `group`) is not a target.
 #[test]
 fn aggregate_without_realization_is_not_a_target() {
     let mut memo = Memo::new(&DataWorkload::default());
     let rows = selector(&mut memo, TimeRangeKind::Instant, "m", &[]);
-    let stddev = aggregate_group(
+    let group = aggregate_group(
         &mut memo,
         rows,
         Reduction::by(vec![]),
-        vec![AggIntent::StdDev {
-            col: None,
-            population: true,
-        }],
+        vec![AggIntent::Group],
         None,
     );
-    query(&mut memo, stddev, None);
+    query(&mut memo, group, None);
     assert!(computation_targets(&memo, &[]).unwrap().is_empty());
     let memo = pass1_memo(memo, &[]).unwrap();
-    assert_eq!(candidates_of(&memo, stddev).len(), 1);
+    assert_eq!(candidates_of(&memo, group).len(), 1);
 }
 
 /// An aggregate several queries read, or a scalar root reads twice, is one

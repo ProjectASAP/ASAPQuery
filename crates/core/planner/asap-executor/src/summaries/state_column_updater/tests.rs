@@ -44,7 +44,7 @@ fn an_exact_sum_column_takes_non_finite_values() {
     let GroupStates::Exact { states, .. } = &updater.states else {
         unreachable!()
     };
-    let read = |group: usize| states[group].evaluation(None, None).unwrap().unwrap();
+    let read = |group: usize| states[group].evaluation(None, None, None).unwrap().unwrap();
     assert_eq!(read(0), f64::INFINITY);
     assert!(read(1).is_nan());
     let rate = FieldDataType::ExactAggregate(ExactKind::Counter, ExactParams::Counter);
@@ -185,7 +185,9 @@ fn sealed_ten_thousand_series_answer_alike_and_hold_less() {
             (
                 readouts
                     .iter()
-                    .map(|&readout| format!("{:?}", state.evaluation(readout, Some((0, 15_000)))))
+                    .map(|&readout| {
+                        format!("{:?}", state.evaluation(readout, None, Some((0, 15_000))))
+                    })
                     .collect::<Vec<_>>(),
                 state.insufficient_counter_raw_data_samples(),
                 format!("{state:?}"),
@@ -231,6 +233,10 @@ fn the_planner_prices_each_sealed_exact_state_at_its_size() {
         (ExactKind::Last, ExactParams::Last),
         (ExactKind::LastOrStaleMarker, ExactParams::LastOrStaleMarker),
         (ExactKind::Avg, ExactParams::Avg),
+        (
+            ExactKind::SumOfSquaredDeviations,
+            ExactParams::SumOfSquaredDeviations,
+        ),
     ] {
         let family = FieldDataType::ExactAggregate(kind, parameters);
         let mut updater = StateColumnUpdater::new(&family, None).unwrap();

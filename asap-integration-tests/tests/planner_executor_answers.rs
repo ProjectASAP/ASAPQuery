@@ -4,8 +4,9 @@
 //! chosen series' labels, counter top-k planned with accuracy guarantees
 //! ignored, queries planned jointly over one shared stored state, instant
 //! selectors read from per-series latest-sample states, aggregations and
-//! arithmetic over counts, NaN samples, and a ratio of quantiles over a
-//! gauge declared non-negative.
+//! arithmetic over counts, NaN samples, standard deviations and variances
+//! from one mergeable state, and a ratio of quantiles over a gauge declared
+//! non-negative.
 //!
 //! Each test plans with the backend's control plane, installs the plan with
 //! no existing database (every answer computed from the plan), writes the samples
@@ -1330,4 +1331,162 @@ async fn a_latest_sample_view_merges_late_samples() {
         common::barrier(&app, EVALUATION_MS).await;
         assert_eq!(answer(&app, query).await, job_a(answered));
     }
+}
+
+/// `query` every 10 s over the gauge `data`: five series sampled once a
+/// second.
+fn gauge_data_workload(query: &str) -> PlanningWorkload {
+    serde_json::from_value(serde_json::json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": query,
+            "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 5.0}},
+          "sources": {"data": {"series_count": 5, "metric_type": "gauge",
+              "sample_interval": 1000}}},
+    }))
+    .unwrap()
+}
+
+/// Whether `plan` keeps the mergeable variance state.
+fn keeps_variance_states(plan: &InstallablePlan) -> bool {
+    serde_json::to_string(plan)
+        .unwrap()
+        .contains("SumOfSquaredDeviations")
+}
+
+/// The population variance of `values` in two passes.
+fn population_variance(values: &[f64]) -> f64 {
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n
+}
+
+/// Standard deviations and variances answer from one mergeable state per
+/// series and window kept at ingestion time, without raw samples, as a
+/// plan scanning the raw samples and as Prometheus: the population form;
+/// 0 for a series with one sample in the range; NaN once a sample is NaN
+/// or infinite; no row for a series with no sample in the range. Over the
+/// last minute `i1` counts up, `i2` wobbles by 1 around 1e9, `i3` has
+/// one sample, `i4` a +Inf, `i5` a NaN, and `i6` stopped before.
+#[tokio::test]
+async fn variances_from_one_state_answer_as_a_raw_scan() {
+    let mut points = Vec::new();
+    let mut last_minute: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for second in 1..=120 {
+        for (instance, value) in [
+            ("i1", Some(second as f64)),
+            ("i2", Some(1e9 + (second % 3) as f64 - 1.0)),
+            ("i3", (second == 95).then_some(7.0)),
+            ("i4", Some(if second == 90 { f64::INFINITY } else { 1.0 })),
+            ("i5", Some(if second == 90 { f64::NAN } else { 1.0 })),
+            ("i6", (second <= 10).then_some(1.0)),
+        ] {
+            let Some(value) = value else { continue };
+            points.push(Point {
+                labels: labels(&[("__name__", "data"), ("job", "a"), ("instance", instance)]),
+                timestamp_ms: EVALUATION_MS - 120_000 + second * 1000,
+                value,
+            });
+            if second > 60 {
+                last_minute.entry(instance).or_default().push(value);
+            }
+        }
+    }
+    let per_series = |read: fn(f64) -> f64| -> Vec<(Labels, f64)> {
+        last_minute
+            .iter()
+            .map(|(instance, values)| {
+                (
+                    labels(&[("instance", instance), ("job", "a")]),
+                    read(population_variance(values)),
+                )
+            })
+            .collect()
+    };
+    let averages: Vec<f64> = last_minute
+        .iter()
+        .filter(|(instance, _)| !["i4", "i5"].contains(instance))
+        .map(|(_, values)| values.iter().sum::<f64>() / values.len() as f64)
+        .collect();
+    for (query, expected) in [
+        ("stddev_over_time(data[1m])", per_series(f64::sqrt)),
+        ("stdvar_over_time(data[1m])", per_series(|v| v)),
+        (
+            "stddev by (job) (avg_over_time(data{instance!~\"i4|i5\"}[1m]))",
+            vec![(
+                labels(&[("job", "a")]),
+                population_variance(&averages).sqrt(),
+            )],
+        ),
+    ] {
+        let workload = gauge_data_workload(query);
+        let stored = plan_without_raw_samples(&workload, false);
+        // The outer deviation of the last query reduces five means when
+        // asked, so only the range queries keep a state.
+        assert_eq!(
+            keeps_variance_states(&stored),
+            query.contains("_over_time(data["),
+            "{query}"
+        );
+        let mut raw_scan_inputs = common::inputs(true);
+        raw_scan_inputs.deployment_capabilities.excluded_candidates =
+            serde_json::from_value(serde_json::json!([
+                {"summary_family": {"exact": "SumOfSquaredDeviations"}},
+            ]))
+            .unwrap();
+        let raw_scan = plan_workload(&workload, &raw_scan_inputs).unwrap().0;
+        assert!(!keeps_variance_states(&raw_scan), "{query}");
+        for (what, plan) in [("stored", &stored), ("raw scan", &raw_scan)] {
+            let (app, _) = run(plan, &points).await;
+            let answered = answer(&app, query).await;
+            assert_eq!(answered.len(), expected.len(), "{query}: {answered:?}");
+            for ((labels, value), (want_labels, want)) in answered.iter().zip(&expected) {
+                assert_eq!(labels, want_labels, "{query}");
+                assert!(
+                    value.is_nan() && want.is_nan() || (value - want).abs() <= 1e-6 * want.abs(),
+                    "{what} {query} {labels:?}: {value} vs {want}"
+                );
+            }
+        }
+    }
+}
+
+/// A variance view merges late samples (within the default 15 s allowed
+/// lateness) into its sealed windows: the answer is then that of a data
+/// plane which received every sample in time order.
+#[tokio::test]
+async fn a_variance_view_merges_late_samples() {
+    let query = "stddev_over_time(data[1m])";
+    let plan = plan_without_raw_samples(&gauge_data_workload(query), false);
+    assert!(keeps_variance_states(&plan));
+    let points = |late: bool| -> Vec<Point> {
+        (1..=120)
+            .filter(|second| [109, 113, 114].contains(second) == late)
+            .map(|second| Point {
+                labels: labels(&[("__name__", "data"), ("job", "a"), ("instance", "i1")]),
+                timestamp_ms: EVALUATION_MS - 120_000 + second * 1000,
+                value: (second * second % 97) as f64,
+            })
+            .collect()
+    };
+    let deviation = |seconds: &dyn Fn(i64) -> bool| {
+        let values: Vec<f64> = (61..=120)
+            .filter(|second| seconds(*second))
+            .map(|second| (second * second % 97) as f64)
+            .collect();
+        population_variance(&values).sqrt()
+    };
+    let (app, state) = run(&plan, &points(false)).await;
+    let before = answer(&app, query).await[0].1;
+    let without_late = deviation(&|second| ![109, 113, 114].contains(&second));
+    assert!((before - without_late).abs() < 1e-9, "{before}");
+    write_points(&app, &state, &points(true)).await;
+    common::barrier(&app, EVALUATION_MS).await;
+    let after = answer(&app, query).await[0].1;
+    let with_late = deviation(&|_| true);
+    assert!((with_late - without_late).abs() > 1e-3);
+    assert!((after - with_late).abs() < 1e-9, "{after} vs {with_late}");
 }

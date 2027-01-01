@@ -566,6 +566,8 @@ impl SummaryTypeCapability {
                 ExactKind::Min | ExactKind::Max | ExactKind::Avg => {
                     (vec![KeyValue, GroupKeySubset], false)
                 }
+                // Likewise a variance's state merges; variances do not add.
+                ExactKind::SumOfSquaredDeviations => (vec![KeyValue, GroupKeySubset], false),
                 ExactKind::Counter
                 | ExactKind::IRate
                 | ExactKind::Last
@@ -674,6 +676,8 @@ impl SummaryTypeCapability {
             match summary_type {
                 FieldDataType::ExactAggregate(kind, _) => match kind {
                     E::Sum | E::Count | E::Avg => (Some(Disjoint), &[]),
+                    // Count, mean and squared deviations merge pairwise.
+                    E::SumOfSquaredDeviations => (Some(Disjoint), &[]),
                     E::Min | E::Max => (Some(MayOverlap), &[]),
                     // The counter accumulator joins time-ordered windows with
                     // reset handling (`IncreaseAccumulator::merge_pair`).

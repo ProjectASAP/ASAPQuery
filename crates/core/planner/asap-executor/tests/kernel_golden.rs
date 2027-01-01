@@ -336,7 +336,7 @@ fn exact_golden() {
             };
             let range = (kind == ExactKind::Counter).then_some((0, 300_000));
             let read = |r| {
-                s.evaluation(kind, r, range, None)
+                s.evaluation(kind, r, None, range, None)
                     .map(|v| v.unwrap_or(f64::NAN))
             };
             readouts.into_iter().map(|r| num(read(r))).collect()
