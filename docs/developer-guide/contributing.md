@@ -1,7 +1,5 @@
 # Contributing
 
-From issue to merged PR: what reviewers look for.
-
 ## Start with an issue
 
 Open an issue that starts with a concrete example of the problem: the
@@ -14,14 +12,14 @@ the PR that finishes it.
 ## Label issues and PRs
 
 Every issue and every PR has at least one type and at least one area. The
-issue templates set the type; add the area yourself. On a PR, add both
+issue templates set the type. Add the area yourself. On a PR, add both
 yourself.
 
 | Type | Use for |
 | --- | --- |
 | `bug` | wrong behavior |
 | `feature` | new behavior |
-| `performance` | speed, memory or cost |
+| `performance` | speed, memory or cost improvements |
 | `refactor` | better structure with the same behavior |
 | `testing` | tests and test gaps |
 | `documentation` | docs |
@@ -49,9 +47,9 @@ Two more labels apply only to some issues, not to PRs:
   the decision in the issue, then remove the label. Any other open issue is
   ready to start.
 - `good first issue`: small, well-scoped and not blocking other work, so
-  suitable for interns. Do not combine it with `needs-decision`.
+  suitable for new contributors. Do not combine it with `needs-decision`.
 
-Topic labels, such as `promql` and `cost-model`, are optional.
+Other topic labels, such as `promql` and `cost-model`, are optional.
 
 ## Your first PR
 
