@@ -38,7 +38,8 @@ sample data ──> compared <─┘
   systems, and adds the dashboard `comparison.json`. The program is
   [live-comparison](https://github.com/ProjectASAP/ASAPBench/tree/main/tools/live-comparison)
   in ASAPBench. It reads each container's CPU, memory and volume sizes from
-  Docker, the same way for both systems, so it gets the Docker socket. Do not run the demo where that is a problem.
+  Docker, the same way for both systems, so it gets the Docker socket. Do not
+  run the demo where that is a problem.
 
 ## Reading the dashboard
 
