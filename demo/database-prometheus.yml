@@ -9,4 +9,6 @@ configs:
         - url: http://asapdb:8088/api/v1/write
           # By default, Prometheus sends up to 5 s late. AsapDB waits for no late
           # samples here, and drops those that arrive more than about 1 s late.
-          queue_config: {batch_send_deadline: 500ms}
+          # After AsapDB was down, several senders at once would mix up the order of
+          # the samples, so there is only one.
+          queue_config: {batch_send_deadline: 500ms, max_shards: 1}

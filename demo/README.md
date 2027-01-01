@@ -62,6 +62,11 @@ sample data ──> compared <─┘
   AsapDB waits 15 s by default, and VictoriaMetrics hides the newest 30 s. Both
   are set to 0 in the demo, and only there. A sample that arrives after AsapDB
   has finished its time window is missing from AsapDB's answers.
+- **On a busy machine, the answers differ slightly.** Each system has its own
+  generator, which leaves samples out when it cannot send them all within their
+  interval, and says so in its log: `docker logs asapdb-demo-sample-data-1`.
+- **After a restart of AsapDB**, its answers are wrong until the queries' windows
+  no longer reach into the time that it missed.
 - **Every query asks both systems for the time 5 s ago**, so that the newest
   samples have arrived. It asks at multiples of the query's interval, because
   AsapDB refuses some queries at other times
