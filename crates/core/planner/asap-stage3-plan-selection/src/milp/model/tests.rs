@@ -1022,7 +1022,7 @@ fn resident_windows_are_a_share_of_the_most_any_read_keeps() {
     .unwrap();
     let optimum = solved.milp_optimum_per_second.unwrap();
     assert!((optimum - 64.0).abs() <= 1e-9 * 64.0, "{optimum}");
-    assert!((solved.cost_per_second_without_request_overhead - optimum).abs() <= 1e-9 * optimum);
+    assert!((solved.cost_per_second_without_fixed_cost - optimum).abs() <= 1e-9 * optimum);
 }
 
 /// A chain of 10 s windows materialized across evaluations, read every
@@ -1081,7 +1081,7 @@ fn a_stored_result_read_at_its_newest_output_retains_one_output() {
         solved.retention_ms.get(&PhysicalCandidateId(1)),
         Some(&10_000)
     );
-    assert!((solved.cost_per_second_without_request_overhead - 2.01).abs() < 1e-9);
+    assert!((solved.cost_per_second_without_fixed_cost - 2.01).abs() < 1e-9);
     let without_newest_output = solved_with(None);
     assert_eq!(
         without_newest_output
@@ -1089,7 +1089,7 @@ fn a_stored_result_read_at_its_newest_output_retains_one_output() {
             .get(&PhysicalCandidateId(1)),
         Some(&0)
     );
-    assert!((without_newest_output.cost_per_second_without_request_overhead - 2.0).abs() < 1e-9);
+    assert!((without_newest_output.cost_per_second_without_fixed_cost - 2.0).abs() < 1e-9);
 }
 
 /// Ga = `m offset 1s` and Gb = `m offset 2s`, each also computed from the
@@ -1407,9 +1407,9 @@ fn queries_reading_different_groups_select_differently_in_contexts_alike() {
     assert_ne!(outputs[0], exact_quantile, "{outputs:?}");
     assert_eq!(outputs[1], exact_quantile, "{outputs:?}");
     assert!(
-        (solved.cost_per_second_without_request_overhead - 8.0).abs() < 1e-9,
+        (solved.cost_per_second_without_fixed_cost - 8.0).abs() < 1e-9,
         "{}",
-        solved.cost_per_second_without_request_overhead
+        solved.cost_per_second_without_fixed_cost
     );
 }
 
@@ -1736,9 +1736,9 @@ fn a_theta_family_keeping_results_under_a_bound_is_not_left_out_as_dominated() {
         [SketchParams::Kmv { k: 1_118 }]
     );
     assert!(
-        (solved.cost_per_second_without_request_overhead - 3.0).abs() < 1e-9,
+        (solved.cost_per_second_without_fixed_cost - 3.0).abs() < 1e-9,
         "{}",
-        solved.cost_per_second_without_request_overhead
+        solved.cost_per_second_without_fixed_cost
     );
 }
 
@@ -1832,7 +1832,7 @@ fn a_context_equivalent_to_another_shares_its_variables() {
     })
     .unwrap();
     assert_eq!(candidates(&solved), vec![1, 1, 2, 2]);
-    assert!((solved.cost_per_second_without_request_overhead - 3.75).abs() < 1e-9);
+    assert!((solved.cost_per_second_without_fixed_cost - 3.75).abs() < 1e-9);
     assert_eq!(solved.variable_count, 3 + 2 + 1);
 
     let first_of_20s = (0..executions.len())
@@ -1997,9 +1997,9 @@ fn a_left_out_execution_does_not_set_the_tolerance_of_context_copies() {
     })
     .unwrap();
     assert!(
-        (solved.cost_per_second_without_request_overhead - 2.421).abs() < 1e-9,
+        (solved.cost_per_second_without_fixed_cost - 2.421).abs() < 1e-9,
         "{}",
-        solved.cost_per_second_without_request_overhead
+        solved.cost_per_second_without_fixed_cost
     );
     assert_eq!(candidates(&solved), vec![0, 1, 2, 2]);
 }
@@ -2165,7 +2165,7 @@ fn a_plan_s_cost_is_summed_in_one_order() {
         let (solved, _) = solve(&physical, &every_10s(12), &weights, &[], &retention);
         let solved = solved.unwrap();
         assert_eq!(solved.retention_ms.len(), 12, "instance: twelve stores");
-        solved.cost_per_second_without_request_overhead.to_bits()
+        solved.cost_per_second_without_fixed_cost.to_bits()
     };
     let first = cost_bits();
     for _ in 0..32 {

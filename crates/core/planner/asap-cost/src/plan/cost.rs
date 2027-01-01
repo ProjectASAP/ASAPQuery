@@ -16,7 +16,9 @@ use crate::node::usage::{cost_source, reads_one_batch_of};
 use crate::plan::execution_demand::{
     computations, consumers, evaluation_rate, query_starts, refreshed_once_window_ms, Consumer,
 };
-use crate::plan::kept_results::{answers_kept, computed_range, held_by_bounded_cache};
+use crate::plan::kept_results::{
+    answer_cache_cost_per_second, computed_range, held_by_bounded_cache,
+};
 use crate::plan::resident_windows::{
     reader_window_reads_per_second, view_resident_windows, ChainReader, ReadTimes, WindowRead,
     WindowReadsPerSecond,
@@ -596,45 +598,21 @@ pub fn plan_cost(
             }
         }
     }
-    // Each query's answer per evaluation time, as far back as the plan's
-    // evaluations read (its longest retention) plus a margin, charged to its
-    // root; past the cache's bound, each query's share dropped.
-    if let Some(answers) = settings.data_plane_execution.answer_cache {
-        let longest_retention_ms = dag
-            .nodes
-            .iter()
-            .filter_map(|node| node.retention_ms)
-            .max()
-            .unwrap_or(0);
-        let kept = answers_kept(
-            longest_retention_ms,
-            answers,
-            dag.roots.iter().zip(entries).map(|(root, entry)| {
-                (output[root].bytes as f64, entry.evaluation_grid().period_ms)
-            }),
-        );
-        for (&root, entry) in dag.roots.iter().zip(entries) {
-            let bytes = kept.bytes_of(
-                output[&root].bytes as f64,
-                entry.evaluation_grid().period_ms,
-            );
-            let bytes = if kept.total_bytes > 0.0 {
-                bytes * kept.held_bytes / kept.total_bytes
-            } else {
-                0.0
-            };
-            let node_cost = per_node.get_mut(&root).expect("every node is measured");
+    // The answer cache, full ([`answer_cache_cost_per_second`]): an equal
+    // share charged to each query's root.
+    if let Some(answers) = answer_cache {
+        let share = 1.0 / dag.roots.len() as f64;
+        let bytes = answers.max_bytes as f64 * share;
+        for root in &dag.roots {
+            let node_cost = per_node.get_mut(root).expect("every node is measured");
             node_cost.memory_and_disk.average_memory_bytes += bytes;
             node_cost.memory_and_disk.peak_memory_bytes = node_cost
                 .memory_and_disk
                 .peak_memory_bytes
                 .saturating_add(bytes as u64);
-            node_cost.detail += &format!(
-                "; keeps {bytes:.0} bytes of answers ({} ms)",
-                kept.horizon_ms
-            );
-            if let (Some(cost), Some(unit_cost)) = (&mut node_cost.cost_per_second, unit_costs) {
-                *cost += unit_cost.cost_per_memory_byte_second * bytes;
+            node_cost.detail += &format!("; {bytes:.0} bytes of the answer cache");
+            if let Some(cost) = &mut node_cost.cost_per_second {
+                *cost += answer_cache_cost_per_second(settings) * share;
             }
         }
     }

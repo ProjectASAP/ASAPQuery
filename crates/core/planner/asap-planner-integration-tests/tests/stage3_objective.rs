@@ -1154,27 +1154,25 @@ fn the_objective_is_the_plan_cost_with_a_window_cache() {
 }
 
 /// The default cost inputs with the data plane's window cache (idle 60 s),
-/// its query-time results kept 60 s and its answers kept 60 s beyond the
-/// plan's longest retention, each cache bounded by `max_bytes`.
-fn with_result_caches(max_bytes: Option<u64>) -> CostInputs {
+/// its query-time results kept 60 s, at most `max_results_bytes` of them,
+/// and 64 KiB of answers.
+fn with_result_caches(max_results_bytes: Option<u64>) -> CostInputs {
     let mut settings = with_window_cache();
     settings.data_plane_execution.kept_query_time_results = Some(KeptQueryTimeResults {
         retention_ms: 60_000,
-        max_bytes,
+        max_bytes: max_results_bytes,
     });
     settings.data_plane_execution.answer_cache = Some(AnswerCache {
-        retention_margin_ms: 60_000,
-        max_bytes,
+        max_bytes: 64 * 1024,
     });
     settings
 }
 
-/// With the result and answer caches, unbounded and bounded at 64 KiB
-/// (below what they keep): the MILP charges each `OneEvaluation`
-/// execution's kept results, each query's answers over the plan's longest
-/// retention ($H$, $w_{q,e}$), each bound as the least of the pool and the
-/// bound ($t$, $b$), and a range request's new steps only, as `plan_cost`
-/// does. Workloads: two windowed quantiles sharing a query-time scan (raw
+/// With the result cache unbounded and bounded at 64 KiB (below what it
+/// keeps), and the answer cache: the MILP charges each `OneEvaluation`
+/// execution's kept results, their bound as the least of the pool and the
+/// bound ($t$, $b$), the answer cache's whole bound, and a range request's
+/// new steps only, as `plan_cost` does. Workloads: two windowed quantiles sharing a query-time scan (raw
 /// data retained), a 1 h range at 15 s steps every 15 s, and a 1 h range of
 /// `rate(..[5m] offset 1h)` every 60 s. Under the bound the shared-scan
 /// plan costs less than without it.
@@ -1201,7 +1199,7 @@ fn the_objective_is_the_plan_cost_with_result_and_answer_caches() {
     ] {
         for max_bytes in [None, Some(64 * 1024)] {
             assert_equal(
-                &format!("{name}, caches bounded at {max_bytes:?}"),
+                &format!("{name}, result cache bounded at {max_bytes:?}"),
                 objective_and_plan_cost(
                     workload,
                     &with_result_caches(max_bytes),
@@ -1304,7 +1302,7 @@ fn the_objective_is_the_plan_cost_on_shared_readers_and_anchored_results_with_ca
     ] {
         for max_bytes in [None, Some(64 * 1024)] {
             assert_equal(
-                &format!("{name}, caches bounded at {max_bytes:?}"),
+                &format!("{name}, result cache bounded at {max_bytes:?}"),
                 objective_and_plan_cost(
                     workload,
                     &with_result_caches(max_bytes),

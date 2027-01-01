@@ -249,11 +249,10 @@ the whole 2 h of windows (section 1).
   evaluation time a result is kept, `max_bytes` optional. A query-time
   `OneEvaluation` node's output is kept for every evaluation time on its
   grid within the retention.
-- **Answer cache** (`DataPlaneExecution::answer_cache`): answers are kept
-  as far back as the plan's evaluations read (its longest retention) plus
-  `retention_margin_ms`; `max_bytes` optional. Each query keeps an answer
-  per evaluation time on its grid within that horizon, and a range request
-  computes only the steps the request before it did not.
+- **Answer cache** (`DataPlaneExecution::answer_cache`): each query's
+  answer per evaluation time is kept, at most `max_bytes` of them, and a
+  range request computes only the steps the request before it did not. An
+  answer's age never drops it: a range reads steps as old as its span.
 
 ### Algorithm
 
@@ -261,11 +260,11 @@ the whole 2 h of windows (section 1).
   `period`, `kept / period + 1` of them on average (`kept_per_grid`). A
   query-time `OneEvaluation` node keeps that many of its output, at its
   readers' grid, in its own memory and cost (the node's cost function,
-  `NodeResourceUsageAndCost::kept_result_bytes`); a query keeps that many
-  answers, each its root's output, over the plan's longest retention plus
-  the margin, at its evaluation grid. A pool past its `max_bytes` holds
-  `max_bytes` (`held_by_bounded_cache`), each node's or query's share
-  dropped. Memory, average and peak; under cost model 1, at the memory
+  `NodeResourceUsageAndCost::kept_result_bytes`). A pool past its
+  `max_bytes` holds `max_bytes` (`held_by_bounded_cache`), each node's
+  share dropped. The answer cache fills up to its `max_bytes` under every
+  plan, so it is charged full and does not change which plan is cheapest.
+  Memory, average and peak; under cost model 1, at the memory
   unit cost.
 - Steps computed: a range request at `t` evaluates its steps back from
   its end, `t − j · step` (the request is `[t − span, t]` at `step`, as a
@@ -289,21 +288,17 @@ the whole 2 h of windows (section 1).
   function at its context's grid. Under a bound $B$ the pool holds
   $\min(S, B)$ of $S = \sum_e k_e x_e$: a variable $t \ge S - M b$, $t \ge
   B b$ ($b$ binary, $M$ the largest $S$ less $B$) is charged in place of $S$;
-- each query output's answers are on the execution answering it
-  ($z_{q,e}$): $a_e ((H + m)/p_q + 1)$ bytes, $a_e$ its output bytes, $p_q$
-  the query's period, $m$ the margin and $H$ the plan's longest retention,
-  a variable with $H \ge h_v$ for every $h_v$. $H z_{q,e}$ is $w_{q,e} \ge H
-  - \bar H (1 - z_{q,e})$, $w \ge 0$, $\bar H$ the largest retention any
-  read needs. Under a bound, $\min$ as above;
+- the answer cache's bound is the same under every plan, so it is no
+  variable: `select_plan` adds its cost to the optimum, as it adds the
+  request overhead;
 - the queries' rates and steps are on `computed_range`; their contexts,
   grids and retention needs are the queries' own.
 
-Each of $t$, $w$ and $H$ costs more the larger it is, so at the optimum
-$t$ is the pool's $\min$, $w_{q,e} = H z_{q,e}$ and $H$ the longest selected
-retention: the optimum is `plan_cost` of the selected plan. In debug
+$t$ costs more the larger it is, so at the optimum it is the pool's
+$\min$: the optimum is `plan_cost` of the selected plan. In debug
 builds `select_plan` checks it after each solve, against `plan_cost` of
 the plan it built: under cost model 1, the MILP's optimum plus the
-request overhead against the plan's cost per second, within 1e-6; under
+request overhead and the answer cache against the plan's cost per second, within 1e-6; under
 cost model 3, the MILP's mean query latency against the plan's latencies
 weighted by each query's evaluations per second, within 1e-6 (of 1 ms at
 least), as `lowest_mean_latency_exactness` checks on every snapshot
@@ -364,37 +359,39 @@ pub struct KeptQueryTimeResults {
 }
 
 pub struct AnswerCache {
-    pub retention_margin_ms: u64,
-    pub max_bytes: Option<u64>,
+    pub max_bytes: u64,
 }
 ```
 
 `crates/core/planner/asap-cost/src/plan/kept_results.rs`: `kept_per_grid` (an `f64`),
 `held_by_bounded_cache`, `steps_computed_per_request` (an `f64`),
-`computed_range(entry, answer_cache)`. `asap_types`:
+`computed_range(entry, answer_cache)`,
+`answer_cache_cost_per_second(settings)`. `asap_types`:
 `RangeEvaluation::mean_evaluations_per_request`. `asap_cost`:
 `step_rounds(steps: f64, query_threads) -> f64`; `computations` and
 `context_executions_per_second` take the answer cache.
 `crates/core/planner/asap-cost/src/node/usage/mod.rs`: `NodeResourceUsageAndCost::kept_result_bytes`,
 a query-time `OneEvaluation` node's kept results, in its memory and cost.
-`plan_cost` bounds that pool and adds the answers.
+`plan_cost` bounds that pool and adds the full answer cache.
 
 `crates/core/planner/asap-stage3-plan-selection/src/milp/kept_results.rs`:
-`kept_result_terms` ($t$, $b$, $H$, $w_{q,e}$ and their rows, in both
+`kept_result_terms` ($t$, $b$ and their rows, in both
 MILPs) and `kept_results_quantity` (a selection's, in
 `selection_cost_per_second`), over `ExecutionCosts::{kept_result_bytes_per_execution,
-answer_bytes_per_execution, per_kept_byte}`.
+per_kept_byte}`. The full answer cache is the same under every plan:
+`select_plan` adds its cost to the optimum, and the cluster's memory
+counts its bytes.
 
 ### Tests
 
 | Test | Checks |
 | --- | --- |
 | `kept_results` unit tests (`asap-cost`) | the counts above |
-| `c12_an_answer_cache_keeps_an_answer_per_evaluation_time` (integration) | 37 answers at 60 s of margin over 300 s of retention every 10 s, the bytes of six more for another minute |
+| `c12_an_answer_cache_takes_its_whole_bound` (integration) | an answer cache of 256 MiB adds 256 MiB to the plan's memory |
 | `c13_a_range_request_computes_only_its_new_steps_with_an_answer_cache` (integration) | a 241-step range every 15 s costs a 241st of its query work |
 | `c14_a_range_request_reuses_the_steps_of_the_request_a_whole_number_of_steps_before` (integration) | every 20 s, 4 steps: 60.25 times less query work |
 | `the_objective_is_the_plan_cost_when_a_range_computes_fractional_steps` (integration) | the optimum is `plan_cost` every 20 s, every 10 s (2 steps on a 5 s grid), and below `@ end()` |
 | `a_query_time_node_runs_at_the_steps_a_request_computes` (`asap-cost`) | a node run per evaluation counts the computed steps; one kept across evaluations, once per request |
 | `the_objective_is_the_plan_cost_when_a_query_reaches_a_group_it_reads_another_way` (integration, ignored) | the known gap above, 1,256/s |
 | `the_objective_is_the_plan_cost_on_shared_readers_and_anchored_results_with_caches` (integration) | an instant and a range reading one chain; shared `@ end()` and `@ start()` subtrees |
-| `the_objective_is_the_plan_cost_with_result_and_answer_caches` (integration) | the MILP's optimum is `plan_cost` with the caches, unbounded and bounded below what they keep: a shared query-time scan, a 1 h range every 15 s, an offset 1 h range |
+| `the_objective_is_the_plan_cost_with_result_and_answer_caches` (integration) | the MILP's optimum is `plan_cost` with the caches, the result cache unbounded and bounded below what it keeps: a shared query-time scan, a 1 h range every 15 s, an offset 1 h range |

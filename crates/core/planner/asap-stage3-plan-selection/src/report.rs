@@ -208,11 +208,11 @@ pub struct Selection {
     pub milp_root_lp_mean_latency_ms: Option<f64>,
     /// Under cost model 1, the cost per second of the greedy feasible plan
     /// whose cost bounds the optimum from above (executions dearer than it
-    /// are left out before the MILP), request overhead included; `None`
+    /// are left out before the MILP), the fixed cost every plan pays included; `None`
     /// when no feasible plan was found that way, and under cost model 3.
     pub milp_upper_bound_cost_per_second: Option<f64>,
     /// Under cost model 1 with `report_root_lp_bound`, the LP relaxation's
-    /// cost per second, request overhead included: the formulation's lower
+    /// cost per second, the fixed cost every plan pays included: the formulation's lower
     /// bound on the optimum; `None` otherwise.
     pub milp_lp_bound_cost_per_second: Option<f64>,
     /// Under `lowest_mean_latency`, how far the selected plan may be from

@@ -6,7 +6,7 @@
 //! |---|---|---|
 //! | baseline (section 3) over execution contexts (section 5) | $x_{\kappa,v}$ (with $x^{\mathrm{mat}}_v = x_{\mathrm{Materialized}(v),v}$), $y_{\kappa,u,c,i}$, $z_{q,v}$, $t$, $r_s$ ([`SelectionVariables`]) | (A) [`input_satisfaction_constraints`], (B) [`producer_selection_constraints`], (C)/(D) [`query_coverage_constraints`], (E) [`acyclicity_constraints`], (F) and one consumer per context of a query-time result that is not materialized [`use_constraints`], each source's raw data kept once [`selection_cost_terms`]; (G), (H): $y$ exists only on admissible edges where the producer delivers on the consumer's context |
 //! | retention (section 5) | $h_v$, held as a share of its longest need ([`super::retention::RetentionShare`]) | (R) [`super::retention::retention_constraints`] |
-//! | result and answer caches (`cost-terms-from-calibration.md`, section 2) | $t$, $b$, $H$, $w_{q,e}$ | [`super::kept_results::kept_result_terms`] |
+//! | result cache (`cost-terms-from-calibration.md`, section 2) | $t$, $b$ | [`super::kept_results::kept_result_terms`] |
 //! | resident windows under a window cache (`cost-terms-from-calibration.md`, section 1) | $r_v$, held as a share of the most windows any kept read keeps | (W) [`super::retention::resident_window_terms`] |
 //! | exact-only reads per query | $a_{q,e}$ | (X) [`super::exact_only::exact_only_constraints`] |
 //! | accuracy (`accuracy-models.md`, constraint (K)), per execution | $E_{\kappa,c,m}$, $D_{\kappa,c}$ ([`AccuracyVariables`]); $F_{\kappa,c,i,m}$, $H_{\kappa,c,i}$ | (K) [`accuracy_constraints`], over [`ErrorModel`] |
@@ -35,7 +35,7 @@ use super::dominance::{dominated_by_lifetime_twin, dominated_theta_families};
 use super::equivalent_contexts::{copies_in_equivalent_contexts, SharedVariables};
 use super::exact_only::{exact_only_constraints, exact_only_variables};
 use super::graph::Components;
-use super::kept_results::{kept_result_terms, kept_results_quantity, KeptResultVariables};
+use super::kept_results::{kept_result_terms, kept_results_quantity};
 use super::retention::{
     bounded_retention_without_cost_ms, least_retention_ms, resident_window_terms,
     resident_windows_quantity, retention_constraints, retention_variables, store_read_terms,
@@ -79,8 +79,8 @@ pub(crate) struct SelectionInputs<'a> {
     /// `plan_cost` charges it (`super::kept_results`); `None` without one.
     pub(crate) kept_query_time_results: Option<KeptQueryTimeResults>,
     /// The data plane's answer cache (`DataPlaneExecution::answer_cache`):
-    /// what a query's request computes and the answers it keeps
-    /// (`super::kept_results`); `None` without one.
+    /// a range request computes only its new steps, and the cache's bound
+    /// is memory under every plan; `None` without one.
     pub(crate) answer_cache: Option<AnswerCache>,
     /// Whether θ-families another does as well as are left out
     /// (`LatencySelectionChecks::theta_dominance`): on, the selection among
@@ -728,9 +728,10 @@ pub(crate) struct SolvedSelection {
     /// allows for the selection.
     pub(crate) retention_ms: BTreeMap<PhysicalCandidateId, u64>,
     /// The optimum, unscaled: the selected plan's cost per second, less
-    /// the request overhead every plan pays.
-    pub(crate) cost_per_second_without_request_overhead: f64,
-    /// The MILP's own optimum, unscaled, less the request overhead, under
+    /// the fixed cost every plan pays (the request overhead and the answer
+    /// cache).
+    pub(crate) cost_per_second_without_fixed_cost: f64,
+    /// The MILP's own optimum, unscaled, less that fixed cost, under
     /// cost model 1: in debug builds `crate::select_plan` checks it against
     /// `asap_cost::plan_cost` of the selected plan. `None` under cost model
     /// 3, whose objective is latency.
@@ -740,7 +741,7 @@ pub(crate) struct SolvedSelection {
     /// upper bound on the optimum; `None` without a feasible plan found
     /// that way, and under cost model 3.
     pub(crate) upper_bound_per_second: Option<f64>,
-    /// The LP relaxation's optimum, less the request overhead, under cost
+    /// The LP relaxation's optimum, less that fixed cost, under cost
     /// model 1 when asked for: a lower bound on the optimum; `None`
     /// otherwise.
     pub(crate) lp_bound_per_second: Option<f64>,
@@ -773,7 +774,7 @@ impl SolvedSelection {
         answering: Vec<(QueryId, usize)>,
     ) -> Self {
         let selectable = inputs.selectable;
-        let (cost_per_second_without_request_overhead, mut retention_ms) =
+        let (cost_per_second_without_fixed_cost, mut retention_ms) =
             selection_cost_per_second(inputs, &executions, &edges, &answering);
         let without_cost = bounded_retention_without_cost_ms(
             inputs,
@@ -800,7 +801,7 @@ impl SolvedSelection {
             edge_positions: edges,
             answering_positions: answering,
             retention_ms,
-            cost_per_second_without_request_overhead,
+            cost_per_second_without_fixed_cost,
             milp_optimum_per_second: None,
             upper_bound_per_second: None,
             lp_bound_per_second: None,
@@ -990,15 +991,11 @@ pub(crate) fn solve_selection_for(
         &mut problem,
         &mut resident_rows,
     );
-    // The data plane's result and answer caches.
+    // The data plane's result cache.
     let kept_terms = kept_result_terms(
         inputs,
         costs,
-        &KeptResultVariables {
-            x: &variables.x,
-            z: &variables.z,
-            h: &variables.h,
-        },
+        &variables.x,
         &kept,
         &mut problem,
         &mut resident_rows,
@@ -1241,8 +1238,8 @@ fn dearer_than_known(least: f64, known: f64) -> bool {
     least > known + 1e-6 * known.abs().max(1e-9)
 }
 
-/// The cost per second of a selection, less the request overhead every
-/// plan pays: its executions (`selected`, by position in
+/// The cost per second of a selection, less the fixed cost every plan
+/// pays: its executions (`selected`, by position in
 /// `SelectableExecutions::executions`) and edges (`edges`, by position in
 /// `SelectableExecutions::edges`), the retention they and the query
 /// outputs `answering` (by execution position) need
@@ -1294,7 +1291,7 @@ pub(crate) fn selection_cost_per_second(
             .values()
             .sum::<f64>()
         + resident_windows_quantity(costs, inputs.selectable, edges, answering)
-        + kept_results_quantity(inputs, costs, selected, answering, &retention_ms);
+        + kept_results_quantity(inputs, costs, selected);
     (cost, retention_ms)
 }
 

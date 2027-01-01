@@ -39,7 +39,7 @@ use asap_types::workload::{DataWorkload, GroupLatencyBound};
 
 use super::super::accuracy::AccuracyRules;
 use super::super::dominance::{dominated_in_every_quantity, dominated_theta_families};
-use super::super::kept_results::{kept_result_terms, KeptResultVariables};
+use super::super::kept_results::kept_result_terms;
 use super::super::retention::{resident_window_terms, store_read_terms};
 use super::{
     answering_executions, column_of, objective_scale, selected_executions_and_edges,
@@ -611,7 +611,7 @@ pub(crate) fn solve_cluster_selection(
         .sum::<f64>()
         / weights.max(f64::MIN_POSITIVE);
     let solved = SolvedSelection {
-        cost_per_second_without_request_overhead: 0.0,
+        cost_per_second_without_fixed_cost: 0.0,
         variable_count: last.variable_count,
         constraint_count: last.constraint_count,
         construction_ms: (started.elapsed().as_millis() as u64).saturating_sub(solve_ms),

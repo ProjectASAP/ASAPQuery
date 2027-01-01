@@ -114,7 +114,7 @@ pub(crate) fn dearer_than(inputs: &SelectionInputs<'_>, bound: f64) -> Vec<bool>
         .collect()
 }
 
-/// The cost per second (less the request overhead every plan pays) of a
+/// The cost per second (less the fixed cost every plan pays) of a
 /// feasible plan ([`selection_cost_per_second`]): each query output reads
 /// the cheapest tree of executions below it, each execution's input from
 /// the producer whose tree is cheapest ($\rho_\kappa c_{\kappa,v} + \sum_i

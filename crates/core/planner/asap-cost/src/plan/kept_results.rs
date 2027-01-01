@@ -3,16 +3,16 @@
 //! 2): the outputs of query-time nodes computed once per evaluation time
 //! and shared by the queries at that time, kept for a while after it, and
 //! each query's final answer per evaluation time, kept so a range request
-//! computes only the steps it has not answered before.
+//! computes only the steps it has not answered before. Nothing but its
+//! bound drops an answer, so the answer cache is charged full
+//! ([`answer_cache_cost_per_second`]).
 
-use crate::AnswerCache;
+use crate::{AnswerCache, CostInputs};
 use asap_types::workload::{least_common_multiple, QueryWorkloadEntry, RangeEvaluation};
 
 /// Evaluation times on a grid of `period_ms` within `kept_ms` behind the
 /// newest (both ends included), on average over where the newest falls:
-/// the results kept of one node or query, `kept / period + 1`. Linear in
-/// `kept_ms`, so Stage 3's selection can charge it over a retention it
-/// chooses.
+/// the results kept of one node, `kept / period + 1`.
 pub fn kept_per_grid(kept_ms: u64, period_ms: u64) -> f64 {
     kept_ms as f64 / period_ms.max(1) as f64 + 1.0
 }
@@ -26,51 +26,19 @@ pub fn held_by_bounded_cache(total: f64, max_bytes: Option<u64>) -> f64 {
     }
 }
 
-/// The answers an answer cache keeps ([`answers_kept`]): each query's
-/// answer per evaluation time as far back as the plan's evaluations read
-/// (its longest retention) plus the cache's margin.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AnswersKept {
-    /// How far back answers are kept, in ms: the longest retention plus
-    /// `AnswerCache::retention_margin_ms`.
-    pub horizon_ms: u64,
-    /// The bytes of every query's kept answers.
-    pub total_bytes: f64,
-    /// The bytes the cache holds of them: at most its bound
-    /// ([`held_by_bounded_cache`]).
-    pub held_bytes: f64,
-}
-
-impl AnswersKept {
-    /// The bytes kept of one query whose answer is `answer_bytes`,
-    /// evaluated every `period_ms`, before the cache's bound.
-    pub fn bytes_of(&self, answer_bytes: f64, period_ms: u64) -> f64 {
-        answer_bytes * kept_per_grid(self.horizon_ms, period_ms)
+/// Cost model 1's cost per second of the answer cache's memory: its whole
+/// bound, which it fills up to under every plan, whichever nodes it has.
+/// 0 without an answer cache and under cost models 2 and 3.
+pub fn answer_cache_cost_per_second(settings: &CostInputs) -> f64 {
+    match (
+        settings.cost_model.per_node_unit_costs(),
+        settings.data_plane_execution.answer_cache,
+    ) {
+        (Some(unit_cost), Some(answers)) => {
+            unit_cost.cost_per_memory_byte_second * answers.max_bytes as f64
+        }
+        _ => 0.0,
     }
-}
-
-/// What an answer cache keeps of the queries' answers, each given by its
-/// answer's bytes and its evaluation period in ms, under a plan whose
-/// longest retention is `longest_retention_ms` ([`AnswersKept`]).
-///
-/// Example: a 1 h retention, a 1 min margin, one query every 15 s whose
-/// answer is 1,000 bytes: a 3,660,000 ms horizon, 245,000 bytes kept.
-pub fn answers_kept(
-    longest_retention_ms: u64,
-    answers: AnswerCache,
-    answer_bytes_and_period_ms: impl IntoIterator<Item = (f64, u64)>,
-) -> AnswersKept {
-    let mut kept = AnswersKept {
-        horizon_ms: longest_retention_ms.saturating_add(answers.retention_margin_ms),
-        total_bytes: 0.0,
-        held_bytes: 0.0,
-    };
-    kept.total_bytes = answer_bytes_and_period_ms
-        .into_iter()
-        .map(|(bytes, period_ms)| kept.bytes_of(bytes, period_ms))
-        .sum();
-    kept.held_bytes = held_by_bounded_cache(kept.total_bytes, answers.max_bytes);
-    kept
 }
 
 /// Steps one request of a query every `interval_ms` evaluating `range`
@@ -128,11 +96,11 @@ pub fn computed_range(
 mod tests {
     use super::*;
 
-    /// A query every 15 s whose answers are kept 1 h 1 min behind the newest
+    /// A node every 15 s whose results are kept 1 h 1 min behind the newest
     /// keeps 245 of them; a node every 10 s kept 60 s keeps 7, kept 65 s 7.5
     /// on average.
     #[test]
-    fn kept_results_count_every_evaluation_time_within_the_horizon() {
+    fn kept_results_count_every_evaluation_time_within_the_retention() {
         assert_eq!(kept_per_grid(3_660_000, 15_000), 245.0);
         assert_eq!(kept_per_grid(60_000, 10_000), 7.0);
         assert_eq!(kept_per_grid(65_000, 10_000), 7.5);
@@ -183,10 +151,7 @@ mod tests {
             }))
             .unwrap();
         let entry = workload.query_workload.entries().next().unwrap();
-        let answers = Some(AnswerCache {
-            retention_margin_ms: 60_000,
-            max_bytes: None,
-        });
+        let answers = Some(AnswerCache { max_bytes: 1 << 28 });
         let computed = computed_range(&entry, answers).expect("a range");
         assert_eq!(computed.mean_evaluations_per_request(), 4.0);
         assert_eq!(computed_range(&entry, None), entry.range_evaluation);
