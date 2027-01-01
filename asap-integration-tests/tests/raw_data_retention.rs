@@ -153,5 +153,8 @@ async fn two_metrics_with_different_retentions_are_both_answered() {
         );
     }
     let seconds = most_samples / SERIES;
-    assert!((141..=151).contains(&seconds), "{seconds} s of samples held");
+    assert!(
+        (141..=151).contains(&seconds),
+        "{seconds} s of samples held"
+    );
 }
