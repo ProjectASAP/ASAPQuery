@@ -1343,7 +1343,12 @@ impl Snapshot {
         self.missing_rows
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(|| error.to_string());
+            .get_or_insert_with(|| match error {
+                // Without the error's own prefix: the plan is valid, its
+                // rows are missing, and a client is told this text.
+                Error::Invalid(reason) => reason.clone(),
+                other => other.to_string(),
+            });
     }
 
     /// Fails when samples of `metric` in `(start, end]` may have been sent

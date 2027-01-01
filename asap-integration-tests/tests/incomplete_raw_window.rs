@@ -82,7 +82,7 @@ async fn assert_refused(app: &Router, time_s: i64, reason: &str) {
     let (status, _, body) = ask(app, time_s).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     let error = body["error"].as_str().unwrap();
-    assert!(error.contains(reason), "{error}");
+    assert!(error.starts_with(reason), "{error}");
 }
 
 /// The plan's answer at `time_s`, by job.
@@ -102,9 +102,9 @@ async fn a_query_is_refused_until_a_whole_window_arrived() {
     let (app, _state) = data_plane(None, None, None);
     assert_refused(&app, 120, "no sample was received").await;
     write(&app, METRIC, &every_5s(100, 120)).await;
-    assert_refused(&app, 120, "complete only after 110000").await;
+    assert_refused(&app, 120, "the raw samples are complete only after 110000").await;
     write(&app, METRIC, &every_5s(125, 180)).await;
-    assert_refused(&app, 165, "complete only after 110000").await;
+    assert_refused(&app, 165, "the raw samples are complete only after 110000").await;
 
     let (whole, _whole_state) = data_plane(Some(0), None, None);
     write(&whole, METRIC, &every_5s(5, 180)).await;
@@ -137,7 +137,7 @@ async fn samples_out_of_order_at_the_start_do_not_move_it() {
     )
     .await;
     write(&app, METRIC, &every_5s(105, 180)).await;
-    assert_refused(&app, 165, "complete only after 110000").await;
+    assert_refused(&app, 165, "the raw samples are complete only after 110000").await;
     assert_eq!(answer(&app, 170).await.len(), 2);
 }
 
@@ -164,7 +164,7 @@ async fn a_restart_is_an_incomplete_start_also_with_a_declared_first_sample() {
     let (app, _state) = data_plane(Some(100_000), Some(&dir), None);
     assert_refused(&app, 200, "no sample was received").await;
     write(&app, METRIC, &every_5s(205, 280)).await;
-    assert_refused(&app, 220, "complete only after 215000").await;
+    assert_refused(&app, 220, "the raw samples are complete only after 215000").await;
     assert_eq!(answer(&app, 275).await.len(), 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -176,7 +176,7 @@ async fn a_restart_is_an_incomplete_start_also_with_a_declared_first_sample() {
 async fn a_metric_that_appears_later_is_answered_at_once() {
     let (app, _state) = data_plane(None, None, None);
     write(&app, "other_metric", &every_5s(100, 300)).await;
-    assert_refused(&app, 165, "complete only after 110000").await;
+    assert_refused(&app, 165, "the raw samples are complete only after 110000").await;
     assert_eq!(answer(&app, 300).await, []);
     write(&app, METRIC, &every_5s(305, 320)).await;
     assert_eq!(answer(&app, 320).await.len(), 2);
@@ -196,7 +196,7 @@ async fn a_range_over_the_start_is_refused_and_caches_no_incomplete_step() {
     let (status, _, body) = common::get(&app, &range(120)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(common::metric(&state, "asap_result_cache_entries"), 2.0);
-    assert_refused(&app, 120, "complete only after 110000").await;
+    assert_refused(&app, 120, "the raw samples are complete only after 110000").await;
     let (status, execution, body) = common::get(&app, &range(180)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(execution.as_deref(), Some("plan"));
