@@ -159,7 +159,12 @@ HTTP queries ─► query workers: one query run per worker thread over
   their chunk's series.
 - Raw samples are held per pane, whose width is the gcd of the refresh
   groups' window widths and phases and of 60 s (so eviction frees memory at
-  least every minute). Each Remote Write request's samples of a pane become
+  least every minute). In a plan with no refresh groups, whose queries all
+  read raw samples, the width is a quarter of the shortest time a metric's
+  samples are kept (its retention plus `storage.extra_retention_ms`), from
+  1 s to 60 s: samples kept 11 s are in panes of 2.75 s. It is at least
+  1/240 of the longest such time, so a metric kept for long does not get
+  very many panes. Each Remote Write request's samples of a pane become
   one immutable chunk, shared by `Arc`; once the watermark passes the pane,
   its chunks are compacted into one (a late sample adds a chunk, compacted
   again). Eviction drops whole panes once no window still to be closed and

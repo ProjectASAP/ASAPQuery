@@ -189,6 +189,20 @@ pub(crate) enum IngestionError {
 /// least this often.
 const MAX_PANE_WIDTH_MS: i64 = 60_000;
 
+/// In a plan with no refresh groups, panes are not made narrower than this:
+/// raw samples are rarely less than a second apart, so narrower panes would
+/// hold a sample per series each and free no memory earlier.
+const MIN_RAW_ONLY_PANE_WIDTH_MS: i64 = 1_000;
+
+/// In a plan with no refresh groups, the metric kept shortest spans about
+/// this many panes, so the oldest pane holds at most a quarter more than is
+/// needed.
+const PANES_PER_SHORTEST_RETENTION: i64 = 4;
+
+/// ... and narrowing the panes for it gives the metric kept longest at most
+/// about this many: a read walks every pane of its range.
+const MAX_PANES_PER_LONGEST_RETENTION: i64 = 240;
+
 /// How much longer than the allowed lateness past a window's end the idle
 /// watermark waits before closing it ([`Ingestion::idle_watermark_at`]): for
 /// samples sent before the stream went idle that are still in flight.
@@ -209,6 +223,39 @@ pub(crate) struct ClosedWindow {
 struct CollectorArrival {
     newest_end_ms: i64,
     at: ClockReading,
+}
+
+/// The raw-data pane width of a plan with refresh groups of `windows`
+/// (width and phase), whose queries read raw samples back `retentions_ms`
+/// (one per metric, the retention margin included; `None`: every sample).
+///
+/// With refresh groups: the gcd of every window width and phase (and of
+/// [`MAX_PANE_WIDTH_MS`]), so panes tile every window. It is not narrowed
+/// for the retentions: a shard forgets a pane's sample times once the
+/// watermark passes it ([`crate::sample_times`]), and a pushed group keeps
+/// no raw samples to read them back from, so with panes narrower than its
+/// windows a sample sent twice would count twice.
+///
+/// Without, nothing is tiled, and the width only says how much longer than
+/// needed samples stay: a part of the shortest retention, bounded by the
+/// longest one.
+fn raw_data_pane_width_ms<'a>(
+    windows: &[(i64, i64)],
+    retentions_ms: impl Iterator<Item = &'a Option<i64>> + Clone,
+) -> i64 {
+    if !windows.is_empty() {
+        return windows
+            .iter()
+            .flat_map(|&(width_ms, phase_ms)| [width_ms, phase_ms])
+            .fold(MAX_PANE_WIDTH_MS, gcd);
+    }
+    let kept_ms = retentions_ms.map(|retention| retention.unwrap_or(i64::MAX));
+    let (Some(shortest), Some(longest)) = (kept_ms.clone().min(), kept_ms.max()) else {
+        return MAX_PANE_WIDTH_MS;
+    };
+    (shortest / PANES_PER_SHORTEST_RETENTION)
+        .max(longest / MAX_PANES_PER_LONGEST_RETENTION)
+        .clamp(MIN_RAW_ONLY_PANE_WIDTH_MS, MAX_PANE_WIDTH_MS)
 }
 
 /// One refresh group, compiled once: what its ingestion runs execute.
@@ -286,8 +333,7 @@ pub(crate) struct Ingestion {
     groups: Vec<RefreshGroup>,
     /// Every metric a `Scan` reads; samples of others are not stored.
     scanned_metrics: Arc<BTreeSet<String>>,
-    /// Raw-data pane width: the gcd of every group's window width and
-    /// phase (and of `MAX_PANE_WIDTH_MS`), so panes tile every window.
+    /// Raw-data pane width ([`raw_data_pane_width_ms`]).
     pane_width_ms: i64,
     /// For each metric whose raw data the plan's queries read back (the
     /// Planner's `raw_data_retention()`), how far back its samples are kept,
@@ -547,10 +593,6 @@ impl Ingestion {
                 collector_start: None,
             });
         }
-        let pane_width_ms = clocks
-            .iter()
-            .flat_map(|g| [g.width_ms, g.phase_ms])
-            .fold(MAX_PANE_WIDTH_MS, gcd);
         let scanned_metrics = match &options.raw_metrics {
             RawMetrics::AllScanned => asap_storage_engine::scanned_metrics(&dag.nodes),
             RawMetrics::Listed(listed) => {
@@ -565,7 +607,7 @@ impl Ingestion {
             }
         };
         let margin_ms = millis(options.view_retention_margin_ms);
-        let raw_data_retention_ms = dag
+        let raw_data_retention_ms: HashMap<String, Option<i64>> = dag
             .raw_data_retention()
             .map_err(|e| IngestionError::Unsupported(e.to_string()))?
             .iter()
@@ -578,6 +620,8 @@ impl Ingestion {
                 (metric.to_string(), lookback_ms)
             })
             .collect();
+        let windows: Vec<(i64, i64)> = clocks.iter().map(|g| (g.width_ms, g.phase_ms)).collect();
+        let pane_width_ms = raw_data_pane_width_ms(&windows, raw_data_retention_ms.values());
         let mut ingestion = Self {
             groups: clocks,
             scanned_metrics: Arc::new(scanned_metrics),
@@ -2387,5 +2431,35 @@ mod tests {
             ingestion.raw_data_retention_ms,
             HashMap::from([("data".to_string(), None)])
         );
+    }
+
+    /// Without refresh groups, panes are a quarter of the shortest
+    /// retention, within 1 s and 60 s, and not so narrow that the longest
+    /// retention spans more than 240 of them; keeping every sample leaves
+    /// them at 60 s.
+    #[test]
+    fn panes_follow_the_retentions_without_refresh_groups() {
+        let width = |retentions: &[Option<i64>]| raw_data_pane_width_ms(&[], retentions.iter());
+        const HOUR: i64 = 3_600_000;
+        assert_eq!(width(&[]), 60_000);
+        assert_eq!(width(&[Some(11_000)]), 2_750);
+        assert_eq!(width(&[Some(1_000)]), 1_000);
+        assert_eq!(width(&[Some(61_000)]), 15_250);
+        assert_eq!(width(&[Some(HOUR)]), 60_000);
+        assert_eq!(width(&[Some(11_000), Some(310_000)]), 2_750);
+        assert_eq!(width(&[Some(11_000), Some(HOUR)]), 15_000);
+        assert_eq!(width(&[Some(11_000), Some(24 * HOUR)]), 60_000);
+        assert_eq!(width(&[Some(11_000), None]), 60_000);
+    }
+
+    /// With refresh groups, panes stay the gcd of the window widths and
+    /// phases and of 60 s, whatever the raw-data retentions.
+    #[test]
+    fn panes_tile_the_windows_of_refresh_groups() {
+        let short = [Some(11_000)];
+        let width = |windows: &[(i64, i64)]| raw_data_pane_width_ms(windows, short.iter());
+        assert_eq!(width(&[(300_000, 0)]), 60_000);
+        assert_eq!(width(&[(10_000, 0), (15_000, 0)]), 5_000);
+        assert_eq!(width(&[(60_000, 7_000)]), 1_000);
     }
 }
