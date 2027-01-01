@@ -822,8 +822,92 @@
     },
     {
       "type": "timeseries",
+      "title": "Query latency, p95",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.95, sum by (system, le) (rate(comparison_latency_seconds_bucket[5m])))",
+          "legendFormat": "{{system}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12,
+      "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
       "title": "Query latency, p99",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. Over the few requests of a small workload, p99 is nearly the slowest one.",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Over the few requests of a small workload, this is nearly the slowest one.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -896,12 +980,334 @@
           "sort": "desc"
         }
       },
-      "id": 12,
+      "id": 13,
       "gridPos": {
-        "x": 8,
+        "x": 16,
         "y": 30,
         "w": 8,
         "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Latency by query",
+      "description": "Over the last 5 minutes, and the requests that both systems answered.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "max by (query, text) (comparison_query_info)",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.50, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.50, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.95, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.95, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.99, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.99, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "query",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Time 1": true,
+              "Time 2": true,
+              "Time 3": true,
+              "Time 4": true,
+              "Time 5": true,
+              "Time 6": true,
+              "Time 7": true,
+              "Value #A": true,
+              "Info": true
+            },
+            "renameByName": {
+              "Value #A": "Info",
+              "Value #B": "AsapDB p50",
+              "Value #C": "Compared p50",
+              "Value #D": "AsapDB p95",
+              "Value #E": "Compared p95",
+              "Value #F": "AsapDB p99",
+              "Value #G": "Compared p99",
+              "query": "Query",
+              "text": "Text"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AsapDB p50"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p50"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AsapDB p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AsapDB p99"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p99"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p50"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "$compared p50"
+              },
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p95"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "$compared p95"
+              },
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p99"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "$compared p99"
+              },
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Query"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AsapDB p50"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AsapDB p95"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AsapDB p99"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Text"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              },
+              {
+                "id": "custom.inspect",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 24,
+        "h": 7
       }
     },
     {
@@ -978,18 +1384,18 @@
           "mode": "multi"
         }
       },
-      "id": 13,
+      "id": 15,
       "gridPos": {
-        "x": 16,
-        "y": 30,
+        "x": 0,
+        "y": 45,
         "w": 8,
         "h": 8
       }
     },
     {
       "type": "table",
-      "title": "By query",
-      "description": "Latencies over the last 5 minutes. 'By the plan' is the share of the requests that AsapDB answered from its plan. The error is of the latest answer. 'Skipped' counts the times not asked for, because the queries before took too long.",
+      "title": "Answers by query",
+      "description": "'By the plan' is the share of the requests of the last 5 minutes that AsapDB answered from its plan. The error is of the latest answer. 'Skipped' counts the times not asked for in the last 5 minutes, because the queries before took too long.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1011,7 +1417,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "histogram_quantile(0.5, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
+          "expr": "sum by (query) (increase(comparison_requests_total{system=\"AsapDB\", outcome=\"answered\"}[5m])) / sum by (query) (increase(comparison_requests_total{system=\"AsapDB\"}[5m]))",
           "format": "table",
           "instant": true
         },
@@ -1021,52 +1427,12 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "histogram_quantile(0.5, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.99, sum by (query, le) (rate(comparison_latency_seconds_bucket{system=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "E",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "histogram_quantile(0.99, sum by (query, le) (rate(comparison_latency_seconds_bucket{system!=\"AsapDB\"}[5m])))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "F",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (query) (increase(comparison_requests_total{system=\"AsapDB\", outcome=\"answered\"}[5m])) / sum by (query) (increase(comparison_requests_total{system=\"AsapDB\"}[5m]))",
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "G",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
           "expr": "max by (query) (comparison_relative_error{over=\"max\"})",
           "format": "table",
           "instant": true
         },
         {
-          "refId": "H",
+          "refId": "D",
           "datasource": {
             "type": "prometheus",
             "uid": "monitoring"
@@ -1093,22 +1459,14 @@
               "Time 2": true,
               "Time 3": true,
               "Time 4": true,
-              "Time 5": true,
-              "Time 6": true,
-              "Time 7": true,
-              "Time 8": true,
               "Value #A": true,
               "Info": true
             },
             "renameByName": {
               "Value #A": "Info",
-              "Value #B": "AsapDB p50",
-              "Value #C": "Compared p50",
-              "Value #D": "AsapDB p99",
-              "Value #E": "Compared p99",
-              "Value #F": "By the plan",
-              "Value #G": "Error",
-              "Value #H": "Skipped",
+              "Value #B": "By the plan",
+              "Value #C": "Error",
+              "Value #D": "Skipped",
               "query": "Query",
               "text": "Text"
             }
@@ -1122,54 +1480,6 @@
           }
         },
         "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p50"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p50"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p99"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p99"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
           {
             "matcher": {
               "id": "byName",
@@ -1209,68 +1519,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Compared p50"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "$compared p50"
-              },
-              {
-                "id": "custom.width",
-                "value": 160
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compared p99"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "$compared p99"
-              },
-              {
-                "id": "custom.width",
-                "value": 160
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
               "options": "Query"
             },
             "properties": [
               {
                 "id": "custom.width",
                 "value": 60
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p50"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 105
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "AsapDB p99"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 105
               }
             ]
           },
@@ -1332,12 +1586,12 @@
         "showHeader": true,
         "cellHeight": "sm"
       },
-      "id": 14,
+      "id": 16,
       "gridPos": {
-        "x": 0,
-        "y": 38,
-        "w": 24,
-        "h": 7
+        "x": 8,
+        "y": 45,
+        "w": 16,
+        "h": 8
       }
     },
     {
@@ -1345,10 +1599,10 @@
       "title": "Accuracy",
       "collapsed": false,
       "panels": [],
-      "id": 15,
+      "id": 17,
       "gridPos": {
         "x": 0,
-        "y": 45,
+        "y": 53,
         "w": 24,
         "h": 1
       }
@@ -1398,10 +1652,10 @@
           "sort": "desc"
         }
       },
-      "id": 16,
+      "id": 18,
       "gridPos": {
         "x": 0,
-        "y": 46,
+        "y": 54,
         "w": 12,
         "h": 8
       }
@@ -1460,10 +1714,10 @@
           "sort": "desc"
         }
       },
-      "id": 17,
+      "id": 19,
       "gridPos": {
         "x": 12,
-        "y": 46,
+        "y": 54,
         "w": 12,
         "h": 8
       }
@@ -1575,10 +1829,10 @@
         "showHeader": true,
         "cellHeight": "sm"
       },
-      "id": 18,
+      "id": 20,
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 62,
         "w": 24,
         "h": 9
       }
