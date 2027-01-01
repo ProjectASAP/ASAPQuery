@@ -17,7 +17,7 @@ sample data ──> Prometheus <──┘
 ## Prerequisites
 
 - Docker with Docker Compose
-- 4 CPU cores and 30 GB of free disk space
+- 4 CPU cores and 30 GB of free disk space, enough to run the demo for about one hour
 - Available ports: 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus)
 
 ## Start the demo
@@ -104,8 +104,8 @@ Stop all containers and delete the demo's data:
 docker compose -p asapdb-demo down -v
 ```
 
-Stop the demo when you no longer need it. Prometheus writes about 20 GB per hour to
-disk.
+Stop the demo within about an hour, or provide more disk space. Prometheus writes about
+20 GB per hour to disk.
 
 ## Next steps
 
