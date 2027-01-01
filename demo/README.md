@@ -20,8 +20,8 @@ docker compose -f demo/standalone.yml up -d --build   # standalone mode
 docker compose -f demo/drop-in.yml up -d --build      # drop-in mode
 ```
 
-The first start builds AsapDB and can take more than 10 minutes. Subsequent starts take
-less than a minute.
+The first start builds AsapDB, which takes about 10 minutes on a host with 56 CPUs.
+Subsequent starts take less than a minute.
 
 When the command returns, open <http://localhost:3000>. To stop the demo and delete its
 data:
