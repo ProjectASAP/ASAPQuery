@@ -64,8 +64,7 @@ gives one as soon as it has two samples.
   send old samples again; see [Related cases](#related-cases).
 - When an existing database can give the right answer, the user gets that answer.
 - At the first start of AsapDB alone, a query over raw samples gets its first answer as
-  early as in Prometheus. The limit is a range query that reaches far
-  back; see [Open questions](#open-questions).
+  early as in Prometheus. The limit is a range query that reaches far back; see [Open questions](#open-questions).
 
 Not a goal: keeping raw samples on disk. See [Alternatives](#alternatives).
 
@@ -105,7 +104,8 @@ AsapDB restarted if an earlier server used its data directory. Two files that th
 already writes there show it, so no new file is needed:
 
 - **`views/started`** exists after any start that opened the views on disk, also when the
-  plan has no views.
+  plan has no views. Any other file in `views/` counts too, because only an earlier
+  server puts files there.
 - **`plan-inputs.json`** exists after any start that planned a workload. AsapDB must look
   for it before it plans, because planning writes it.
 
@@ -125,8 +125,8 @@ differently than a user may expect:
 first sample on. The samples are then complete from the start, so the plan answers at
 once, also in front of an existing database.
 
-After a restart that AsapDB recognizes, the setting has no effect, because samples were
-lost. Today that holds only when views are kept on disk. When AsapDB cannot recognize the
+After a restart that AsapDB recognizes, the setting no longer makes the samples count as
+complete, because samples were lost. Today that holds only when views are kept on disk. When AsapDB cannot recognize the
 restart, the user must remove the setting before it.
 
 ### First answers may stay in the result cache
@@ -149,6 +149,9 @@ was asked every 10 s for 140 s. Every point and every value was the same.
   looks like a first start, and the first values can be too low without a message. The
   deployment guide must say that the data directory needs a volume. The Compose file in
   `deployment/` has one.
+- **A file is loaded a second time into the same data directory.** The second start is a
+  restart, so queries over the beginning of the file are refused. AsapDB cannot know that
+  the file holds all the data. To load the file again, use a new data directory.
 - **A query reads a view.** AsapDB does not store the period in which it started. The
   query is refused or forwarded until the first whole period has ended and the allowed
   lateness has passed. Two queries of one workload can therefore give their first answers
@@ -194,5 +197,4 @@ was asked every 10 s for 140 s. Every point and every value was the same.
 
 ## Implementation
 
-[#1321](https://github.com/ProjectASAP/AsapDB/pull/1321) will implement this RFC. It was
-written before the RFC and treats every start as a restart, so it has to change.
+[#1321](https://github.com/ProjectASAP/AsapDB/pull/1321) implements this RFC.
