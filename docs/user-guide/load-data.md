@@ -96,7 +96,7 @@ file's newest sample. This needs the file to be the only data source.
 
 When the file holds your data from its very first sample on, set
 `ingest.first_sample_timestamp_ms` to the time of that sample, so that queries
-over the beginning of the file are answered too
+over the beginning of the file are answered too. This works at the first start only
 ([The first window](operate/configuration.md#the-first-window)).
 
 ## What happens to each sample
@@ -115,8 +115,8 @@ over the beginning of the file are answered too
 - The first window of each view may have started before the server did, so it is
   not computed, unless `ingest.first_sample_timestamp_ms` says when the first sample of
   the data was taken ([The first window](operate/configuration.md#the-first-window)).
-  The plan does not answer a query that reads raw samples from before the
-  server received all of them either.
+  After a restart, or with an existing database, the plan does not answer a
+  query that reads raw samples from before the server received all of them either.
 - Stale markers are kept.
 
 ### Sign checks

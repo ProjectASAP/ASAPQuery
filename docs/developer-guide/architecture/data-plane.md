@@ -377,13 +377,18 @@ description of every route is in the
 - **First window.** The first window each refresh group sees may have
   started before the server did, so it is skipped, unless
   `ingest.first_sample_timestamp_ms` says where the producers' stream starts.
-  A query-time `Scan` needs complete samples too: a sample arrives at most the
+  A query-time `Scan` needs complete samples too when earlier ones were lost
+  (a restart) or may be in the existing database: a sample arrives at most the
   allowed lateness after it was taken, so the raw samples are complete from
   the first received sample's time (of any metric) plus that lateness. (The
   first view window does not add the lateness.) A read
   that starts earlier fails, as one of a missing view window does, and the
-  query is forwarded or refused. After a restart with persisted views the
-  setting no longer holds for raw samples, which are not persisted.
+  query is forwarded or refused. On a first start without an existing
+  database it reads the samples received so far, as Prometheus does. A start
+  is a restart when the data directory already held `views/started` (written
+  when the views are opened on disk) or `plan-inputs.json` (written when a
+  workload is planned, so it is looked for before that). After a restart the
+  setting has no effect: raw samples are not persisted.
 - **Back-pressure.** When more than `ingest.max_queued_samples_per_thread` (default
   2,000,000) samples wait for one ingest shard, Remote Write and OTLP get
   503 (`IngestError::Busy`), which senders retry; a stopped engine gives
