@@ -35,7 +35,7 @@ server and longer on a laptop. Subsequent runs start in less than a minute.
 
 When the command completes, open <http://localhost:3000>. No login is required.
 
-The sample data simulates 100,000 sensors, each reporting one reading per second. Every
+The sample data simulates 300,000 sensors, each reporting one reading per second. Every
 second, both systems receive four queries that compute the 99th, 95th, 90th and 50th
 percentile of the readings in each region. For example:
 
@@ -47,13 +47,14 @@ The dashboard includes these panels:
 
 | Panel | What it shows |
 |---|---|
-| **Query results** | The results of both systems for the selected query. They should be nearly identical. |
+| **Query results** | The current results of both systems for the selected query. They should be nearly identical. |
 | **Latency** | The time to complete a query. Prometheus' latency increases for about 6 minutes after startup before it stabilizes. |
 | **Queries not finished within the refresh interval** | The share of queries whose result arrived too late for a dashboard that refreshes every second. |
 | **CPU cores** | The CPU usage of each system for the same workload. |
 | **Accuracy** | How close AsapDB's results are to those of Prometheus. This workload allows an error of up to 1%. |
 
-The following results were measured on a server with 56 hardware threads:
+The following results were measured with 100,000 sensors on a server with 56 hardware
+threads:
 
 | | AsapDB | Prometheus |
 |---|---|---|
@@ -103,7 +104,7 @@ Stop all containers and delete the demo's data:
 docker compose -p asapdb-demo down -v
 ```
 
-Stop the demo when you no longer need it. Prometheus writes more than 6 GB per hour to
+Stop the demo when you no longer need it. Prometheus writes about 18 GB per hour to
 disk, up to about 20 GB.
 
 ## Next steps
