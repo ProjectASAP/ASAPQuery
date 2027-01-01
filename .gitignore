@@ -6,4 +6,3 @@ __pycache__/
 /artifacts/
 # Settings of a deployment, which can hold a password.
 /deployment/.env
-/quickstart/.env
