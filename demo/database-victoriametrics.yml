@@ -1,7 +1,0 @@
-# In drop-in mode, VictoriaMetrics behind AsapDB: the same limits as the two
-# systems, and like them it shows the newest samples.
-services:
-  database:
-    command: [--storageDataPath=/storage, --search.latencyOffset=0s]
-    cpus: "${CPUS:-0}"
-    mem_limit: "${MEMORY:-0}"

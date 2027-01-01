@@ -3,9 +3,8 @@
 #   WORKLOAD=/path/to/workload.json docker compose -f deployment/standalone.yml up -d --build
 #   docker compose -p asapdb down     # with -v, also deletes the data
 #
-# Then send your samples to http://localhost:8088/api/v1/write. To try AsapDB
-# with an example workload and sample data, use quickstart/ instead. drop-in.yml
-# adds a database behind AsapDB.
+# Then send your samples to http://localhost:8088/api/v1/write. drop-in.yml adds a
+# database behind AsapDB.
 #
 # Use --build again after you update the repository. Settings come from the
 # environment (or deployment/.env), the same for every `up`:
@@ -22,9 +21,9 @@
 #   ASAPDB_COMMIT     "$(git describe --always --dirty --exclude '*' --abbrev=40)" when building:
 #                     without it, AsapDB plans the workload again at every start
 #
-# Another Compose file can add to this one with `include`, without editing it, as
-# quickstart/ does. Relative paths in that file start at deployment/ too, the
-# folder of the first file:
+# Another Compose file can add to this one with `include`, without editing it.
+# Relative paths in that file start at deployment/ too, the folder of the first
+# file:
 #
 #   asapdb      command                                      more flags of `asapdb serve`
 #   grafana     /etc/grafana/provisioning/datasources/*.yml  more data sources
@@ -47,7 +46,7 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - type: bind
-        source: ${WORKLOAD:?set it to the absolute path of your workload file, or use quickstart/ for an example}
+        source: ${WORKLOAD:?set it to the absolute path of your workload file}
         target: /workload.json
         read_only: true
         # A wrong path is an error, not a new empty folder.

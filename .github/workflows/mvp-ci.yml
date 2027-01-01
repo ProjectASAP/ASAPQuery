@@ -74,14 +74,9 @@ jobs:
           if docker compose -f deployment/standalone.yml config --quiet; then
             echo "deployment/ must not start without WORKLOAD"; exit 1
           fi
-          docker compose -f quickstart/standalone.yml config --quiet
           WORKLOAD=/workload.json docker compose -f deployment/standalone.yml config --quiet
           for database in prometheus victoriametrics; do
-            export DATABASE=$database
-            docker compose -f quickstart/drop-in.yml config --quiet
-            WORKLOAD=/workload.json docker compose -f deployment/drop-in.yml config --quiet
-            COMPARED_SYSTEM=$database docker compose -f demo/standalone.yml config --quiet
-            COMPARED_SYSTEM=$database docker compose -f demo/drop-in.yml config --quiet
+            DATABASE=$database WORKLOAD=/workload.json docker compose -f deployment/drop-in.yml config --quiet
           done
 
       # Links in every tracked Markdown file (published pages stay inside the

@@ -1,3 +1,0 @@
-# AsapDB's settings in the demo: the compared systems do not wait for late samples either.
-ingest:
-  allowed_lateness_ms: 0

@@ -20,7 +20,7 @@
    workflows) exists.
 5. Every `"wire_version": N` in the docs is INSTALLABLE_PLAN_WIRE_VERSION.
 6. Old product names: no tracked file names the Docker image `asap-backend`
-   (it is `asapdb`), and docs/, deployment/ and quickstart/ never call the product
+   (it is `asapdb`), and docs/ and deployment/ never call the product
    "ASAPQuery-backend" except in a link or reference to that old
    repository (`ProjectASAP/ASAPQuery-backend`, its URL or `#N`).
 
@@ -290,7 +290,7 @@ OLD_PRODUCT_NAME = re.compile(r"(?<!ProjectASAP/)(?<![\w-])ASAPQuery-backend(?![
 OLD_REPOSITORY_LINK = re.compile(
     r"\[[^\]]*\]\([^)]*ProjectASAP/ASAPQuery-backend[^)]*\)"
 )
-OLD_PRODUCT_NAME_FOLDERS = ("docs/", "deployment/", "quickstart/")
+OLD_PRODUCT_NAME_FOLDERS = ("docs/", "deployment/")
 # This check and its tests spell the old names.
 OLD_NAME_CHECKERS = ("scripts/ci/check_docs.py", "scripts/ci/test_check_docs.py")
 
