@@ -2,10 +2,14 @@
 # data. Run from the repository root:
 #
 #   docker compose -f quickstart/standalone.yml up -d
-#   docker compose -p asapdb-quickstart down -v     # also deletes the data
+#   docker compose -p asapdb-quickstart down -v     # stops all of it and deletes the data
 #
-# Open http://localhost:3000 after about two minutes: the example's queries read a
-# full minute of data. For your own data, use deployment/.
+# Open http://localhost:3000 after about two minutes. Before that, the request rate
+# is too low and the other panel shows an error: both read a full minute of data.
+#
+# For your own data, use deployment/, and stop the quickstart first with the command
+# above: both use the same ports and the container name `asapdb`. Use --build again
+# after you update the repository.
 name: asapdb-quickstart
 include:
   - path:

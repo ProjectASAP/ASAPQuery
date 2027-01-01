@@ -1,6 +1,6 @@
 # What the quickstart adds to the deployment: samples for the queries of the
-# workload, sent in real time, and a dashboard with the example's results.
-# The generator is part of ASAPBench and is built from source.
+# workload, sent in real time, default settings for AsapDB, and a dashboard with
+# the example's results. The generator is part of ASAPBench and is built from source.
 services:
   sample-data:
     build:
@@ -11,13 +11,18 @@ services:
     command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write"]
     volumes:
       - type: bind
-        source: ${WORKLOAD:-../quickstart/workload.json}
+        source: ${WORKLOAD}
         target: /workload.json
         read_only: true
         bind: {create_host_path: false}
     depends_on:
       asapdb: {condition: service_healthy}
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+  asapdb:
+    # Default settings, whatever ASAPDB_CONFIG or deployment/asapdb.yaml say: with an
+    # `existing_database` there, the sample data would be written to a real database.
+    volumes: ["/dev/null:/asapdb.yaml:ro"]
 
   grafana:
     environment:

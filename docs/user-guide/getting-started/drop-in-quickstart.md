@@ -64,10 +64,10 @@ instead of VictoriaMetrics.
 
 ## With Docker
 
-Write the same setting in `deployment/asapdb.yaml`, then:
+`ASAPDB_CONFIG` names the same settings file:
 
 ```sh
-WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" \
+WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" ASAPDB_CONFIG="$PWD/asapdb.yaml" \
   docker compose -f deployment/standalone.yml up --build
 ```
 

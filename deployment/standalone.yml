@@ -7,13 +7,14 @@
 # with an example workload and sample data, use quickstart/ instead. drop-in.yml
 # adds a database behind AsapDB.
 #
-# AsapDB's settings are in asapdb.yaml. What Compose needs comes from the
+# Use --build again after you update the repository. Settings come from the
 # environment (or deployment/.env), the same for every `up`:
 #
 #   WORKLOAD          required: absolute path of your workload file, the queries AsapDB
 #                     prepares for; every user must be able to read the file.
 #                     After you edit it: docker restart asapdb
-#   ASAPDB_CONFIG     absolute path of your own copy of asapdb.yaml
+#   ASAPDB_CONFIG     absolute path of your own copy of asapdb.yaml, AsapDB's settings.
+#                     After you edit it: docker restart asapdb
 #   LISTEN_ADDRESS    default 127.0.0.1: only programs on this host can connect. Senders in
 #                     containers or on other machines need 0.0.0.0. AsapDB asks for no
 #                     password: use it only on a network you trust
@@ -25,7 +26,6 @@
 # quickstart/ does. Relative paths in that file start at deployment/ too, the
 # folder of the first file:
 #
-#   network `asapdb`                                         reach asapdb:8088, grafana:3000
 #   asapdb      command                                      more flags of `asapdb serve`
 #   grafana     /etc/grafana/provisioning/datasources/*.yml  more data sources
 #   grafana     /etc/dashboards/*.json                       more dashboards
@@ -114,10 +114,6 @@ configs:
       apiVersion: 1
       providers:
         - {name: asapdb, type: file, options: {path: /etc/dashboards}}
-
-networks:
-  default:
-    name: asapdb
 
 volumes:
   asapdb:
