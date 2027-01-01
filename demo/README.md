@@ -71,7 +71,7 @@ here, because it refuses times between two evaluations
 
 ### What to expect from the default workload
 
-The workload is four quantile queries over 100,000 series, each asked every 1 s.
+The workload is four quantile queries over 300,000 series, each asked every 1 s.
 
 - **AsapDB's plan** is one DDSketch per region, built from raw samples at query time and
   shared by all 4 queries. AsapDB precomputes nothing for it. The four queries
@@ -82,8 +82,8 @@ The workload is four quantile queries over 100,000 series, each asked every 1 s.
 - **A query is not sent again while the last one is still running.** When a system needs
   longer than 1 s for a query, results are missing or late: see "Queries not finished
   within the refresh interval".
-- **Stop the demo when you are done.** Prometheus writes about 6 GB of samples
-  per hour to disk at this size (preliminary value). It deletes old data at about 20 GB,
+- **Stop the demo when you are done.** Prometheus writes about 18 GB of samples
+  per hour to disk at this size (estimate). It deletes old data at about 20 GB,
   and VictoriaMetrics after a day. The demo does not start again by itself after
   a reboot.
 - **Other workloads give other results.**
