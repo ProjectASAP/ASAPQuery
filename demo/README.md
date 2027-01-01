@@ -132,9 +132,7 @@ your hardware and your workload.
 - **Accuracy:** the results of both systems for the same time. A series that AsapDB did
   not return counts as 0 %. The compared system is the reference, but not always exact:
   the `rate()` and `increase()` of VictoriaMetrics differ from those of Prometheus and
-  AsapDB by up to 1 % on the sample data. With VictoriaMetrics, the graph can also
-  drop by several percent for a few seconds: a busy VictoriaMetrics may not return its
-  newest samples yet.
+  AsapDB by up to 1 % on the sample data.
 
 In drop-in mode, AsapDB's CPU, memory and disk include the database behind it.
 VictoriaMetrics uses more memory on a host that has more, unless you set `MEMORY`.
@@ -161,6 +159,8 @@ docker exec asapdb-demo-monitoring-1 wget -qO- http://comparison:9100/metrics | 
 
 - **No waiting for late samples.** By default, AsapDB waits 15 s for them, and
   VictoriaMetrics hides the newest 30 s. Both are 0 here, so that latencies are
-  comparable. All queries ask for the time 5 s ago.
-- **Shorter retention of raw samples in AsapDB,** to use less memory: 10 s longer than
+  comparable.
+- **The comparison asks for the time 7 s ago,** the same for both systems. A busy
+  VictoriaMetrics makes its newest samples visible to queries a few seconds late.
+- **Shorter retention of raw samples in AsapDB,** to use less memory: 12 s longer than
   the queries need, instead of 60 s (`storage.extra_retention_ms`).
