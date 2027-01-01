@@ -33,7 +33,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(asap_thread_cpu_seconds_total[1m]))",
+          "expr": "rate(process_cpu_seconds_total{job=\"asapdb\"}[1m])",
           "legendFormat": "AsapDB",
           "range": true,
           "instant": false

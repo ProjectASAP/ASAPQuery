@@ -569,6 +569,18 @@ pub fn render_metrics(metrics: &Metrics, gauges: &Gauges) -> String {
 
     family(
         &mut out,
+        "process_cpu_seconds_total",
+        "counter",
+        "CPU time of the process, user and system.",
+    );
+    let _ = writeln!(
+        out,
+        "process_cpu_seconds_total {}",
+        crate::process_cpu_seconds()
+    );
+
+    family(
+        &mut out,
         "asap_thread_cpu_seconds_total",
         "counter",
         "CPU time of the live threads, by name (trailing digits removed).",
@@ -638,5 +650,6 @@ mod tests {
         assert!(text.contains("asap_query_raw_read_rows_returned_total 7"));
         assert!(text.contains("asap_ingestion_raw_read_rows_in_time_range_total 9"));
         assert!(text.contains("asap_thread_cpu_seconds_total{thread="));
+        assert!(text.contains("# TYPE process_cpu_seconds_total counter"));
     }
 }
