@@ -106,6 +106,8 @@ selected query to both systems, so you see how long each one takes. The open pag
 little load. All other values come from the comparison program, which also runs when the
 page is closed.
 
+- **While a panel is loading, it shows the previous result.** The two systems can therefore
+  differ for a few seconds. To compare the results, use "Accuracy".
 - **Queries that read precomputed results:** AsapDB refuses times between two evaluations
   ([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)). In standalone mode, its
   panel then shows an error. In drop-in mode, it shows the result and the speed of the
