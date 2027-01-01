@@ -650,6 +650,8 @@ mod tests {
         assert!(text.contains("asap_query_raw_read_rows_returned_total 7"));
         assert!(text.contains("asap_ingestion_raw_read_rows_in_time_range_total 9"));
         assert!(text.contains("asap_thread_cpu_seconds_total{thread="));
-        assert!(text.contains("# TYPE process_cpu_seconds_total counter"));
+        assert!(
+            text.contains("# TYPE process_cpu_seconds_total counter\nprocess_cpu_seconds_total ")
+        );
     }
 }
