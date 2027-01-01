@@ -1,0 +1,59 @@
+{
+  "query_workload": {
+    "language": "promql",
+    "repeating_queries": [
+      {
+        "query": "quantile by (region) (0.99, sensor_reading)",
+        "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.01, "failure_probability": 0.01, "accuracy_metric": "relative"}},
+        "predictability": {"predictable": {"known_at": null}}
+      },
+      {
+        "query": "quantile by (region) (0.95, sensor_reading)",
+        "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.01, "failure_probability": 0.01, "accuracy_metric": "relative"}},
+        "predictability": {"predictable": {"known_at": null}}
+      },
+      {
+        "query": "quantile by (region) (0.90, sensor_reading)",
+        "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.01, "failure_probability": 0.01, "accuracy_metric": "relative"}},
+        "predictability": {"predictable": {"known_at": null}}
+      },
+      {
+        "query": "quantile by (region) (0.50, sensor_reading)",
+        "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+        "requirements": {"accuracy": {"max_error": 0.01, "failure_probability": 0.01, "accuracy_metric": "relative"}},
+        "predictability": {"predictable": {"known_at": null}}
+      }
+    ]
+  },
+  "data_workload": {
+    "arrival": {
+      "ingesting": {
+        "rows_per_second": 27000.0
+      }
+    },
+    "sources": {
+      "sensor_reading": {
+        "series_count": 27000,
+        "sample_interval": 1000,
+        "metric_type": "gauge",
+        "distinct_values_per_label": {
+          "region": 30,
+          "service": 30,
+          "host": 30
+        },
+        "column_signs": {
+          "value": "non_negative"
+        },
+        "column_magnitudes": {
+          "value": {
+            "min_abs": 1.0,
+            "max_abs": 1000.0
+          }
+        }
+      }
+    }
+  }
+}

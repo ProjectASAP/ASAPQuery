@@ -19,16 +19,15 @@ services:
     logging: &logging {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     healthcheck: {interval: 5s, start_period: 1m, start_interval: 1s}
 
-  # Samples for the workload's queries: first those of the last 11 minutes, so that
-  # a query over 10 minutes has its data, then in real time. Each system gets its
-  # own, with the same values.
+  # Samples for the workload's queries: first those of the last BACKFILL_SECONDS, then
+  # in real time. Each system gets its own, with the same values.
   sample-data: &sample-data
     build:
-      context: https://github.com/ProjectASAP/ASAPBench.git#6c3226f1ac3a75d51aa4e93b2c1abd1dbfc336b5
+      context: https://github.com/ProjectASAP/ASAPBench.git#4a57d0441f6488e0268ae0122fc707ea02e3d940
       dockerfile: aqpbm-datagen/Dockerfile
     image: asapdb-demo-sample-data
     restart: unless-stopped
-    command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write", --backfill-seconds=660, --backfill-done-file=/tmp/backfill-done]
+    command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write", "--backfill-seconds=${BACKFILL_SECONDS}", --backfill-done-file=/tmp/backfill-done]
     volumes:
       - &workload
         type: bind
@@ -48,12 +47,12 @@ services:
   compared-data:
     <<: *sample-data
     image: asapdb-demo-compared-data  # two parallel builds cannot write one image name
-    command: [--workload=/workload.json, "--url=http://compared:9090/api/v1/write", --backfill-seconds=660, --backfill-done-file=/tmp/backfill-done]
+    command: [--workload=/workload.json, "--url=http://compared:9090/api/v1/write", "--backfill-seconds=${BACKFILL_SECONDS}", --backfill-done-file=/tmp/backfill-done]
     depends_on:
       compared: {condition: service_healthy}
 
   comparison:
-    build: https://github.com/ProjectASAP/ASAPBench.git#5fbc8cf740f62803e98201ae9645be33fad2bd0a:tools/live-comparison
+    build: https://github.com/ProjectASAP/ASAPBench.git#0ae0fe05ab46723172ecbfdd581f78a65fd51dec:tools/live-comparison
     restart: unless-stopped
     init: true  # without it, the program ignores the signal to stop
     environment:
@@ -70,6 +69,7 @@ services:
     depends_on:
       sample-data: {condition: service_healthy}
       compared-data: {condition: service_healthy}
+      grafana: {condition: service_healthy}  # so that the page opens when `up` returns
     logging: *logging
 
   monitoring:
@@ -78,7 +78,16 @@ services:
   grafana:
     environment:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/demo/comparison.json
-    volumes: ["../demo/comparison.json:/etc/demo/comparison.json:ro"]
+    volumes:
+      # Grafana's own database in memory: creating it on a slow disk takes half a minute.
+      - {type: tmpfs, target: /var/lib/grafana}
+      - ../demo/comparison.json:/etc/demo/comparison.json:ro
+      - ../demo/architecture.svg:/usr/share/grafana/public/img/demo-architecture.svg:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      start_period: 2m
+      start_interval: 1s
 
 configs:
   comparison-scrape:

@@ -82,6 +82,38 @@
         }
       },
       {
+        "name": "workload",
+        "type": "query",
+        "hide": 2,
+        "skipUrlSync": true,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(comparison_workload_info)",
+          "refId": "workload"
+        },
+        "regex": "/text=\"([\\s\\S]*)\"}/",
+        "refresh": 2
+      },
+      {
+        "name": "behind",
+        "type": "query",
+        "hide": 2,
+        "skipUrlSync": true,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(label_replace(group(prometheus_build_info{job=\"database\"}), \"n\", \"prometheus\", \"\", \"\") or on() label_replace(group(vm_app_version{job=\"database\"}), \"n\", \"victoriametrics\", \"\", \"\") or on() label_replace(vector(1), \"n\", \"standalone\", \"\", \"\"))",
+          "refId": "behind"
+        },
+        "regex": "/n=\"(.*)\"}/",
+        "refresh": 2
+      },
+      {
         "name": "compared",
         "type": "query",
         "hide": 2,
@@ -104,14 +136,30 @@
       "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "**AsapDB** and **$compared** get the same input data and the same queries at the same time. This demo shows both systems' answers, the CPU, memory and disk they use, query latency, and query accuracy."
+        "content": "**AsapDB** and **$compared** get the same input data and the same queries at the same time. This demo shows both systems' query results, resource usage (CPU, memory, disk), query latency, and query accuracy.\n\n${workload:raw}"
       },
       "id": 1,
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 24,
-        "h": 3
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "html",
+        "content": "<img src=\"/public/img/demo-architecture.svg#$behind-$compared\" alt=\"Deployment of the demo\" style=\"width:100%\">"
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
       }
     },
     {
@@ -119,10 +167,10 @@
       "title": "Answers to ${query:text}",
       "collapsed": false,
       "panels": [],
-      "id": 2,
+      "id": 3,
       "gridPos": {
         "x": 0,
-        "y": 3,
+        "y": 9,
         "w": 24,
         "h": 1
       }
@@ -220,10 +268,10 @@
           "maxHeight": 400
         }
       },
-      "id": 3,
+      "id": 4,
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 10,
         "w": 12,
         "h": 10
       }
@@ -321,10 +369,10 @@
           "maxHeight": 400
         }
       },
-      "id": 4,
+      "id": 5,
       "gridPos": {
         "x": 12,
-        "y": 4,
+        "y": 10,
         "w": 12,
         "h": 10
       }
@@ -334,10 +382,10 @@
       "title": "Resources: CPU, memory and disk",
       "collapsed": false,
       "panels": [],
-      "id": 5,
+      "id": 6,
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 20,
         "w": 24,
         "h": 1
       }
@@ -427,10 +475,10 @@
           "sort": "desc"
         }
       },
-      "id": 6,
+      "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 21,
         "w": 8,
         "h": 8
       }
@@ -520,10 +568,10 @@
           "sort": "desc"
         }
       },
-      "id": 7,
+      "id": 8,
       "gridPos": {
         "x": 8,
-        "y": 15,
+        "y": 21,
         "w": 8,
         "h": 8
       }
@@ -604,10 +652,10 @@
           "sort": "desc"
         }
       },
-      "id": 8,
+      "id": 9,
       "gridPos": {
         "x": 16,
-        "y": 15,
+        "y": 21,
         "w": 8,
         "h": 8
       }
@@ -617,18 +665,18 @@
       "title": "Performance",
       "collapsed": false,
       "panels": [],
-      "id": 9,
+      "id": 10,
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 29,
         "w": 24,
         "h": 1
       }
     },
     {
       "type": "timeseries",
-      "title": "Query latency, p50",
-      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. Skipped requests have no latency, so a system that skips many looks faster here than it is: see 'Answered in time'. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
+      "title": "Latency, p50",
+      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. A request is skipped, and has no latency here, when the system still works on the same query. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -701,18 +749,18 @@
           "sort": "desc"
         }
       },
-      "id": 10,
+      "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 24,
-        "w": 6,
+        "y": 30,
+        "w": 5,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "Query latency, p95",
-      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. Skipped requests have no latency, so a system that skips many looks faster here than it is: see 'Answered in time'. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
+      "title": "Latency, p95",
+      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. A request is skipped, and has no latency here, when the system still works on the same query. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -785,18 +833,18 @@
           "sort": "desc"
         }
       },
-      "id": 11,
+      "id": 12,
       "gridPos": {
-        "x": 6,
-        "y": 24,
-        "w": 6,
+        "x": 5,
+        "y": 30,
+        "w": 5,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "Query latency, p99",
-      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. Skipped requests have no latency, so a system that skips many looks faster here than it is: see 'Answered in time'. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result. Over the few requests of a small workload, this is nearly the slowest one.",
+      "title": "Latency, p99",
+      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. A request is skipped, and has no latency here, when the system still works on the same query. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result. Over the few requests of a small workload, this is nearly the slowest one.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -869,18 +917,18 @@
           "sort": "desc"
         }
       },
-      "id": 12,
+      "id": 13,
       "gridPos": {
-        "x": 12,
-        "y": 24,
-        "w": 6,
+        "x": 10,
+        "y": 30,
+        "w": 5,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "Failed queries per minute",
-      "description": "Requests that were sent and got no answer that counts: refused (HTTP 4xx), failed (HTTP 5xx, a broken connection or answer, or none within 60 s), or empty. For AsapDB, also those that the database behind it answered. Late answers and skipped requests are not in this number, see 'Answered in time'.",
+      "description": "Requests that were sent and got no answer that counts: refused (HTTP 4xx), failed (HTTP 5xx, a broken connection or answer, or none within 60 s), or empty. For AsapDB, also those that the database behind it answered. Late answers and skipped requests are not in this number.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -953,97 +1001,12 @@
           "sort": "desc"
         }
       },
-      "id": 13,
-      "gridPos": {
-        "x": 18,
-        "y": 24,
-        "w": 6,
-        "h": 8
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Answered in time",
-      "description": "The share of the requests that were due and that the system answered before the same query was due again. Each system has its own schedule, so a slow one does not delay the other. While a system still works on a query, the next requests for that query are skipped for that system; they are not in the latency, but count here.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "monitoring"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "sum by (system) (rate(comparison_requests_total{outcome=\"answered\"}[1m])) / sum by (system) (rate(comparison_requests_total[1m]))",
-          "legendFormat": "{{system}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "min": 0,
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false
-          },
-          "max": 1
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^AsapDB/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#338ced"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^(?!AsapDB)/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#e76624"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
       "id": 14,
       "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 24,
-        "h": 6
+        "x": 15,
+        "y": 30,
+        "w": 9,
+        "h": 8
       }
     },
     {
@@ -1062,7 +1025,7 @@
     {
       "type": "timeseries",
       "title": "Error compared with $compared",
-      "description": "How far AsapDB's answer is from $compared's, in percent of $compared's. An answer has many series; the graph shows the largest error among those that both systems returned. It is for the latest time that both answered. After a restart of AsapDB, and for queries over more than the 11 minutes of data that the demo starts with, it can be large until AsapDB has the data of the whole window (#1318). $compared is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: $compared answered 0 and AsapDB did not.",
+      "description": "How far AsapDB's answer is from $compared's, in percent of $compared's. An answer has many series; the graph shows the largest error among those that both systems returned. It is for the latest time that both answered. After a restart of AsapDB, and for queries over a longer time than BACKFILL_SECONDS, it can be large until AsapDB has the data of the whole window (#1318). $compared is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: $compared answered 0 and AsapDB did not.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
