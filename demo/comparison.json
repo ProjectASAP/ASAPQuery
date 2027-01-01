@@ -375,7 +375,7 @@
     {
       "type": "timeseries",
       "title": "CPU cores",
-      "description": "CPU cores in use by each system's containers, measured by Docker. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "CPU time that each system's own process reports, per second. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -387,7 +387,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (system) (rate(comparison_cpu_seconds_total[1m]))",
+          "expr": "sum by (system) (label_replace(label_replace(sum(rate(asap_thread_cpu_seconds_total[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"compared\"}[1m])), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
           "legendFormat": "{{system}}"
         }
       ],
@@ -459,7 +459,7 @@
     {
       "type": "timeseries",
       "title": "Memory",
-      "description": "Memory of each system's containers, measured by Docker, without the file cache that the kernel can drop. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "Resident memory that each system's own process reports. It includes the pages of files that the process has mapped, which the kernel can drop. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -471,7 +471,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (system) (comparison_memory_bytes)",
+          "expr": "sum by (system) (label_replace(label_replace(sum(process_resident_memory_bytes{job=\"asapdb\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"database\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"compared\"}), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
           "legendFormat": "{{system}}"
         }
       ],
@@ -543,7 +543,7 @@
     {
       "type": "timeseries",
       "title": "Disk",
-      "description": "Size of each system's data volumes, measured by Docker in the same way for both. They keep different data: AsapDB only what the workload's queries need, some of it in memory; $compared every sample, for 15 days (Prometheus) or a month (VictoriaMetrics), so it can answer other queries and past times. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "Space that the files in each system's data folder take, measured in the same way for both. They keep different data: AsapDB only what the workload's queries need, some of it in memory; $compared every sample, for 15 days (Prometheus) or a month (VictoriaMetrics), so it can answer other queries and past times. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -626,8 +626,8 @@
     },
     {
       "type": "table",
-      "title": "By container",
-      "description": "What each container uses now, and its CPU seconds since it started. In drop-in mode, AsapDB's cost is that of its own container and of the database behind it.",
+      "title": "By process",
+      "description": "What each process uses now, and its CPU seconds since it started. In drop-in mode, AsapDB's cost is that of its own process and of the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -639,7 +639,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (service) (label_replace(label_replace(label_replace(rate(comparison_cpu_seconds_total[1m]), \"service\", \"$compared\", \"service\", \"compared\"), \"service\", \"database behind AsapDB\", \"service\", \"database\"), \"service\", \"AsapDB\", \"service\", \"asapdb\"))",
+          "expr": "sum by (part) (label_replace(label_replace(sum(rate(asap_thread_cpu_seconds_total[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(rate(process_cpu_seconds_total{job=\"compared\"}[1m])), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
           "format": "table",
           "instant": true
         },
@@ -649,7 +649,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (service) (label_replace(label_replace(label_replace(comparison_cpu_seconds_total, \"service\", \"$compared\", \"service\", \"compared\"), \"service\", \"database behind AsapDB\", \"service\", \"database\"), \"service\", \"AsapDB\", \"service\", \"asapdb\"))",
+          "expr": "sum by (part) (label_replace(label_replace(sum(asap_thread_cpu_seconds_total), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_cpu_seconds_total{job=\"database\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_cpu_seconds_total{job=\"compared\"}), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
           "format": "table",
           "instant": true
         },
@@ -659,7 +659,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (service) (label_replace(label_replace(label_replace(comparison_memory_bytes, \"service\", \"$compared\", \"service\", \"compared\"), \"service\", \"database behind AsapDB\", \"service\", \"database\"), \"service\", \"AsapDB\", \"service\", \"asapdb\"))",
+          "expr": "sum by (part) (label_replace(label_replace(sum(process_resident_memory_bytes{job=\"asapdb\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"database\"}), \"system\", \"AsapDB\", \"\", \"\"), \"part\", \"database behind AsapDB\", \"\", \"\") or label_replace(label_replace(sum(process_resident_memory_bytes{job=\"compared\"}), \"system\", \"$compared\", \"\", \"\"), \"part\", \"$compared\", \"\", \"\"))",
           "format": "table",
           "instant": true
         },
@@ -669,7 +669,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (service) (label_replace(label_replace(label_replace(comparison_disk_bytes, \"service\", \"$compared\", \"service\", \"compared\"), \"service\", \"database behind AsapDB\", \"service\", \"database\"), \"service\", \"AsapDB\", \"service\", \"asapdb\"))",
+          "expr": "sum by (part) (label_replace(label_replace(label_replace(comparison_disk_bytes, \"part\", \"$compared\", \"folder\", \"compared\"), \"part\", \"database behind AsapDB\", \"folder\", \"database\"), \"part\", \"AsapDB\", \"folder\", \"asapdb\"))",
           "format": "table",
           "instant": true
         }
@@ -678,7 +678,7 @@
         {
           "id": "joinByField",
           "options": {
-            "byField": "service",
+            "byField": "part",
             "mode": "outer"
           }
         },
@@ -697,7 +697,7 @@
               "Value #B": "CPU seconds",
               "Value #C": "Memory",
               "Value #D": "Disk",
-              "service": "Container",
+              "part": "Process",
               "text": "Text"
             }
           }
@@ -761,7 +761,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Container"
+              "options": "Process"
             },
             "properties": [
               {

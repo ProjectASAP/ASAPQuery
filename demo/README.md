@@ -1,8 +1,9 @@
 # Demo: AsapDB next to Prometheus or VictoriaMetrics
 
-Runs AsapDB and another system on the same data and the same queries, and
-shows in Grafana what each costs, how fast it answers, and how close the
-answers are.
+The quickest way to try AsapDB. It starts AsapDB with an example workload and sample
+data, next to Prometheus or VictoriaMetrics with the same data and the same queries.
+A page in Grafana shows what each costs, how fast it answers, and how close the
+answers are. For your own data, use [`deployment/`](../deployment/).
 
 ```sh
 docker compose -f demo/standalone.yml up -d --build   # AsapDB alone, compared with Prometheus
@@ -10,13 +11,13 @@ docker compose -f demo/drop-in.yml up -d --build      # AsapDB in front of a dat
 ```
 
 Open <http://localhost:3000>. To stop it and delete the data, run `docker compose
--p asapdb-demo down -v`. Stop a deployment or a quickstart first: they use the
-same ports and the container name `asapdb`.
+-p asapdb-demo down -v`. Stop a deployment first: it uses the same ports
+and the container name `asapdb`.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `COMPARED_SYSTEM` | `prometheus` | The system to compare with: `prometheus` or `victoriametrics` |
-| `WORKLOAD` | the quickstart's workload | Your own [workload file](../docs/api-reference/formats/workload-file.md), by its absolute path. It needs PromQL queries. |
+| `WORKLOAD` | [`workload.json`](workload.json) | Your own [workload file](../docs/api-reference/formats/workload-file.md), by its absolute path. It needs PromQL queries. |
 | `CPUS`, `MEMORY` | no limit | The same limit for AsapDB, for the compared system and for the database behind AsapDB, e.g. `CPUS=2 MEMORY=4g` |
 
 `DATABASE` (for `drop-in.yml`), `LISTEN_ADDRESS` and `GRAFANA_PASSWORD` of
@@ -35,19 +36,23 @@ sample data ──> AsapDB          <──┐
 sample data ──> compared system <──┘
 ```
 
-- **AsapDB** is the deployment of `deployment/` with the quickstart's sample data.
-  The demo changes one setting, in `asapdb.yaml`: AsapDB does not wait for late
-  samples (see below).
-- **The compared system** (`prometheus.yml` or `victoriametrics.yml`) has its
-  own copy of the same sample data. It is not the database behind AsapDB in
-  drop-in mode. It also starts alone:
-  `docker compose --env-file demo/workload.env -f demo/prometheus.yml up -d`.
-- **The comparison** (`comparison.yml`) sends the queries, measures both
-  systems, and adds the dashboard `comparison.json`. The program is
+- **AsapDB** is the one of `deployment/`. The sample data cannot reach a database of
+  yours: the demo has its own Compose project, so its own network and volumes, and
+  AsapDB does not read your settings file here.
+- **The compared system** has its own copy of the sample data. It is not the
+  database behind AsapDB in drop-in mode.
+- **The comparison** sends the queries to both and measures their answers. It is
   [live-comparison](https://github.com/ProjectASAP/ASAPBench/tree/main/tools/live-comparison)
-  in ASAPBench. It reads each container's CPU, memory and volume sizes from
-  Docker, the same way for both systems, so it gets the Docker socket. Do not
-  run the demo where that is a problem.
+  in ASAPBench.
+
+| File | What it has |
+|---|---|
+| `standalone.yml`, `drop-in.yml` | the two ways to start the demo |
+| `comparison.yml` | what the demo adds to `deployment/` |
+| `systems.yml` | what differs between Prometheus and VictoriaMetrics |
+| `database.yml` | the changes for `drop-in.yml` |
+| `workload.json`, `workload.env` | the example queries, and the setting that selects them |
+| `comparison.json` | the page in Grafana |
 
 ## Reading the dashboard
 
@@ -60,10 +65,15 @@ This works for every workload, because the graphs show the recorded answers.
 - **Cost in drop-in mode** counts the database behind AsapDB on AsapDB's side:
   you run both. VictoriaMetrics takes memory according to what it may use, so
   without `MEMORY` its number depends on the machine.
-- **Disk shows different data.** AsapDB keeps only what the workload's queries
-  need, some of it in memory. The compared system keeps every sample, Prometheus
-  for 15 days and VictoriaMetrics for a month, and can answer other queries and
-  past times.
+- **CPU and memory are what each process reports about itself** on its `/metrics`.
+  Memory is resident memory. It includes mapped files, such as the program itself,
+  which the kernel can drop, so it is higher than `docker stats` shows: in one
+  run 244 against 213 MB for AsapDB, and 216 against 137 MB for Prometheus. CPU
+  differed by at most 0.01 cores.
+- **Disk is the space that each system's files take.** The two keep
+  different data: AsapDB only what the workload's queries need, some of it in
+  memory; the compared system every sample, Prometheus for 15 days and
+  VictoriaMetrics for a month, so it can answer other queries and past times.
 - **Latency can have two levels.** Queries that need the same data can share one
   result in AsapDB. The first of them at each time takes longer, and the others
   reuse its result. With four quantile queries over 27,000 series, the first took

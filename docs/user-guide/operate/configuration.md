@@ -192,7 +192,10 @@ workload.json --out plan.json` and start the server with `--plan plan.json`.
 ## Docker
 
 Docker Compose files run AsapDB with Grafana, one for each of the
-[two ways to run](../two-ways-to-run.md):
+[two ways to run](../two-ways-to-run.md). To try AsapDB with an example workload and sample
+data instead of your own, run the [demo](https://github.com/ProjectASAP/AsapDB/tree/main/demo).
+Stop it before you start a deployment on the same host: both use the same ports and the
+container name `asapdb`.
 
 | File | What it starts |
 |---|---|

@@ -76,7 +76,10 @@ jobs:
           fi
           WORKLOAD=/workload.json docker compose -f deployment/standalone.yml config --quiet
           for database in prometheus victoriametrics; do
-            DATABASE=$database WORKLOAD=/workload.json docker compose -f deployment/drop-in.yml config --quiet
+            export DATABASE=$database COMPARED_SYSTEM=$database
+            WORKLOAD=/workload.json docker compose -f deployment/drop-in.yml config --quiet
+            docker compose -f demo/standalone.yml config --quiet
+            docker compose -f demo/drop-in.yml config --quiet
           done
 
       # Links in every tracked Markdown file (published pages stay inside the

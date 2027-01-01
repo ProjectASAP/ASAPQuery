@@ -1,8 +1,9 @@
+# The demo: AsapDB and Prometheus or VictoriaMetrics, with the same sample data and
+# the same queries, and a page in Grafana that compares them. README.md explains it.
+#
+#   docker compose -f demo/standalone.yml up -d --build     # then open http://localhost:3000
+#   docker compose -p asapdb-demo down -v                   # stops it and deletes its data
 name: asapdb-demo
 include:
-  - path:
-      - ../deployment/standalone.yml
-      - ../quickstart/sample-data.yml
-      - ${COMPARED_SYSTEM:-prometheus}.yml
-      - comparison.yml
+  - path: [../deployment/standalone.yml, comparison.yml]
     env_file: workload.env

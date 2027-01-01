@@ -1,29 +1,69 @@
-# The comparison itself, added by standalone.yml and drop-in.yml: it sends the
-# workload's queries to both systems and measures them, and Grafana shows it.
+# What the demo adds to deployment/: sample data, the compared system with the same
+# sample data, the program that compares both, and its page in Grafana.
 services:
+  asapdb:
+    # Without --config, so that no `existing_database` from your own settings can
+    # receive the sample data. Like the compared systems, AsapDB waits for no late
+    # samples.
+    entrypoint: [asapdb, serve, --workload=/workload.json, --set=ingest.allowed_lateness_ms=0, --data-dir=/data]
+    # The same limits for both systems; 0 is no limit.
+    cpus: "${CPUS:-0}"
+    mem_limit: "${MEMORY:-0}"
+
+  compared:
+    extends: {file: ../demo/systems.yml, service: "${COMPARED_SYSTEM:-prometheus}"}
+    restart: unless-stopped
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:9091:9090"]
+    cpus: "${CPUS:-0}"
+    mem_limit: "${MEMORY:-0}"
+    logging: &logging {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+    healthcheck: {interval: 5s, start_period: 1m, start_interval: 1s}
+
+  # Samples for the workload's queries, sent in real time. Each system gets its own,
+  # with the same values.
+  sample-data: &sample-data
+    build:
+      context: https://github.com/ProjectASAP/ASAPBench.git#bb65e7998b0bb7163cd8e79fa314e965b26ecf47
+      dockerfile: aqpbm-datagen/Dockerfile
+    image: asapdb-demo-sample-data
+    restart: unless-stopped
+    command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write"]
+    volumes:
+      - &workload
+        type: bind
+        source: ${WORKLOAD}
+        target: /workload.json
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      asapdb: {condition: service_healthy}
+    logging: *logging
+  compared-data:
+    <<: *sample-data
+    image: asapdb-demo-compared-data  # two parallel builds cannot write one image name
+    command: [--workload=/workload.json, "--url=http://compared:9090/api/v1/write"]
+    depends_on:
+      compared: {condition: service_healthy}
+
   comparison:
-    build: https://github.com/ProjectASAP/ASAPBench.git#90b0f2b0855600acc4df536c1361d4ac7ede8246:tools/live-comparison
+    build: https://github.com/ProjectASAP/ASAPBench.git#68cfc5a537cd4f8547e490981d0a47c85283f49f:tools/live-comparison
     restart: unless-stopped
     init: true  # without it, the program ignores the signal to stop
     environment:
       ASAPDB_URL: http://asapdb:8088
       COMPARED_URL: http://compared:9090
       COMPARED_NAME: ${COMPARED_SYSTEM:-prometheus}
-      PROJECT: ${COMPOSE_PROJECT_NAME}
       # How old the time is that each query asks for.
       DELAY_S: 5
     volumes:
-      - type: bind
-        source: ${WORKLOAD}
-        target: /workload.json
-        read_only: true
-        bind: {create_host_path: false}
-      # For the containers' CPU and memory. Whoever can use this socket controls Docker.
-      - /var/run/docker.sock:/var/run/docker.sock
+      - *workload
+      # To measure the size of each system's data.
+      - asapdb:/disk/asapdb:ro
+      - compared-${COMPARED_SYSTEM:-prometheus}:/disk/compared:ro
     depends_on:
       asapdb: {condition: service_healthy}
       compared: {condition: service_healthy}
-    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+    logging: *logging
 
   monitoring:
     configs: [{source: comparison-scrape, target: /etc/prometheus/scrape.d/comparison.yml}]
@@ -33,23 +73,21 @@ services:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/demo/comparison.json
     volumes: ["../demo/comparison.json:/etc/demo/comparison.json:ro"]
 
-  asapdb:
-    volumes: ["../demo/asapdb.yaml:/asapdb.yaml:ro"]
-    # The same limits for both systems; 0 is no limit.
-    cpus: "${CPUS:-0}"
-    mem_limit: "${MEMORY:-0}"
-  compared: {cpus: "${CPUS:-0}", mem_limit: "${MEMORY:-0}"}
-
 configs:
-  # Only the comparison: the pages of the deployment and of the quickstart show
-  # AsapDB alone, or the quickstart's queries.
-  grafana-dashboards:
-    content: |
-      apiVersion: 1
-      providers:
-        - {name: demo, type: file, options: {path: /etc/demo}}
   comparison-scrape:
     content: |
       scrape_configs:
         - job_name: comparison
           static_configs: [{targets: ["comparison:9100"]}]
+        - job_name: compared
+          static_configs: [{targets: ["compared:9090"]}]
+  # Only the page of the comparison, not that of deployment/, which shows AsapDB alone.
+  grafana-dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - {name: demo, type: file, options: {path: /etc/demo}}
+
+volumes:
+  compared-prometheus:
+  compared-victoriametrics:
