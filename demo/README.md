@@ -88,9 +88,16 @@ sample data ──> compared system <──┘
 
 ## Reading the dashboard
 
-Select a query at the top, and how many series of its result to show, at most 20. The
-result graphs show the selected query. The other graphs cover all queries of the
-workload; "Accuracy" has one line for each query.
+Select a query at the top. The result graphs show both systems' current results for the
+selected query, at most 20 series. The other graphs cover all queries of the workload;
+"Accuracy" has one line for each query.
+
+**Grafana asks for the query results itself.** Each time the page refreshes, it sends the
+selected query to both systems, so you see how long each one takes. The open page adds a
+little load. All other values come from the comparison program, which also runs when the
+page is closed. For a query that reads precomputed results, AsapDB can show an error in
+the result graph, because it refuses times between two evaluations
+([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
 
 ### Default workload
 
@@ -104,8 +111,8 @@ your hardware and your workload.
 - **Prometheus' latency rises for about 6 minutes.** It reads the samples of the last
   5 minutes to find the newest one of each series. Compare latencies after the first
   6 minutes.
-- **A slow query is not sent again until it has finished.** Its results then appear late
-  or are missing. Slow queries can affect both systems, because they compete for the same
+- **The comparison does not send a slow query again until it has finished.** It skips the
+  requests that are due in the meantime. Slow queries can affect both systems, because they compete for the same
   CPUs.
 
 ### Measurements

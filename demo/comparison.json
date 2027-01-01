@@ -3,7 +3,7 @@
   "title": "AsapDB demo",
   "schemaVersion": 41,
   "editable": true,
-  "refresh": "5s",
+  "refresh": "10s",
   "time": {
     "from": "now-15m",
     "to": "now"
@@ -29,57 +29,20 @@
         "sort": 0
       },
       {
-        "name": "count",
-        "label": "Show",
-        "type": "custom",
-        "query": "5 series : 5,10 series : 10,20 series : 20",
-        "current": {
-          "text": "5 series",
-          "value": "5"
-        }
-      },
-      {
-        "name": "series",
-        "label": "Series",
-        "type": "query",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "monitoring"
-        },
-        "query": {
-          "query": "label_values(comparison_answer{query=\"$query\"}, series)",
-          "refId": "s"
-        },
-        "refresh": 2,
-        "sort": 3,
-        "multi": true,
-        "includeAll": true,
-        "allValue": ".*",
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        }
-      },
-      {
-        "name": "picked",
+        "name": "label",
         "type": "query",
         "hide": 2,
+        "skipUrlSync": true,
         "datasource": {
           "type": "prometheus",
           "uid": "monitoring"
         },
         "query": {
-          "query": "query_result(topk($count, 0 * max by (series) (comparison_answer{query=\"$query\", series=~\"$series\"})))",
-          "refId": "picked"
+          "query": "query_result(comparison_answer{query=\"$query\"})",
+          "refId": "label"
         },
-        "regex": "/series=\"(.*)\"}/",
-        "refresh": 2,
-        "multi": true,
-        "includeAll": true,
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        }
+        "regex": "/series=\"([^=\",]+)=/",
+        "refresh": 2
       },
       {
         "name": "workload",
@@ -176,65 +139,35 @@
       }
     },
     {
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "AsapDB",
-      "description": "AsapDB's results for the selected query, one line per series.",
+      "description": "AsapDB's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to AsapDB, so the panel takes as long to load as the query takes.",
       "datasource": {
         "type": "prometheus",
-        "uid": "monitoring"
+        "uid": "asapdb"
       },
+      "timeShift": "5s",
+      "hideTimeOverride": true,
       "targets": [
         {
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "monitoring"
+            "uid": "asapdb"
           },
-          "expr": "comparison_answer{system=\"AsapDB\", query=\"$query\", series=~\"$picked\"}",
-          "legendFormat": "{{series}}"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "clamp_min(max(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
-          "legendFormat": "highest"
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "clamp_max(min(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
-          "legendFormat": "lowest"
+          "expr": "${query:text}",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
         {
-          "id": "configFromData",
+          "id": "sortBy",
           "options": {
-            "configRefId": "B",
-            "mappings": [
+            "sort": [
               {
-                "fieldName": "highest",
-                "handlerKey": "max",
-                "reducerId": "max"
-              }
-            ]
-          }
-        },
-        {
-          "id": "configFromData",
-          "options": {
-            "configRefId": "C",
-            "mappings": [
-              {
-                "fieldName": "lowest",
-                "handlerKey": "min",
-                "reducerId": "min"
+                "field": "$label"
               }
             ]
           }
@@ -245,28 +178,24 @@
           "unit": "short",
           "noValue": "No query results yet.",
           "color": {
-            "mode": "palette-classic-by-name"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false
-          }
+          "min": 0
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": []
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "reduceOptions": {
+          "values": true,
+          "limit": 20,
+          "calcs": [],
+          "fields": "/^Value/"
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc",
-          "maxHeight": 400
-        }
+        "namePlacement": "left"
       },
       "id": 4,
       "gridPos": {
@@ -277,65 +206,35 @@
       }
     },
     {
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "$compared",
-      "description": "$compared's results for the selected query, one line per series.",
+      "description": "$compared's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to $compared, so the panel takes as long to load as the query takes.",
       "datasource": {
         "type": "prometheus",
-        "uid": "monitoring"
+        "uid": "compared"
       },
+      "timeShift": "5s",
+      "hideTimeOverride": true,
       "targets": [
         {
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "monitoring"
+            "uid": "compared"
           },
-          "expr": "comparison_answer{system!=\"AsapDB\", query=\"$query\", series=~\"$picked\"}",
-          "legendFormat": "{{series}}"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "clamp_min(max(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
-          "legendFormat": "highest"
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "monitoring"
-          },
-          "expr": "clamp_max(min(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
-          "legendFormat": "lowest"
+          "expr": "${query:text}",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
         {
-          "id": "configFromData",
+          "id": "sortBy",
           "options": {
-            "configRefId": "B",
-            "mappings": [
+            "sort": [
               {
-                "fieldName": "highest",
-                "handlerKey": "max",
-                "reducerId": "max"
-              }
-            ]
-          }
-        },
-        {
-          "id": "configFromData",
-          "options": {
-            "configRefId": "C",
-            "mappings": [
-              {
-                "fieldName": "lowest",
-                "handlerKey": "min",
-                "reducerId": "min"
+                "field": "$label"
               }
             ]
           }
@@ -346,28 +245,24 @@
           "unit": "short",
           "noValue": "No query results yet.",
           "color": {
-            "mode": "palette-classic-by-name"
+            "mode": "fixed",
+            "fixedColor": "orange"
           },
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false
-          }
+          "min": 0
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": []
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "reduceOptions": {
+          "values": true,
+          "limit": 20,
+          "calcs": [],
+          "fields": "/^Value/"
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc",
-          "maxHeight": 400
-        }
+        "namePlacement": "left"
       },
       "id": 5,
       "gridPos": {
