@@ -37,7 +37,8 @@ sample data ──> AsapDB  <──┐
 sample data ──> compared <─┘
 ```
 
-- **AsapDB** is the normal deployment from `deployment/`, unchanged.
+- **AsapDB** is the normal deployment from `deployment/`. The demo changes one
+  setting: AsapDB does not wait for late samples (see below).
 - **The compared system** (`prometheus.yml` or `victoriametrics.yml`) has its
   own copy of the same sample data. It is not the database behind AsapDB in
   drop-in mode. It also starts alone:
@@ -62,7 +63,8 @@ sample data ──> compared <─┘
   first answers also differ.
 - **Neither system waits for late samples here**, so that their latencies compare:
   AsapDB waits 15 s by default, and VictoriaMetrics hides the newest 30 s. Both
-  are set to 0 in the demo, and only there.
+  are set to 0 in the demo, and only there. A sample that arrives after AsapDB
+  has finished its time window is missing from AsapDB's answers.
 - **Every query asks both systems for the time 5 s ago**, so that the newest
   samples have arrived. It asks at multiples of the query's interval, because
   AsapDB refuses some queries at other times
@@ -76,7 +78,8 @@ sample data ──> compared <─┘
 - **The error** is measured against the compared system, which is a reference
   and not always the truth. VictoriaMetrics computes `rate()` and
   `increase()` from the last sample before the window, Prometheus and AsapDB from
-  the first one in it. They differ by up to 1 % on the sample data. A system that was down also misses the samples of that time, which the
-  generator does not send again.
+  the first one in it. They differ by up to 1 % on the sample data. A system that was
+  down also misses the samples of that time, which the generator does not send
+  again.
 - **The sample workload is small.** It shows that everything works, not how the
   systems scale. Raise `series_count` in your workload file to see that.

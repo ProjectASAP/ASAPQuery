@@ -43,7 +43,7 @@
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 2
+        "h": 3
       }
     },
     {
@@ -54,7 +54,7 @@
       "id": 2,
       "gridPos": {
         "x": 0,
-        "y": 2,
+        "y": 3,
         "w": 24,
         "h": 1
       }
@@ -138,7 +138,7 @@
       "id": 3,
       "gridPos": {
         "x": 0,
-        "y": 3,
+        "y": 4,
         "w": 8,
         "h": 8
       }
@@ -222,7 +222,7 @@
       "id": 4,
       "gridPos": {
         "x": 8,
-        "y": 3,
+        "y": 4,
         "w": 8,
         "h": 8
       }
@@ -306,7 +306,7 @@
       "id": 5,
       "gridPos": {
         "x": 16,
-        "y": 3,
+        "y": 4,
         "w": 8,
         "h": 8
       }
@@ -314,7 +314,7 @@
     {
       "type": "table",
       "title": "By container",
-      "description": "What each container uses now. 'database' is the one behind AsapDB, in drop-in mode.",
+      "description": "What each container uses now, and its CPU seconds since it started. 'database' is the one behind AsapDB, in drop-in mode.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -381,7 +381,7 @@
             },
             "renameByName": {
               "Value #A": "CPU cores",
-              "Value #B": "CPU seconds since the start",
+              "Value #B": "CPU seconds",
               "Value #C": "Memory",
               "Value #D": "Disk",
               "service": "Container",
@@ -412,7 +412,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "CPU seconds since the start"
+              "options": "CPU seconds"
             },
             "properties": [
               {
@@ -466,7 +466,7 @@
       "id": 6,
       "gridPos": {
         "x": 0,
-        "y": 11,
+        "y": 12,
         "w": 24,
         "h": 6
       }
@@ -479,7 +479,7 @@
       "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 18,
         "w": 24,
         "h": 1
       }
@@ -563,7 +563,7 @@
       "id": 8,
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 19,
         "w": 8,
         "h": 8
       }
@@ -647,14 +647,14 @@
       "id": 9,
       "gridPos": {
         "x": 8,
-        "y": 18,
+        "y": 19,
         "w": 8,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "Queries not answered, per minute",
+      "title": "Not answered per minute",
       "description": "Refused (HTTP 4xx), failed or empty answers, and for AsapDB also those that it forwarded to the database behind it. AsapDB does not answer a query until it has the data of the query's whole window.",
       "datasource": {
         "type": "prometheus",
@@ -729,7 +729,7 @@
       "id": 10,
       "gridPos": {
         "x": 16,
-        "y": 18,
+        "y": 19,
         "w": 8,
         "h": 8
       }
@@ -974,7 +974,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 125
+                "value": 120
               }
             ]
           },
@@ -986,7 +986,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 125
+                "value": 120
               }
             ]
           },
@@ -998,7 +998,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 125
+                "value": 120
               }
             ]
           },
@@ -1010,7 +1010,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 125
+                "value": 120
               }
             ]
           },
@@ -1022,7 +1022,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 95
+                "value": 90
               }
             ]
           },
@@ -1034,7 +1034,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 95
+                "value": 90
               }
             ]
           },
@@ -1046,7 +1046,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 125
+                "value": 90
               }
             ]
           },
@@ -1058,7 +1058,7 @@
             "properties": [
               {
                 "id": "custom.minWidth",
-                "value": 150
+                "value": 100
               },
               {
                 "id": "custom.inspect",
@@ -1075,7 +1075,7 @@
       "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 27,
         "w": 24,
         "h": 6
       }
@@ -1088,7 +1088,7 @@
       "id": 12,
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 33,
         "w": 24,
         "h": 1
       }
@@ -1096,7 +1096,7 @@
     {
       "type": "timeseries",
       "title": "Largest error of an answer",
-      "description": "|AsapDB - compared| / |compared|, the largest over the answer's values. In the first two minutes it is large, because the two systems got their first samples at different moments. The compared system is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus.",
+      "description": "|AsapDB - compared| / |compared|, the largest over the answer's values. In the first two minutes it is large, because the two systems got their first samples at different moments. The compared system is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: the compared system answered 0 and AsapDB did not.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1141,7 +1141,7 @@
       "id": 13,
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 34,
         "w": 12,
         "h": 8
       }
@@ -1189,7 +1189,7 @@
       },
       "options": {
         "legend": {
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "bottom",
           "calcs": [
             "lastNotNull"
@@ -1203,7 +1203,7 @@
       "id": 14,
       "gridPos": {
         "x": 12,
-        "y": 33,
+        "y": 34,
         "w": 12,
         "h": 8
       }
@@ -1216,7 +1216,7 @@
       "id": 15,
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 42,
         "w": 24,
         "h": 1
       }
@@ -1319,7 +1319,7 @@
       "id": 16,
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 43,
         "w": 24,
         "h": 9
       }

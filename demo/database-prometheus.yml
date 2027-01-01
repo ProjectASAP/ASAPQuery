@@ -1,3 +1,12 @@
 # In drop-in mode, Prometheus behind AsapDB: the same limits as the two systems.
 services:
   database: {cpus: "${CPUS:-0}", mem_limit: "${MEMORY:-0}"}
+
+configs:
+  prometheus:
+    content: |
+      remote_write:
+        - url: http://asapdb:8088/api/v1/write
+          # By default, Prometheus sends up to 5 s late. AsapDB waits for no late
+          # samples here, and drops those that arrive more than about 1 s late.
+          queue_config: {batch_send_deadline: 500ms}
