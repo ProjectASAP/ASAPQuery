@@ -48,8 +48,8 @@ The dashboard includes these panels:
 | Panel | What it shows |
 |---|---|
 | **Query results** | The current results of both systems for the selected query. They should be nearly identical. |
-| **Latency** | The time to complete a query. Prometheus' latency increases for about 6 minutes after startup before it stabilizes. |
-| **Queries not finished within the refresh interval** | The share of queries whose result arrived too late for a dashboard that refreshes every second. |
+| **Latency, p50** | The median time to complete a query. Prometheus' latency increases for up to 10 minutes after startup before it stabilizes. |
+| **Queries not finished within the refresh interval** | The share of queries without a result before the next refresh. It includes queries that were skipped because the previous one was still running. |
 | **CPU cores** | The CPU usage of each system for the same workload. |
 | **Accuracy** | How close AsapDB's results are to those of Prometheus. This workload allows an error of up to 1%. |
 
