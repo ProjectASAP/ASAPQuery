@@ -222,8 +222,8 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Queries answered by the plan, per second",
-      "description": "Queries that the existing database answered, or that were refused, are not counted.",
+      "title": "Queries answered per second",
+      "description": "Queries answered by the plan. Queries that the existing database answered, or that were refused, are not counted.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -267,7 +267,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Query latency, 95th percentile",
-      "description": "Queries answered by the plan.",
+      "description": "Queries answered by the plan. A query that takes less than 1 ms is shown as just under 1 ms.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -311,7 +311,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Query latency, 99th percentile",
-      "description": "Queries answered by the plan.",
+      "description": "Queries answered by the plan. A query that takes less than 1 ms is shown as just under 1 ms.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"

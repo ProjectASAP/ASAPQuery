@@ -227,7 +227,9 @@ update does not touch your settings and a password in them is not committed by m
 cp deployment/asapdb.yaml /path/to/asapdb.yaml
 ```
 
-Then start it with your workload file, and send your samples to port 8088:
+Then start it with your workload file, and send your samples to port 8088. With
+`drop-in.yml` and Prometheus, send them to Prometheus on port 9090 instead, which sends
+AsapDB a copy:
 
 ```sh
 WORKLOAD=/path/to/workload.json ASAPDB_CONFIG=/path/to/asapdb.yaml GRAFANA_PASSWORD=choose-one \
