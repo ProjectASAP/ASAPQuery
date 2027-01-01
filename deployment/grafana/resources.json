@@ -231,7 +231,7 @@
       "gridPos": {
         "x": 0,
         "y": 16,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "targets": [
@@ -264,6 +264,50 @@
       }
     },
     {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Query latency, 95th percentile",
+      "description": "Queries answered by the plan.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 16,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (query, le) (rate(asap_query_latency_seconds_bucket[1m]) + rate(asap_range_query_latency_seconds_bucket[1m])))",
+          "legendFormat": "{{query}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 6,
       "type": "timeseries",
       "title": "Query latency, 99th percentile",
@@ -273,9 +317,9 @@
         "uid": "monitoring"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 16,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "targets": [
