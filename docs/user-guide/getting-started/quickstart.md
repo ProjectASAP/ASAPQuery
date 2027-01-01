@@ -17,7 +17,7 @@ sample data ──> Prometheus <──┘
 ## Prerequisites
 
 - Docker with Docker Compose
-- 4 CPU cores and 30 GB of free disk space, enough to run the demo for about one hour
+- 4 CPU cores and 30 GB of free disk space, enough to run the demo for about 90 minutes
 - Available ports: 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus)
 
 ## Start the demo
@@ -35,7 +35,7 @@ server and can take longer on a laptop. Subsequent runs start in less than a min
 
 When the command completes, open <http://localhost:3000>. No login is required.
 
-The sample data simulates 300,000 sensors, each reporting one reading per second. Every
+The sample data simulates 200,000 sensors, each reporting one reading per second. Every
 second, both systems receive four queries that compute the 99th, 95th, 90th and 50th
 percentile of the readings in each region. For example:
 
@@ -104,8 +104,8 @@ Stop all containers and delete the demo's data:
 docker compose -p asapdb-demo down -v
 ```
 
-Stop the demo within about an hour, or provide more disk space. Prometheus writes about
-20 GB per hour to disk.
+Stop the demo within about 90 minutes, or provide more disk space. Prometheus writes about
+13 GB per hour to disk.
 
 ## Next steps
 
