@@ -73,7 +73,8 @@ services:
       COMPARED_URL: http://compared:9090
       COMPARED_NAME: ${COMPARED_SYSTEM:-prometheus}
       # How old the time is that each query asks for. A busy VictoriaMetrics makes its
-      # newest samples visible to queries up to 7 s late.
+      # newest samples visible to queries up to 7 s late. The same as `timeShift` in
+      # comparison.json.
       DELAY_S: 7
     volumes:
       - *workload

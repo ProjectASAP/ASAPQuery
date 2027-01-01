@@ -141,7 +141,7 @@
     {
       "type": "bargauge",
       "title": "AsapDB",
-      "description": "AsapDB's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to AsapDB, so the panel takes as long to load as the query takes.",
+      "description": "AsapDB's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to AsapDB, so the panel takes as long to load as the query takes. In drop-in mode, the database behind AsapDB answers the queries that AsapDB does not answer itself.",
       "datasource": {
         "type": "prometheus",
         "uid": "asapdb"

@@ -48,7 +48,7 @@ Settings are environment variables:
   comparison starts, 10 by default. For your own workload, use more than the longest
   window of its queries, e.g. 660 for `[10m]`.
 - `CPUS`, `MEMORY`: the limit for each of AsapDB, the compared system and the database
-  behind AsapDB, e.g. `CPUS=2 MEMORY=4g`. There is no limit by default.
+  behind AsapDB, e.g. `CPUS=4 MEMORY=8g`. There is no limit by default.
 - `DATABASE`: the database behind AsapDB in drop-in mode, `prometheus` (default) or
   `victoriametrics`.
 - `LISTEN_ADDRESS`, `GRAFANA_PASSWORD`: as in the
@@ -97,9 +97,15 @@ query, at most 20 series. The graphs below cover all queries of the workload;
 **Grafana asks for the query results itself.** Each time the page refreshes, it sends the
 selected query to both systems, so you see how long each one takes. The open page adds a
 little load. All other values come from the comparison program, which also runs when the
-page is closed. For a query that reads precomputed results, AsapDB can show an error in
-place of its bars, because it refuses times between two evaluations
-([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
+page is closed.
+
+- **Queries that read precomputed results:** AsapDB refuses times between two evaluations
+  ([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)). In standalone mode, its
+  panel then shows an error. In drop-in mode, it shows the result and the speed of the
+  database behind AsapDB.
+- **Queries whose results have several labels:** the bars are sorted by the first label
+  only. The order can differ between the systems and, with more than 20 series, also
+  which ones are shown.
 
 ### Default workload
 
