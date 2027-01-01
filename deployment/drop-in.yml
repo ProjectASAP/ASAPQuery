@@ -3,11 +3,13 @@
 #
 #   docker compose -f deployment/drop-in.yml up -d --build                            # Prometheus
 #   DATABASE=victoriametrics docker compose -f deployment/drop-in.yml up -d --build   # VictoriaMetrics
-#   docker compose -f deployment/drop-in.yml down -v
+#   docker compose -f deployment/drop-in.yml down -v     # also deletes the data
 #
-# Set the same DATABASE for `down` as for `up`. The settings are those of
-# standalone.yml, except EXISTING_DATABASE: for a database that you already
-# run, use standalone.yml.
+# For `down`, use the same file and the same DATABASE as for `up`. After you
+# change either, add --remove-orphans to `up`.
+#
+# The settings are those of standalone.yml, except EXISTING_DATABASE: for a
+# database that you already run, use standalone.yml.
 name: asapdb
 include:
   - path:
