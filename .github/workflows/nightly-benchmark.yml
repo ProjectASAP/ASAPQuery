@@ -8,9 +8,9 @@
 # `benchmarks` keeps every night of main and the page that draws them. To measure a branch, run this
 # workflow on it: it is compared with main's nights and does not become one of them.
 #
-# GitHub's machine builds both programs, and our own machine only runs them: it needs Docker, git,
-# Python 3 and curl. This repository is public: never add a pull_request trigger, which would run a
-# stranger's code on our machine.
+# Our own machine builds both programs and runs them. It needs Docker, git, Python 3, curl, cmake, make,
+# g++ and clang; the workflow installs Rust. This repository is public: never add a pull_request
+# trigger, which would run a stranger's code on our machine.
 name: Nightly benchmark
 
 on:
@@ -42,26 +42,36 @@ concurrency:
 
 env:
   # Pinned, so that a change in the numbers comes from AsapDB. A new commit starts a new comparison.
-  ASAPBENCH_COMMIT: ff61346fde9023948b04094445efc33ab41a2b03
+  ASAPBENCH_COMMIT: bb65e7998b0bb7163cd8e79fa314e965b26ecf47
   USE_CASES: ${{ inputs.use_cases || '3 4 5' }}
   TRIALS: ${{ inputs.trials || '3' }}
   MARGIN: ${{ inputs.margin || '0.10' }}
-  # ASAPBench refuses to measure while other programs use more than this share of the machine. Its own
-  # limit is 0.1, which one busy thread out of our machine's eight already exceeds.
-  MAX_CORE_BUSY: ${{ vars.BENCH_MAX_CORE_BUSY || '0.25' }}
-  # ASAPBench's own setting is target-cpu=native, which is the wrong machine here.
-  RUSTFLAGS: -C target-cpu=x86-64-v3
+  # ASAPBench refuses to measure while other programs use more than this share of the machine.
+  MAX_CORE_BUSY: ${{ vars.BENCH_MAX_CORE_BUSY || '0.1' }}
 
 jobs:
-  build:
+  benchmark:
     if: github.repository == 'ProjectASAP/AsapDB'
-    # The same system as our machine, which has to run what this one builds.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # BENCH_RUNNER is a repository variable, for a label that names one machine. Without it the night
+    # runs on any of our machines, and is compared only with earlier nights on the same one.
+    runs-on: ${{ vars.BENCH_RUNNER || 'self-hosted' }}
+    timeout-minutes: 240
+    outputs:
+      machine: ${{ steps.machine.outputs.name }}
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
     steps:
+      - name: Check the machine
+        id: machine
+        run: |
+          echo "name=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+          for tool in docker git python3 curl cmake make g++ clang; do
+            command -v "$tool" > /dev/null || { echo "::error::$tool is not installed on $RUNNER_NAME"; exit 1; }
+          done
+          docker info > /dev/null
+          echo "load before the benchmark: $(cut -d' ' -f1-3 /proc/loadavg)"
+
       - uses: actions/checkout@v4
         with:
           repository: ProjectASAP/ASAPBench
@@ -76,11 +86,12 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.channel }}
 
+      # One for each machine, because ASAPBench is built for the processor it is built on.
       - uses: actions/cache@v4
         id: asapbench
         with:
           path: target/release/asapbench
-          key: asapbench-${{ env.ASAPBENCH_COMMIT }}-${{ env.RUSTFLAGS }}
+          key: asapbench-${{ env.ASAPBENCH_COMMIT }}-${{ runner.name }}
 
       - name: Build ASAPBench
         if: steps.asapbench.outputs.cache-hit != 'true'
@@ -90,59 +101,6 @@ jobs:
         run: |
           sed -i "s/^  commit: .*/  commit: $GITHUB_SHA/" systems/asapdb.yaml
           grep -qx "  commit: $GITHUB_SHA" systems/asapdb.yaml
-          target/release/asapbench system-bench install systems/asapdb.yaml
-
-      # A tar file, because an artifact does not keep which files are programs.
-      - name: Pack the programs
-        run: |
-          cd system-install/asapdb
-          programs=$(sed -n 's/^\(.*\)_sha256 .*/target\/release\/\1/p' build.txt)
-          cd ../..
-          tar -czf "$RUNNER_TEMP/programs.tar.gz" systems/asapdb.yaml target/release/asapbench \
-            system-install/asapdb/build.txt system-install/asapdb/source \
-            $(printf 'system-install/asapdb/%s ' $programs)
-          ls -lh "$RUNNER_TEMP/programs.tar.gz"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: programs
-          path: ${{ runner.temp }}/programs.tar.gz
-          compression-level: 0
-          retention-days: 1
-
-  benchmark:
-    needs: build
-    # BENCH_RUNNER is a repository variable, for a label that names one machine. Without it the night
-    # runs on any of our machines, and is compared only with earlier nights on the same one.
-    runs-on: ${{ vars.BENCH_RUNNER || 'self-hosted' }}
-    timeout-minutes: 180
-    outputs:
-      machine: ${{ steps.machine.outputs.name }}
-    steps:
-      - name: Check the machine
-        id: machine
-        run: |
-          echo "name=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
-          for tool in docker git python3 curl; do
-            command -v "$tool" > /dev/null || { echo "::error::$tool is not installed on $RUNNER_NAME"; exit 1; }
-          done
-          docker info > /dev/null
-          echo "load before the benchmark: $(cut -d' ' -f1-3 /proc/loadavg)"
-
-      - uses: actions/checkout@v4
-        with:
-          repository: ProjectASAP/ASAPBench
-          ref: ${{ env.ASAPBENCH_COMMIT }}
-          persist-credentials: false
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: programs
-          path: ${{ runner.temp }}/programs
-
-      - name: Unpack the programs
-        run: |
-          tar -xzf "$RUNNER_TEMP/programs/programs.tar.gz"
           target/release/asapbench system-bench install systems/asapdb.yaml
 
       # A use case that fails does not stop the others; the comparison reports it.
