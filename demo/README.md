@@ -30,9 +30,9 @@ same ports and the container name `asapdb`.
 ## What runs
 
 ```text
-sample data ──> AsapDB  <──┐
-                           ├── the workload's queries, at the same moment
-sample data ──> compared <─┘
+sample data ──> AsapDB          <──┐
+                                   ├── the workload's queries, at the same moment
+sample data ──> compared system <──┘
 ```
 
 - **AsapDB** is the deployment of `deployment/` with the quickstart's sample data.
@@ -53,16 +53,26 @@ sample data ──> compared <─┘
 
 The page shows, from top to bottom, both systems' answers to one query, side by
 side, then their CPU, memory and disk, their latency, and the error of AsapDB's
-answers. Select the query, and the series of its answer, at the top. This works
-for every workload, because the graphs show the answers that the comparison got.
+answers. At the top, select the query, and which series of its answer to show: the
+first 5 at the start. The comparison records at most 20 series of an answer.
+This works for every workload, because the graphs show the recorded answers.
 
 - **Cost in drop-in mode** counts the database behind AsapDB on AsapDB's side:
   you run both. VictoriaMetrics takes memory according to what it may use, so
   without `MEMORY` its number depends on the machine.
-- **The first two minutes** do not count. AsapDB refuses most queries until it
-  has the data of their whole window, while the compared system answers from the
-  part it has. The two start to get data at slightly different moments, so the
-  first answers also differ.
+- **Disk shows different data.** AsapDB keeps only what the workload's queries
+  need, some of it in memory. The compared system keeps every sample, Prometheus
+  for 15 days and VictoriaMetrics for a month, and can answer other queries and
+  past times.
+- **Latency can have two levels.** Queries that need the same data can share one
+  result in AsapDB. The first of them at each time takes longer, and the others
+  reuse its result. With four quantile queries over 27,000 series, the first took
+  about 100 ms and the other three 2 to 3 ms; Prometheus took about 1 s for each.
+  So look at p95 and p99 too: p50 can show only the reuse.
+- **The first two minutes** do not count. Until AsapDB has the data of a query's
+  whole window, it refuses some queries and answers others, such as `rate()`,
+  with too low values ([#1318](https://github.com/ProjectASAP/AsapDB/issues/1318)).
+  The compared system answers from the part it has.
 - **Neither system waits for late samples here**, so that their latencies compare:
   AsapDB waits 15 s by default, and VictoriaMetrics hides the newest 30 s. Both
   are set to 0 in the demo, and only there. A sample that arrives after AsapDB

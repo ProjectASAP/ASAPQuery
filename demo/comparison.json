@@ -29,6 +29,16 @@
         "sort": 0
       },
       {
+        "name": "count",
+        "label": "Show",
+        "type": "custom",
+        "query": "5 series : 5,10 series : 10,20 series : 20",
+        "current": {
+          "text": "5 series",
+          "value": "5"
+        }
+      },
+      {
         "name": "series",
         "label": "Series",
         "type": "query",
@@ -49,6 +59,57 @@
           "text": "All",
           "value": "$__all"
         }
+      },
+      {
+        "name": "picked",
+        "type": "query",
+        "hide": 2,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(topk($count, 0 * max by (series) (comparison_answer{query=\"$query\", series=~\"$series\"})))",
+          "refId": "picked"
+        },
+        "regex": "/series=\"(.*)\"}/",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "shown",
+        "type": "query",
+        "hide": 2,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(count_values(\"n\", clamp_max(count(max by (series) (comparison_answer{query=\"$query\", series=~\"$series\"})), $count) or vector(0)))",
+          "refId": "shown"
+        },
+        "regex": "/n=\"(.*)\"}/",
+        "refresh": 2
+      },
+      {
+        "name": "total",
+        "type": "query",
+        "hide": 2,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(label_replace(count_values(\"n\", count(max by (series) (comparison_answer{query=\"$query\"})) or vector(0)), \"n\", \"20 or more\", \"n\", \"20\"))",
+          "refId": "total"
+        },
+        "regex": "/n=\"(.*)\"}/",
+        "refresh": 2
       },
       {
         "name": "compared",
@@ -73,7 +134,7 @@
       "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "**AsapDB** and **$compared** get the same samples and the same queries at the same moment. In drop-in mode, the cost of the database behind AsapDB counts as AsapDB's. Ignore the first two minutes: until both systems have the data of a query's whole window, AsapDB refuses it and $compared answers from a part."
+        "content": "**AsapDB** and **$compared** get the same samples and the same queries at the same moment. In drop-in mode, the cost of the database behind AsapDB counts as AsapDB's. Ignore the first two minutes: until AsapDB has the data of a query's whole window, it refuses some queries and answers others, such as rate(), with too low values."
       },
       "id": 1,
       "gridPos": {
@@ -98,8 +159,8 @@
     },
     {
       "type": "timeseries",
-      "title": "AsapDB",
-      "description": "The newest value of each series in AsapDB's answers, for the same times and with the same axis as the graph beside it. At most the first 20 series, in the order of their labels. Select fewer under Series at the top.",
+      "title": "AsapDB: $shown of $total series",
+      "description": "The newest value of each series in AsapDB's answers, for the same times and with the same axis as the graph beside it. Show and Series at the top select the series. The comparison records the first 20 series of an answer, in the order of their labels.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -111,7 +172,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "comparison_answer{system=\"AsapDB\", query=\"$query\", series=~\"$series\"}",
+          "expr": "comparison_answer{system=\"AsapDB\", query=\"$query\", series=~\"$picked\"}",
           "legendFormat": "{{series}}"
         },
         {
@@ -120,7 +181,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "max(comparison_answer{query=\"$query\", series=~\"$series\"})",
+          "expr": "clamp_min(max(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
           "legendFormat": "highest"
         },
         {
@@ -129,7 +190,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "clamp_max(min(comparison_answer{query=\"$query\", series=~\"$series\"}), 0)",
+          "expr": "clamp_max(min(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
           "legendFormat": "lowest"
         }
       ],
@@ -164,7 +225,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No answers yet: both systems first need the data of the query's whole window.",
+          "noValue": "No answer from both systems yet: AsapDB can refuse a query until it has the data of its whole window.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -199,8 +260,8 @@
     },
     {
       "type": "timeseries",
-      "title": "$compared",
-      "description": "The newest value of each series in $compared's answers, for the same times and with the same axis as the graph beside it. At most the first 20 series, in the order of their labels. Select fewer under Series at the top.",
+      "title": "$compared: $shown of $total series",
+      "description": "The newest value of each series in $compared's answers, for the same times and with the same axis as the graph beside it. Show and Series at the top select the series. The comparison records the first 20 series of an answer, in the order of their labels.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -212,7 +273,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "comparison_answer{system!=\"AsapDB\", query=\"$query\", series=~\"$series\"}",
+          "expr": "comparison_answer{system!=\"AsapDB\", query=\"$query\", series=~\"$picked\"}",
           "legendFormat": "{{series}}"
         },
         {
@@ -221,7 +282,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "max(comparison_answer{query=\"$query\", series=~\"$series\"})",
+          "expr": "clamp_min(max(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
           "legendFormat": "highest"
         },
         {
@@ -230,7 +291,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "clamp_max(min(comparison_answer{query=\"$query\", series=~\"$series\"}), 0)",
+          "expr": "clamp_max(min(comparison_answer{query=\"$query\", series=~\"$picked\"}), 0) * 1.1",
           "legendFormat": "lowest"
         }
       ],
@@ -265,7 +326,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No answers yet: both systems first need the data of the query's whole window.",
+          "noValue": "No answer from both systems yet: AsapDB can refuse a query until it has the data of its whole window.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -482,7 +543,7 @@
     {
       "type": "timeseries",
       "title": "Disk",
-      "description": "Size of each system's data volumes, measured by Docker in the same way for both. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "Size of each system's data volumes, measured by Docker in the same way for both. They keep different data: AsapDB only what the workload's queries need, some of it in memory; $compared every sample, for 15 days (Prometheus) or a month (VictoriaMetrics), so it can answer other queries and past times. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -739,7 +800,7 @@
     {
       "type": "timeseries",
       "title": "Query latency, p50",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both.",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -823,7 +884,7 @@
     {
       "type": "timeseries",
       "title": "Query latency, p95",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both.",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -907,7 +968,7 @@
     {
       "type": "timeseries",
       "title": "Query latency, p99",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Over the few requests of a small workload, this is nearly the slowest one.",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result. Over the few requests of a small workload, this is nearly the slowest one.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1313,7 +1374,7 @@
     {
       "type": "timeseries",
       "title": "Not answered per minute",
-      "description": "Refused (HTTP 4xx), failed or empty answers, and for AsapDB also those that it forwarded to the database behind it. AsapDB does not answer a query until it has the data of the query's whole window.",
+      "description": "Refused (HTTP 4xx), failed or empty answers, and for AsapDB also those that it forwarded to the database behind it. Until AsapDB has the data of a query's whole window, it refuses some queries.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1610,7 +1671,7 @@
     {
       "type": "timeseries",
       "title": "Largest error of an answer",
-      "description": "|AsapDB - $compared| / |$compared|, the largest over the answer's values. In the first two minutes it is large, because the two systems got their first samples at different moments. $compared is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: $compared answered 0 and AsapDB did not.",
+      "description": "|AsapDB - $compared| / |$compared|, the largest over the answer's values. In the first two minutes it is large: AsapDB answers some queries, such as rate(), with too low values until it has the data of their whole window (#1318). $compared is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: $compared answered 0 and AsapDB did not.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
