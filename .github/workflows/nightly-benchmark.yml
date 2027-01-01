@@ -42,7 +42,7 @@ concurrency:
 
 env:
   # Pinned, so that a change in the numbers comes from AsapDB. A new commit starts a new comparison.
-  ASAPBENCH_COMMIT: bb65e7998b0bb7163cd8e79fa314e965b26ecf47
+  ASAPBENCH_COMMIT: 4bfe3d9214801c186d1ce4b2a1882b8ea9548571
   USE_CASES: ${{ inputs.use_cases || '3 4 5' }}
   TRIALS: ${{ inputs.trials || '3' }}
   MARGIN: ${{ inputs.margin || '0.10' }}
@@ -101,6 +101,10 @@ jobs:
         run: |
           sed -i "s/^  commit: .*/  commit: $GITHUB_SHA/" systems/asapdb.yaml
           grep -qx "  commit: $GITHUB_SHA" systems/asapdb.yaml
+          # The use cases ask right after they write everything, so AsapDB has to know that the data is
+          # complete; by default ASAPBench does not tell it, as an ordinary sender would not.
+          sed -i 's/^  asapquery_backend_no_completion_signal: .*/  asapquery_backend_no_completion_signal: false/' systems/asapdb.yaml
+          grep -qx '  asapquery_backend_no_completion_signal: false' systems/asapdb.yaml
           target/release/asapbench system-bench install systems/asapdb.yaml
 
       # A use case that fails does not stop the others; the comparison reports it.
