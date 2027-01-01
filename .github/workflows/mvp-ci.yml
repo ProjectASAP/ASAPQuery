@@ -71,9 +71,15 @@ jobs:
       - name: Check Docker Compose files
         working-directory: AsapDB
         run: |
-          docker compose -f deployment/standalone.yml config --quiet
+          if docker compose -f deployment/standalone.yml config --quiet; then
+            echo "deployment/ must not start without WORKLOAD"; exit 1
+          fi
+          docker compose -f quickstart/standalone.yml config --quiet
+          WORKLOAD=/workload.json docker compose -f deployment/standalone.yml config --quiet
           for database in prometheus victoriametrics; do
-            DATABASE=$database docker compose -f deployment/drop-in.yml config --quiet
+            export DATABASE=$database
+            docker compose -f quickstart/drop-in.yml config --quiet
+            WORKLOAD=/workload.json docker compose -f deployment/drop-in.yml config --quiet
           done
 
       # Links in every tracked Markdown file (published pages stay inside the

@@ -25,7 +25,7 @@ on port 8088, and skip to [Send sample data](#send-sample-data):
 
 ```sh
 ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
-WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" SAMPLE_DATA=0 \
+WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" \
   docker compose -f deployment/standalone.yml up --build
 ```
 

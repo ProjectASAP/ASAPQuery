@@ -1,7 +1,9 @@
 # For drop-in.yml: samples go to AsapDB, which writes them to VictoriaMetrics.
 services:
   asapdb:
-    labels: {existing-database: victoriametrics}
+    command:
+      - >-
+        --set=existing_database={type: victoriametrics, url: "http://database:8428", ingest_through: asapdb}
     # Stopped first, so that its last writes still reach the database.
     depends_on: [database]
 
@@ -19,22 +21,13 @@ services:
       start_period: 1m
       start_interval: 1s
 
-  sample-data:
-    depends_on:
-      database: {condition: service_healthy}
-
   monitoring:
-    labels: {existing-database: victoriametrics}
-    configs: [{source: monitoring-database, target: /etc/prometheus/scrape.d/database.yml}]
+    # The name differs per database: Compose starts a new container when it
+    # changes, not when only the content does.
+    configs: [{source: monitoring-victoriametrics, target: /etc/prometheus/scrape.d/database.yml}]
 
 configs:
-  asapdb:
-    content: |
-      existing_database:
-        type: victoriametrics
-        url: http://database:8428
-        ingest_through: asapdb
-  monitoring-database:
+  monitoring-victoriametrics:
     content: |
       scrape_configs:
         - job_name: database

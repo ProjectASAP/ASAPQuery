@@ -1,0 +1,6 @@
+# For drop-in.yml: the sample data goes to Prometheus, which sends AsapDB a copy.
+services:
+  sample-data:
+    command: [--workload=/workload.json, "--url=http://database:9090/api/v1/write"]
+    depends_on:
+      database: {condition: service_healthy}

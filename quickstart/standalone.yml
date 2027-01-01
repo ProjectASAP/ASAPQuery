@@ -1,0 +1,14 @@
+# The quickstart: deployment/standalone.yml with an example workload and sample
+# data. Run from the repository root:
+#
+#   docker compose -f quickstart/standalone.yml up -d
+#   docker compose -p asapdb-quickstart down -v     # also deletes the data
+#
+# Open http://localhost:3000 after about two minutes: the example's queries read a
+# full minute of data. For your own data, use deployment/.
+name: asapdb-quickstart
+include:
+  - path:
+      - ../deployment/standalone.yml
+      - sample-data.yml
+    env_file: example.env
