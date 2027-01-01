@@ -1,19 +1,27 @@
 # Demo: AsapDB next to Prometheus or VictoriaMetrics
 
-The quickest way to try AsapDB. The demo runs AsapDB and Prometheus or VictoriaMetrics
-side by side, with the same sample data and the same queries. A Grafana dashboard
-compares their query results, resource usage, query latency and query accuracy. For your
-own data, use [`deployment/`](../deployment/).
+AsapDB is a database for queries that run again and again, such as those of a dashboard.
+A workload file describes the queries and the data. This demo is the quickest way to try
+AsapDB: it runs AsapDB next to Prometheus or VictoriaMetrics, with the same sample data and
+the same queries. A Grafana dashboard compares their query results, resource usage, query
+latency and query accuracy. For your own data, use [`deployment/`](../deployment/).
 
 ## Running the demo
 
+The demo has two modes. In standalone mode, AsapDB runs alone. In drop-in mode, AsapDB runs
+in front of an existing database. Both modes compare AsapDB with a separate system,
+Prometheus by default.
+
 Stop any AsapDB deployment on the same host first: it uses the same ports and the
-container name `asapdb`. Then run one of:
+container name `asapdb`. Then run one of the commands from the root of the repository:
 
 ```sh
-docker compose -f demo/standalone.yml up -d --build   # AsapDB alone, compared with Prometheus
-docker compose -f demo/drop-in.yml up -d --build      # AsapDB in front of a database, compared with Prometheus
+docker compose -f demo/standalone.yml up -d --build   # standalone mode
+docker compose -f demo/drop-in.yml up -d --build      # drop-in mode
 ```
+
+The first start builds AsapDB and can take more than 10 minutes. Subsequent starts take
+less than a minute.
 
 When the command returns, open <http://localhost:3000>. To stop the demo and delete its
 data:
@@ -22,7 +30,7 @@ data:
 docker compose -p asapdb-demo down -v
 ```
 
-Run this command also:
+Also run `down -v`:
 
 - **Before you change the Compose file, `DATABASE`, `COMPARED_SYSTEM` or the workload.**
   Otherwise the dashboard mixes the old and the new run, and can show one system's
@@ -41,9 +49,12 @@ Settings are environment variables:
   window of its queries, e.g. 660 for `[10m]`.
 - `CPUS`, `MEMORY`: the limit for each of AsapDB, the compared system and the database
   behind AsapDB, e.g. `CPUS=2 MEMORY=4g`. There is no limit by default.
+- `DATABASE`: the database behind AsapDB in drop-in mode, `prometheus` (default) or
+  `victoriametrics`.
+- `LISTEN_ADDRESS`, `GRAFANA_PASSWORD`: as in the
+  [deployment](../docs/user-guide/operate/configuration.md#docker).
 
-`DATABASE` (for `drop-in.yml`), `LISTEN_ADDRESS` and `GRAFANA_PASSWORD` of
-[`deployment/`](../deployment/) work too. Use the same values every time you run `up`.
+Use the same values every time you run `up`.
 
 **Disk usage:** Prometheus writes about 7 GB per hour with the default workload. It
 deletes old data at about 20 GB, and VictoriaMetrics after one day. The demo does not
@@ -77,8 +88,9 @@ sample data ──> compared system <──┘
 
 ## Reading the dashboard
 
-Select a query at the top, and how many series of its result to show. The result graphs
-show this query. All other graphs cover all queries of the workload.
+Select a query at the top, and how many series of its result to show, at most 20. The
+result graphs show the selected query. The other graphs cover all queries of the
+workload; "Accuracy" has one line for each query.
 
 ### Default workload
 
@@ -90,9 +102,11 @@ your hardware and your workload.
   queries. The queries arrive together and wait for the same sketches, so their latencies
   are similar.
 - **Prometheus' latency rises for about 6 minutes.** It reads the samples of the last
-  5 minutes to find the newest one of each series. Compare latencies after that.
+  5 minutes to find the newest one of each series. Compare latencies after the first
+  6 minutes.
 - **A slow query is not sent again until it has finished.** Its results then appear late
-  or are missing.
+  or are missing. Slow queries can affect both systems, because they compete for the same
+  CPUs.
 
 ### Measurements
 
@@ -111,10 +125,12 @@ your hardware and your workload.
 - **Accuracy:** the results of both systems for the same time. A series that AsapDB did
   not return counts as 0 %. The compared system is the reference, but not always exact:
   the `rate()` and `increase()` of VictoriaMetrics differ from those of Prometheus and
-  AsapDB by up to 1 % on the sample data. With VictoriaMetrics and the default workload,
-  accuracy can also drop by several percent for a few seconds.
+  AsapDB by up to 1 % on the sample data. With VictoriaMetrics, the graph can also
+  drop by several percent for a few seconds: a busy VictoriaMetrics may not return its
+  newest samples yet.
 
 In drop-in mode, AsapDB's CPU, memory and disk include the database behind it.
+VictoriaMetrics uses more memory on a host that has more, unless you set `MEMORY`.
 
 To list failed queries, and those answered by the database behind AsapDB (`forwarded`):
 
@@ -130,7 +146,7 @@ docker exec asapdb-demo-monitoring-1 wget -qO- http://comparison:9100/metrics | 
 - **After a restart of AsapDB,** results can be wrong until the queries no longer need
   samples from the downtime.
 - **On a busy host,** a system may not take in all samples in time. The graph "Samples
-  not ingested" shows this, and so does the log of the generator:
+  not ingested" shows the missing samples, and so does the log of the generator:
   `docker logs asapdb-demo-sample-data-1` for AsapDB, `asapdb-demo-compared-data-1` for
   the compared system.
 
