@@ -1,7 +1,10 @@
-name: asapdb
+name: asapdb-demo
 include:
   - path:
       - ../deployment/drop-in.yml
+      - ../quickstart/sample-data.yml
+      - ../quickstart/databases/${DATABASE:-prometheus}.yml
       - ${COMPARED_SYSTEM:-prometheus}.yml
       - comparison.yml
       - database-${DATABASE:-prometheus}.yml
+    env_file: workload.env

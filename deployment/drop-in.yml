@@ -1,15 +1,18 @@
-# AsapDB in front of a database, which answers every query the workload does
-# not list. Everything of standalone.yml, and one database:
+# AsapDB in front of a database: everything of standalone.yml, and one database.
 #
+#   export WORKLOAD=/path/to/workload.json
 #   docker compose -f deployment/drop-in.yml up -d --build                            # Prometheus
 #   DATABASE=victoriametrics docker compose -f deployment/drop-in.yml up -d --build   # VictoriaMetrics
-#   docker compose -f deployment/drop-in.yml down -v     # also deletes the data
+#   docker compose -p asapdb down     # with -v, also deletes the data
 #
-# For `down`, use the same file and the same DATABASE as for `up`. After you
-# change either, add --remove-orphans to `up`.
+# Send your samples to Prometheus, which sends AsapDB a copy
+# (http://localhost:9090/api/v1/write, or add a scrape job in
+# databases/prometheus.yml), or with VictoriaMetrics to AsapDB
+# (http://localhost:8088/api/v1/write).
 #
-# The settings are those of standalone.yml, except EXISTING_DATABASE: for a
-# database that you already run, use standalone.yml.
+# After you change the file or DATABASE, add --remove-orphans to `up`. The other
+# settings are those of standalone.yml. These files set `existing_database`
+# themselves: for a database that you already run, use standalone.yml and asapdb.yaml.
 name: asapdb
 include:
   - path:

@@ -1,8 +1,8 @@
 # VictoriaMetrics as the compared system, with its own sample data for the same
 # workload. It shares nothing with AsapDB. On its own:
 #
-#   docker compose -f demo/victoriametrics.yml up -d
-name: asapdb
+#   docker compose --env-file demo/workload.env -f demo/victoriametrics.yml up -d
+name: asapdb-demo
 services:
   compared:
     image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
@@ -19,7 +19,7 @@ services:
       start_interval: 1s
 
   compared-data:
-    extends: {file: ../deployment/standalone.yml, service: sample-data}
+    extends: {file: ../quickstart/sample-data.yml, service: sample-data}
     image: asapbench-datagen-compared  # two parallel builds cannot write one image name
     command: [--workload=/workload.json, "--url=http://compared:9090/api/v1/write"]
     depends_on: !override

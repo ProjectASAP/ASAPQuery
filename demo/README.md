@@ -9,8 +9,9 @@ docker compose -f demo/standalone.yml up -d --build   # AsapDB alone, compared w
 docker compose -f demo/drop-in.yml up -d --build      # AsapDB in front of a database, compared with Prometheus
 ```
 
-Open <http://localhost:3000>. To stop and delete the data, run the same
-command with `down -v` instead of `up -d --build`.
+Open <http://localhost:3000>. To stop it and delete the data, run `docker compose
+-p asapdb-demo down -v`. Stop a deployment or a quickstart first: they use the
+same ports and the container name `asapdb`.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -18,16 +19,13 @@ command with `down -v` instead of `up -d --build`.
 | `WORKLOAD` | the quickstart's workload | Your own [workload file](../docs/api-reference/formats/workload-file.md), by its absolute path. It needs PromQL queries. |
 | `CPUS`, `MEMORY` | no limit | The same limit for AsapDB, for the compared system and for the database behind AsapDB, e.g. `CPUS=2 MEMORY=4g` |
 
-The settings of [`deployment/`](../deployment/) work too, such as `DATABASE`
-for `drop-in.yml`. Three things to know:
+`DATABASE` (for `drop-in.yml`), `LISTEN_ADDRESS` and `GRAFANA_PASSWORD` of
+[`deployment/`](../deployment/) work too. Two things to know:
 
-- Set the same values for `down` as for `up`. When you change from one file or
-  system to another, add `--remove-orphans` to `up`.
-- After you edit the workload file, restart what reads it: `docker compose -f
-  demo/standalone.yml restart asapdb sample-data compared-data comparison`.
-- `SAMPLE_DATA=0` stops the data of the compared system too. Send your samples to
-  the deployment, as without the demo, and the same samples to the compared
-  system at `http://localhost:9091/api/v1/write`.
+- Set the same values every time you run `up`. When you change from one file or
+  system to another, add `--remove-orphans`.
+- After you edit the workload file, restart what reads it: `docker compose
+  -p asapdb-demo restart asapdb sample-data compared-data comparison`.
 
 ## What runs
 
@@ -37,12 +35,13 @@ sample data ──> AsapDB  <──┐
 sample data ──> compared <─┘
 ```
 
-- **AsapDB** is the normal deployment from `deployment/`. The demo changes one
-  setting: AsapDB does not wait for late samples (see below).
+- **AsapDB** is the deployment of `deployment/` with the quickstart's sample data.
+  The demo changes one setting, in `asapdb.yaml`: AsapDB does not wait for late
+  samples (see below).
 - **The compared system** (`prometheus.yml` or `victoriametrics.yml`) has its
   own copy of the same sample data. It is not the database behind AsapDB in
   drop-in mode. It also starts alone:
-  `docker compose -f demo/prometheus.yml up -d`.
+  `docker compose --env-file demo/workload.env -f demo/prometheus.yml up -d`.
 - **The comparison** (`comparison.yml`) sends the queries, measures both
   systems, and adds the dashboard `comparison.json`. The program is
   [live-comparison](https://github.com/ProjectASAP/ASAPBench/tree/main/tools/live-comparison)
@@ -55,8 +54,6 @@ sample data ──> compared <─┘
 - **Cost in drop-in mode** counts the database behind AsapDB on AsapDB's side:
   you run both. VictoriaMetrics takes memory according to what it may use, so
   without `MEMORY` its number depends on the machine.
-- **The cost of an `EXISTING_DATABASE` is missing.** It runs outside the demo, so
-  the dashboard shows AsapDB's own cost only.
 - **The first two minutes** do not count. AsapDB refuses most queries until it
   has the data of their whole window, while the compared system answers from the
   part it has. The two start to get data at slightly different moments, so the

@@ -64,11 +64,10 @@ instead of VictoriaMetrics.
 
 ## With Docker
 
-`EXISTING_DATABASE` holds the same setting on one line:
+`ASAPDB_CONFIG` names the same settings file:
 
 ```sh
-EXISTING_DATABASE='{type: prometheus, url: "http://prometheus:9090", ingest_through: existing_database}' \
-  WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" SAMPLE_DATA=0 \
+WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" ASAPDB_CONFIG="$PWD/asapdb.yaml" \
   docker compose -f deployment/standalone.yml up --build
 ```
 

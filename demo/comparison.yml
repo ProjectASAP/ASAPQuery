@@ -13,7 +13,7 @@ services:
       DELAY_S: 5
     volumes:
       - type: bind
-        source: ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}
+        source: ${WORKLOAD}
         target: /workload.json
         read_only: true
         bind: {create_host_path: false}
@@ -33,9 +33,7 @@ services:
     volumes: ["../demo/comparison.json:/etc/dashboards/comparison.json:ro"]
 
   asapdb:
-    # As in deployment/standalone.yml, and the last flag: the compared systems do
-    # not wait for late samples either.
-    command: [serve, --workload=/workload.json, --config=/asapdb.yaml, --data-dir=/data, --set=ingest.allowed_lateness_ms=0]
+    volumes: ["../demo/asapdb.yaml:/asapdb.yaml:ro"]
     # The same limits for both systems; 0 is no limit.
     cpus: "${CPUS:-0}"
     mem_limit: "${MEMORY:-0}"

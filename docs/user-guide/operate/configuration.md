@@ -191,39 +191,74 @@ workload.json --out plan.json` and start the server with `--plan plan.json`.
 
 ## Docker
 
-Two Docker Compose files run AsapDB with Grafana, one for each of the
-[two ways to run](../two-ways-to-run.md):
+Docker Compose files run AsapDB with Grafana, one for each of the
+[two ways to run](../two-ways-to-run.md). The files in `deployment/` are for your own
+data, and have no example in them. The files in `quickstart/` are the same deployment
+with an example workload, sample data for it, and a dashboard with its results:
 
 | File | What it starts |
 |---|---|
-| `deployment/standalone.yml` | AsapDB, Grafana (port 3000), sample data, and a small Prometheus that records only the metrics of AsapDB itself |
+| `deployment/standalone.yml` | AsapDB, Grafana (port 3000), and a small Prometheus that records only the metrics of AsapDB itself |
 | `deployment/drop-in.yml` | The same, and Prometheus or VictoriaMetrics behind AsapDB |
+| `quickstart/standalone.yml`, `quickstart/drop-in.yml` | The same as the file of that name in `deployment/`, with the example |
 
-As they are, they show an example. Its queries read the last minute of data, so
-Grafana's panels stay empty until a full minute of data has arrived. For your own
-deployment, set these environment variables:
+To try the example, no setting is needed:
+
+```sh
+docker compose -f quickstart/standalone.yml up -d
+```
+
+Open Grafana on port 3000 after about two minutes. The example's queries read a full
+minute of data, and AsapDB waits for late samples before it answers. Until then, the
+request rate is too low, and the panel with the 99th percentile shows an error.
+
+The quickstart always runs with AsapDB's default settings, not with yours. Stop it before
+you start your own deployment on the same host, because both use the same ports and the
+container name `asapdb`. This stops every part of it and deletes its data:
+
+```sh
+docker compose -p asapdb-quickstart down -v
+```
+
+To deploy AsapDB, first copy the file with its settings out of the repository, so that an
+update does not touch your settings and a password in them is not committed by mistake:
+
+```sh
+cp deployment/asapdb.yaml /path/to/asapdb.yaml
+```
+
+Then start it with your workload file, and send your samples to port 8088:
+
+```sh
+WORKLOAD=/path/to/workload.json ASAPDB_CONFIG=/path/to/asapdb.yaml GRAFANA_PASSWORD=choose-one \
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
+  docker compose -f deployment/standalone.yml up -d --build
+```
+
+After you change the settings or the workload file, run `docker restart asapdb`. After you
+update the repository, run the `up` command again, with `--build`.
+
+For a database that you already run, write
+[`existing_database`](../../cli-reference/configuration.md#existing_database) in the
+settings; a database on the Docker host has the address `host.docker.internal`. A setting
+that names a file works only if you also mount that file in the container, and port 4317,
+for OTLP over gRPC, is not published: add `volumes` or `ports` to the service `asapdb` in a
+second Compose file, and name it after the first (`-f deployment/standalone.yml -f mine.yml`).
+
+Docker Compose reads these environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WORKLOAD` | `docs/examples/user-guide/quickstart-workload.json` | The absolute path of the workload file. Every user must be able to read it. After you edit it, run `docker compose -f deployment/standalone.yml restart asapdb sample-data`. Grafana's query results dashboard shows the queries of the default workload only; the resources dashboard works for any |
-| `SAMPLE_DATA` | `1` | `0` sends no sample data, so that you can send your own |
-| `DATABASE` | `prometheus` | `drop-in.yml` only: `prometheus`, which keeps 15 days of data, or `victoriametrics`, which keeps 1 month. The files in `deployment/databases/` say how to change that |
-| `EXISTING_DATABASE` | none | `standalone.yml` only: the `existing_database` setting on one line, for a database that you already run. Everyone who can run `docker` on the host can read it with `docker inspect`, so do not put a password in the URL |
+| `WORKLOAD` | none; required by `deployment/` | The absolute path of the workload file. Every user must be able to read it. In `quickstart/`, it takes the place of the example, and the sample data follows it; after you edit the file there, run `docker compose -p asapdb-quickstart restart asapdb sample-data` |
+| `ASAPDB_CONFIG` | `deployment/asapdb.yaml` | `deployment/` only: the absolute path of your copy of that file. Every user must be able to read it, or only AsapDB's user: `sudo chown 10001` and `sudo chmod 600`, for a file with a password |
+| `DATABASE` | `prometheus` | `drop-in.yml` only: `prometheus`, which keeps 15 days of data, or `victoriametrics`, which keeps 1 month. The files in `deployment/databases/` say how to change that. They set `existing_database` themselves and replace all of that group in your settings, also `timeout_seconds` and `write_queue_max_bytes`; to change those, add them in `deployment/databases/` |
 | `LISTEN_ADDRESS` | `127.0.0.1` | The host address of every port. With the default, only programs on the host can connect. Senders in containers or on other machines need `0.0.0.0`, and so does an existing Prometheus that sends AsapDB a copy from there. AsapDB asks for no password, so do this only on a network you trust |
 | `GRAFANA_PASSWORD` | `admin` | The password of Grafana's user `admin`, who can change everything. Set it before the first start; later, change it in Grafana. Anyone can view the dashboards without it |
 | `ASAPDB_COMMIT` | none | When building the image: the git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
 
-Set the same variables for every `docker compose` command, or write them in
-`deployment/.env`. To stop, use `down` with the same file and `DATABASE` as for `up`; `-v`
-also deletes the data of the services in that file. When you change from one file or database to another, add
-`--remove-orphans` to `up`. The data of the earlier database stays until you delete its
-volume, for example with `docker volume rm asapdb_prometheus`.
+Set the same variables for every `up`, or write them in `deployment/.env`, which the
+quickstart does not read. When you change from one file or database to another, add
+`--remove-orphans`.
 
-For example, your own workload and your own data, in front of the Prometheus on the Docker host:
-
-```sh
-WORKLOAD=/path/to/workload.json SAMPLE_DATA=0 LISTEN_ADDRESS=0.0.0.0 GRAFANA_PASSWORD=choose-one \
-EXISTING_DATABASE='{type: prometheus, url: "http://host.docker.internal:9090", ingest_through: existing_database}' \
-ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
-  docker compose -f deployment/standalone.yml up -d --build
-```
+To stop the deployment, run `docker compose -p asapdb down`; with `-v`, it also deletes
+the data of AsapDB, Grafana and every database that you used.

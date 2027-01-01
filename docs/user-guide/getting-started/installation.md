@@ -12,7 +12,7 @@ docker build -f deployment/Dockerfile -t asapdb \
 ```
 
 `deployment/standalone.yml` uses that image to serve a workload ([Configuration](../operate/configuration.md#docker) lists its
-environment variables).
+settings).
 
 ## Cargo install
 

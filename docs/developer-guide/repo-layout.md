@@ -38,6 +38,7 @@ AsapDB/
 ├── asap-examples/
 ├── eval/
 ├── deployment/
+├── quickstart/
 ├── demo/
 ├── tools/
 │   └── planner/                       # the planner's manual developer tools (DAG viewer, calibration gate, …)
@@ -76,7 +77,8 @@ AsapDB/
 | `asap-integration-tests/` | End-to-end tests, their workloads, and the crate-graph check |
 | `asap-examples/` | Runnable examples (`cargo run -p asap-examples --example <name>`), such as `remote_write_load` and the library guide's `plan_a_workload` |
 | `eval/` | Comparisons with other systems; see [eval/README.md](https://github.com/ProjectASAP/AsapDB/blob/main/eval/README.md) |
-| `deployment/` | Docker image, the Docker Compose deployment (`standalone.yml`, `drop-in.yml`), and `monitoring/` (Prometheus, exporters, Grafana) |
+| `deployment/` | Docker image, the Docker Compose deployment (`standalone.yml`, `drop-in.yml`, AsapDB's settings in `asapdb.yaml`), and `monitoring/` (Prometheus, exporters, Grafana) |
+| `quickstart/` | The same deployment with an example: `standalone.yml` and `drop-in.yml` include those of `deployment/` and add the workload `workload.json`, a generator of sample data and a Grafana dashboard |
 | `demo/` | Docker Compose demo: the deployment next to Prometheus or VictoriaMetrics, with a dashboard of cost, performance and accuracy |
 | `tools/planner/` | The planner's manual developer tools: `dag-viewer/`, `calibration_gate/`, `planner-bench/`, `clickhouse/`, `metrics_observability/` |
 | `scripts/` | `public-api.sh`, and `ci/`: the CI check scripts (planner external-consumer build, vendored MetricsQL parser baseline, docs check) |
