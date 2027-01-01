@@ -24,8 +24,9 @@ const EXTRA_RETENTION_S: i64 = 10;
 const SERIES: i64 = 3;
 
 /// A data plane running `queries`, each every 10 s, from raw samples alone,
-/// keeping samples `EXTRA_RETENTION_S` longer than they need.
-fn data_plane(queries: &[&str]) -> (Router, Arc<DataPlane>) {
+/// keeping samples `EXTRA_RETENTION_S` longer than they need, and waiting
+/// `lateness_s` for late samples.
+fn data_plane(queries: &[&str], lateness_s: i64) -> (Router, Arc<DataPlane>) {
     let repeating: Vec<_> = queries
         .iter()
         .map(|query| {
@@ -51,6 +52,7 @@ fn data_plane(queries: &[&str]) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         ingestion: IngestionOptions {
             view_retention_margin_ms: EXTRA_RETENTION_S as u64 * 1000,
+            allowed_lateness_ms: lateness_s as u64 * 1000,
             ..defaults.ingestion
         },
         ..defaults
@@ -60,8 +62,7 @@ fn data_plane(queries: &[&str]) -> (Router, Arc<DataPlane>) {
     (router(state.clone()), state)
 }
 
-/// Writes each metric's samples at `time_s`, all of value `time_s`, and
-/// waits until the watermark is there.
+/// Writes each metric's samples at `time_s`, all of value `time_s`.
 async fn write_second(app: &Router, metrics: &[&str], time_s: i64) {
     let label = |name: &str, value: String| Label {
         name: name.into(),
@@ -83,6 +84,10 @@ async fn write_second(app: &Router, metrics: &[&str], time_s: i64) {
         })
         .collect();
     common::remote_write(app, timeseries).await;
+}
+
+/// Waits until the watermark is at `time_s`.
+async fn watermark(app: &Router, time_s: i64) {
     common::barrier(app, time_s * 1000).await;
 }
 
@@ -102,10 +107,11 @@ async fn answer(app: &Router, query: &str, time_s: i64) -> (StatusCode, Option<f
 /// refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plan_that_needs_one_second_keeps_little_more_than_the_extra_time() {
-    let (app, state) = data_plane(&[LATEST]);
+    let (app, state) = data_plane(&[LATEST], 0);
     let mut most_samples = 0;
     for now_s in 1..=150 {
         write_second(&app, &["data"], now_s).await;
+        watermark(&app, now_s).await;
         most_samples = most_samples.max(common::metric(&state, "asap_raw_data_samples ") as i64);
         let oldest_s = now_s - EXTRA_RETENTION_S;
         if oldest_s >= 1 {
@@ -131,10 +137,11 @@ async fn a_plan_that_needs_one_second_keeps_little_more_than_the_extra_time() {
 /// neither holds a minute more than it needs.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_metrics_with_different_retentions_are_both_answered() {
-    let (app, state) = data_plane(&[LATEST, TWO_MINUTES]);
+    let (app, state) = data_plane(&[LATEST, TWO_MINUTES], 0);
     let mut most_samples = 0;
     for now_s in 1..=220 {
         write_second(&app, &["data", "other"], now_s).await;
+        watermark(&app, now_s).await;
         most_samples = most_samples.max(common::metric(&state, "asap_raw_data_samples ") as i64);
         let oldest_s = now_s - EXTRA_RETENTION_S;
         if oldest_s < 121 {
@@ -153,8 +160,75 @@ async fn two_metrics_with_different_retentions_are_both_answered() {
         );
     }
     let seconds = most_samples / SERIES;
+    // 11 s and 130 s needed, and of each a pane of 130 / 16 s and the
+    // second being written and the one evicted after the count.
     assert!(
-        (141..=151).contains(&seconds),
+        (141..=162).contains(&seconds),
         "{seconds} s of samples held"
     );
+}
+
+/// With samples allowed 5 s late, they are kept 5 s longer, and no more
+/// than a pane beyond that. Every fifth second's samples come 3 s late,
+/// after newer ones and mostly into an older pane: they are answered, as is
+/// the oldest time to answer, at every second.
+#[tokio::test(flavor = "multi_thread")]
+async fn late_samples_are_kept_and_answered_across_panes() {
+    const LATENESS_S: i64 = 5;
+    let (app, state) = data_plane(&[LATEST], LATENESS_S);
+    let mut most_samples = 0;
+    for now_s in 1..=100 {
+        if now_s % 5 != 0 {
+            write_second(&app, &["data"], now_s).await;
+        }
+        if now_s > 3 && (now_s - 3) % 5 == 0 {
+            write_second(&app, &["data"], now_s - 3).await;
+        }
+        let watermark_s = now_s - LATENESS_S;
+        if watermark_s < 1 {
+            continue;
+        }
+        watermark(&app, watermark_s).await;
+        most_samples = most_samples.max(common::metric(&state, "asap_raw_data_samples ") as i64);
+        for time_s in [watermark_s, watermark_s - LATENESS_S - EXTRA_RETENTION_S] {
+            if time_s >= 1 {
+                assert_eq!(
+                    answer(&app, LATEST, time_s).await,
+                    (StatusCode::OK, Some(time_s as f64)),
+                    "at {now_s} s"
+                );
+            }
+        }
+    }
+    assert_eq!(state.engine.stats().samples_dropped_late, 0);
+    // 5 s ahead of the watermark and 5 + 11 s behind it, a pane, and the
+    // second evicted after the count.
+    let seconds = most_samples / SERIES;
+    assert!((19..=26).contains(&seconds), "{seconds} s of samples held");
+}
+
+/// A sample sent again is dropped whichever pane it is in: the one still
+/// being written, or an older one the watermark has not passed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_sample_in_an_older_pane_is_dropped() {
+    let (app, state) = data_plane(&[LATEST], 5);
+    const SECONDS: i64 = 40;
+    let mut repeated = 0;
+    for now_s in 1..=SECONDS {
+        write_second(&app, &["data"], now_s).await;
+        for again_s in [now_s, now_s - 2, now_s - 4] {
+            if again_s >= 1 {
+                write_second(&app, &["data"], again_s).await;
+                repeated += SERIES;
+            }
+        }
+        if now_s > 5 {
+            watermark(&app, now_s - 5).await;
+        }
+    }
+    watermark(&app, SECONDS).await;
+    let stats = state.engine.stats();
+    assert_eq!(stats.samples_accepted as i64, SERIES * SECONDS);
+    assert_eq!(stats.samples_duplicate as i64, repeated);
+    assert_eq!(stats.samples_dropped_late, 0);
 }

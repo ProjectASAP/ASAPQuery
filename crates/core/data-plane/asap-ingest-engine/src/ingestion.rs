@@ -189,9 +189,10 @@ pub(crate) enum IngestionError {
 /// least this often.
 const MAX_PANE_WIDTH_MS: i64 = 60_000;
 
-/// In a plan with no refresh groups, panes are not made narrower than this:
-/// raw samples are rarely less than a second apart, so narrower panes would
-/// hold a sample per series each and free no memory earlier.
+/// In a plan with no refresh groups, panes are not made narrower than this.
+/// Whatever its width, a pane costs memory for every series beside its
+/// samples ([`MAX_PANES_PER_LONGEST_RETENTION`]), so very narrow panes cost
+/// more than the samples they free.
 const MIN_RAW_ONLY_PANE_WIDTH_MS: i64 = 1_000;
 
 /// In a plan with no refresh groups, the metric kept shortest spans about
@@ -199,9 +200,13 @@ const MIN_RAW_ONLY_PANE_WIDTH_MS: i64 = 1_000;
 /// needed.
 const PANES_PER_SHORTEST_RETENTION: i64 = 4;
 
-/// ... and narrowing the panes for it gives the metric kept longest at most
-/// about this many: a read walks every pane of its range.
-const MAX_PANES_PER_LONGEST_RETENTION: i64 = 240;
+/// In a plan with no refresh groups, panes are not made so narrow that the
+/// metric kept longest spans more than about this many. Each pane holds a
+/// list of its series and, once a query reads it whole, a copy of every
+/// series' identity text ([`RawData::bytes`] does not count the copies).
+/// Many panes of a long retention therefore cost more memory than the
+/// samples of the short one that they free, and take longer to read.
+const MAX_PANES_PER_LONGEST_RETENTION: i64 = 16;
 
 /// How much longer than the allowed lateness past a window's end the idle
 /// watermark waits before closing it ([`Ingestion::idle_watermark_at`]): for
@@ -233,8 +238,9 @@ struct CollectorArrival {
 /// [`MAX_PANE_WIDTH_MS`]), so panes tile every window. It is not narrowed
 /// for the retentions: a shard forgets a pane's sample times once the
 /// watermark passes it ([`crate::sample_times`]), and a pushed group keeps
-/// no raw samples to read them back from, so with panes narrower than its
-/// windows a sample sent twice would count twice.
+/// no raw samples to read them back from. A sample sent again into a window
+/// still open then counts twice. It already happens for windows wider than
+/// a pane; narrower panes would make it more frequent.
 ///
 /// Without, nothing is tiled, and the width only says how much longer than
 /// needed samples stay: a part of the shortest retention, bounded by the
@@ -2435,7 +2441,7 @@ mod tests {
 
     /// Without refresh groups, panes are a quarter of the shortest
     /// retention, within 1 s and 60 s, and not so narrow that the longest
-    /// retention spans more than 240 of them; keeping every sample leaves
+    /// retention spans more than 16 of them; keeping every sample leaves
     /// them at 60 s.
     #[test]
     fn panes_follow_the_retentions_without_refresh_groups() {
@@ -2446,8 +2452,9 @@ mod tests {
         assert_eq!(width(&[Some(1_000)]), 1_000);
         assert_eq!(width(&[Some(61_000)]), 15_250);
         assert_eq!(width(&[Some(HOUR)]), 60_000);
-        assert_eq!(width(&[Some(11_000), Some(310_000)]), 2_750);
-        assert_eq!(width(&[Some(11_000), Some(HOUR)]), 15_000);
+        assert_eq!(width(&[Some(11_000), Some(40_000)]), 2_750);
+        assert_eq!(width(&[Some(11_000), Some(320_000)]), 20_000);
+        assert_eq!(width(&[Some(11_000), Some(HOUR)]), 60_000);
         assert_eq!(width(&[Some(11_000), Some(24 * HOUR)]), 60_000);
         assert_eq!(width(&[Some(11_000), None]), 60_000);
     }

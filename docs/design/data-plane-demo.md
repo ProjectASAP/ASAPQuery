@@ -163,8 +163,9 @@ HTTP queries ─► query workers: one query run per worker thread over
   read raw samples, the width is a quarter of the shortest time a metric's
   samples are kept (its retention plus `storage.extra_retention_ms`), from
   1 s to 60 s: samples kept 11 s are in panes of 2.75 s. It is at least
-  1/240 of the longest such time, so a metric kept for long does not get
-  very many panes. Each Remote Write request's samples of a pane become
+  1/16 of the longest such time, because each pane also costs a list of its
+  series and, once a query reads it whole, a copy of their identity texts.
+  Each Remote Write request's samples of a pane become
   one immutable chunk, shared by `Arc`; once the watermark passes the pane,
   its chunks are compacted into one (a late sample adds a chunk, compacted
   again). Eviction drops whole panes once no window still to be closed and
