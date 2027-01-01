@@ -1,11 +1,18 @@
 # For drop-in.yml: samples go to AsapDB, which writes them to VictoriaMetrics.
 services:
+  asapdb:
+    labels: {existing-database: victoriametrics}
+    # Stopped first, so that its last writes still reach the database.
+    depends_on: [database]
+
   database:
     image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
     restart: unless-stopped
+    # Keeps 1 month of data; change it with --retentionPeriod.
     command: [--storageDataPath=/storage]
     ports: ["${LISTEN_ADDRESS:-127.0.0.1}:8428:8428"]
     volumes: [victoriametrics:/storage]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     healthcheck:
       test: [CMD, wget, -q, --spider, "http://127.0.0.1:8428/health"]
       interval: 5s
@@ -17,6 +24,7 @@ services:
       database: {condition: service_healthy}
 
   monitoring:
+    labels: {existing-database: victoriametrics}
     configs: [{source: monitoring-database, target: /etc/prometheus/scrape.d/database.yml}]
 
 configs:

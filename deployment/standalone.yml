@@ -3,22 +3,29 @@
 #   docker compose -f deployment/standalone.yml up -d --build
 #   docker compose -f deployment/standalone.yml down -v     # also deletes the data
 #
-# Then open http://localhost:3000. drop-in.yml adds a database behind AsapDB.
+# Open http://localhost:3000 after about two minutes: AsapDB first needs a full
+# minute of data. drop-in.yml adds a database behind AsapDB.
 #
-# To deploy AsapDB for your own data, set these in the environment:
+# To deploy AsapDB for your own data, set these in the environment, for every
+# `docker compose` command (or in deployment/.env):
 #
 #   WORKLOAD           absolute path of your workload file: the queries AsapDB prepares for;
-#                      every user must be able to read the file
+#                      every user must be able to read the file. After you edit it:
+#                      docker compose -f deployment/standalone.yml restart asapdb sample-data
 #   SAMPLE_DATA=0      no sample data; send your own to http://<host>:8088/api/v1/write
 #   EXISTING_DATABASE  put AsapDB in front of a database that you already run, e.g.
 #                      '{type: prometheus, url: "http://host.docker.internal:9090", ingest_through: existing_database}'
-#   LISTEN_ADDRESS     0.0.0.0 opens the ports to other machines; nothing asks for a password
+#   LISTEN_ADDRESS     default 127.0.0.1: only programs on this host can connect. Senders in
+#                      containers or on other machines, such as that Prometheus, need 0.0.0.0.
+#                      AsapDB asks for no password: use it only on a network you trust
+#   GRAFANA_PASSWORD   password of Grafana's `admin`; set it before the first start
 #   ASAPDB_COMMIT      "$(git describe --always --dirty --exclude '*' --abbrev=40)" when building:
 #                      without it, AsapDB plans the workload again at every start
 #
-# Another Compose file can add to this one by mounting files, without editing it:
+# Another Compose file can add to this one by mounting files, without editing it.
+# Relative paths in that file start at deployment/ too, the folder of the first file:
 #
-#   network `asapdb`                                       reach asapdb:8088, grafana:3000
+#   network `asapdb`                                         reach asapdb:8088, grafana:3000
 #   grafana     /etc/grafana/provisioning/datasources/*.yml  more data sources
 #   grafana     /etc/dashboards/*.json                       more dashboards
 #   monitoring  /etc/prometheus/scrape.d/*.yml               more scrape_configs
@@ -37,9 +44,21 @@ services:
     ports: ["${LISTEN_ADDRESS:-127.0.0.1}:8088:8088"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
-      - ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}:/workload.json:ro
+      - &workload
+        type: bind
+        source: ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}
+        target: /workload.json
+        read_only: true
+        # A wrong path is an error, not a new empty folder.
+        bind: {create_host_path: false}
       - asapdb:/data
     configs: [{source: asapdb, target: /asapdb.yaml}]
+    # Compose starts a new container when a label changes, not when only the
+    # content of a config does.
+    labels: {existing-database: "${EXISTING_DATABASE:-}"}
+    # Longer than AsapDB's shutdown_timeout_seconds (20).
+    stop_grace_period: 30s
+    logging: &logging {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     healthcheck:
       # Fails until the workload is planned.
       test: [CMD, asapdb, status]
@@ -56,9 +75,10 @@ services:
     restart: unless-stopped
     command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write"]
     volumes:
-      - ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}:/workload.json:ro
+      - *workload
     depends_on:
       asapdb: {condition: service_healthy}
+    logging: *logging
 
   # Records AsapDB's own metrics (CPU, memory, query latency) for the resources
   # dashboard. Not a database for your data, and no port is published.
@@ -67,12 +87,14 @@ services:
     restart: unless-stopped
     configs: [{source: monitoring, target: /etc/prometheus/prometheus.yml}]
     volumes: [monitoring:/prometheus]
+    logging: *logging
 
   grafana:
     image: grafana/grafana:12.4.14@sha256:ae509d9ae8c1021ca32ec370a9ca975d40165eda9fccd1e1102d317ff8787cd7
     restart: unless-stopped
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
       # On a slow disk, the first start takes much longer without it.
       GF_DATABASE_WAL: "true"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dashboards/results.json
@@ -84,6 +106,7 @@ services:
       - ./grafana/results.json:/etc/dashboards/results.json:ro
       - ./grafana/resources.json:/etc/dashboards/resources.json:ro
       - grafana:/var/lib/grafana
+    logging: *logging
 
 configs:
   asapdb:
