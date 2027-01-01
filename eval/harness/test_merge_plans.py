@@ -133,6 +133,15 @@ class MergeWireVersion16(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different signs of data"):
             merge([a, b])
 
+    def test_evaluation_intervals_of_wire_version_21_follow_the_queries(self):
+        a, b = plan_a(), plan_b()
+        for plan in (a, b):
+            plan["wire_version"] = 21
+            plan["metric_signs"] = []
+        a["evaluation_intervals_ms"] = [10000]
+        b["evaluation_intervals_ms"] = [None, 5000]
+        self.assertEqual(merge([a, b])["evaluation_intervals_ms"], [10000, None, 5000])
+
     def test_no_plans_are_refused(self):
         with self.assertRaises(ValueError):
             merge([])

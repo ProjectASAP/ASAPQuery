@@ -441,6 +441,7 @@ pub struct InstallablePlan {
     pub wire_version: u32,            // INSTALLABLE_PLAN_WIRE_VERSION; versions the whole file
     pub dag: PhysicalASAPDAG,         // materialized-view and query-time Scan nodes carry retention_ms
     pub query_texts: Vec<String>,     // query i is answered by dag.roots[i]
+    pub evaluation_intervals_ms: Vec<Option<u64>>,     // query i is prepared at the multiples of it; None: no fixed interval
     pub free_variables: Vec<InstalledFreeVariable>,    // empty (omitted) for a workload without free variables
     pub metric_signs: Vec<MetricSign>,                 // the signs the accuracy guarantees rely on; checked at ingest
 }

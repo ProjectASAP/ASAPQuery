@@ -812,7 +812,11 @@ async fn a_plan_of_a_dag_installs_its_free_variables() {
             .unwrap();
     let rebuilt = asap_planner::InstallablePlan::of_dag(
         planned.plan.dag.clone(),
-        planned.plan.query_texts.clone(),
+        &lowered
+            .parsed
+            .query_workload()
+            .entries()
+            .collect::<Vec<_>>(),
         &lowered.parsed.query_workload().free_variables.clone(),
         &data,
     )

@@ -105,6 +105,7 @@ mod tests {
             wire_version: INSTALLABLE_PLAN_WIRE_VERSION,
             dag: dag.clone(),
             query_texts: Vec::new(),
+            evaluation_intervals_ms: Vec::new(),
             free_variables: Vec::new(),
             metric_signs: Vec::new(),
         }

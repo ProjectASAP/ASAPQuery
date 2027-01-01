@@ -16,7 +16,7 @@ as JSON. Its fields are in the [plan file format](../api-reference/formats/plan-
 | `.materialized_views()` | Each materialized view: its node, refresh mode, coverage, inputs and retention |
 | `.ingestion_refresh_groups()` | The views refreshed at ingestion, by refresh group, each group after the groups it reads: a runtime refreshes each group in one ingestion run per window |
 | `.raw_data_retention()` | How far back each raw-data source is kept for query-time scans |
-| `InstallablePlan::of_dag(dag, query_texts, …)` | Build a plan from a selected DAG, as `plan_installable` does |
+| `InstallablePlan::of_dag(dag, entries, …)` | Build a plan from a selected DAG, as `plan_installable` does |
 | `PhysicalASAPDAG::materialized_views()` and `.raw_data_retention()` (`asap_types::plan::materialized_view`) | What a runtime keeps for an installed DAG, derived from the DAG and the `retention_ms` installation sets: each materialized view (refresh mode, coverage, inputs, `retention()`: the node's `retention_ms` back from the newest evaluation, or, for a view refreshed once over an absolute window, until the plan is removed; its JSON then has `retention_ms: null`) and how far back each raw-data source is kept for query-time scans (each query-time `Scan`'s `retention_ms`) |
 
 Choose the export matching your intended handoff: an untimed semantic DAG is not

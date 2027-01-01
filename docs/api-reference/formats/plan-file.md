@@ -13,6 +13,7 @@ A plan is ASAPPlanner's `InstallablePlan`, written as JSON by
 | `wire_version` | The plan format version of the planner that wrote it |
 | `dag` | The selected `PhysicalASAPDAG`: `nodes` (each with its operator, output state, timing, lifetime and schema), `edges`, `roots` (one per query) and `scalar_roots`. Each materialized view and query-time `Scan` carries its `retention_ms`. |
 | `query_texts` | One per workload query, in workload order: query `i` is answered by `dag.roots[i]` |
+| `evaluation_intervals_ms` | One per query: the time between two evaluations the plan prepares, at the multiples of it; `null` for a query without a fixed interval. The server [moves a requested time back](../index.md#the-time-of-an-answer) to one of them. |
 | `free_variables` | The free variables the queries read; left out when there are none |
 | `metric_signs` | The metrics the plan scans whose values have one sign, each with its `sign` and `declared_by_workload` (`false` for the `_sum` and `_count` of a histogram or summary, whose sign the planner assumes); the server [checks its samples against it](../index.md#sign-checks) |
 
@@ -30,7 +31,7 @@ of 8 nodes, trimmed here:
 
 ```json
 {
-  "wire_version": 20,
+  "wire_version": 21,
   "dag": {
     "nodes": [
       {"id": 0,
@@ -48,6 +49,7 @@ of 8 nodes, trimmed here:
     "sum by (job) (rate(http_requests_total[1m]))",
     "topk by (job) (10, sum_over_time(http_requests_total[1m]))"
   ],
+  "evaluation_intervals_ms": [10000, 10000],
   "metric_signs": [
     {"metric": "http_requests_total", "sign": "non_negative", "declared_by_workload": true}
   ]
