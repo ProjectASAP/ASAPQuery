@@ -8,16 +8,14 @@ Open an issue that starts with a concrete example of the problem: the
 command, the input and what went wrong. Discuss the approach there before
 a large change.
 
-A PR needs no issue if its description is enough to review it. Open an issue
-when work is deferred, needs a decision, or spans several PRs.
-
 Assign the issue to yourself when you start work, and write `Closes #N` in
 the PR that finishes it.
 
-## Label the issue
+## Label issues and PRs
 
-Every issue has at least one type and at least one area. The issue templates
-set the type; add the area yourself. PRs need no labels.
+Every issue and every PR has at least one type and at least one area. The
+issue templates set the type; add the area yourself. On a PR, add both
+yourself.
 
 | Type | Use for |
 | --- | --- |
@@ -42,9 +40,10 @@ set the type; add the area yourself. PRs need no labels.
 | `area: tools and benchmarks` | `eval/`, `tools/` and `crates/benchmarks` |
 | `area: dev/ci` | CI, scripts, agent skills and repository upkeep |
 
-An issue about docs or tests uses the area that the docs or tests cover.
+An issue or PR about docs or tests uses the area that the docs or tests
+cover.
 
-Two more labels apply only to some issues:
+Two more labels apply only to some issues, not to PRs:
 
 - `needs-decision`: a person must decide something before work starts. Record
   the decision in the issue, then remove the label. Any other open issue is
