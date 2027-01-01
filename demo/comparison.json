@@ -405,7 +405,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum(rate(asap_thread_cpu_seconds_total[1m])) + (sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])) or vector(0))",
+          "expr": "sum(rate(process_cpu_seconds_total{job=\"asapdb\"}[1m])) + (sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])) or vector(0))",
           "legendFormat": "AsapDB"
         },
         {

@@ -87,7 +87,7 @@ The workload is four quantile queries over 100,000 series, each asked every 1 s.
 
 | Panel | How it is measured |
 |---|---|
-| CPU cores, Memory | What each system reports about itself. Memory includes the parts of files that are loaded, so it is higher than in `docker stats`. AsapDB's CPU value is a little too low, by about 0.001 cores, when it has almost nothing to do. |
+| CPU cores, Memory | What each system reports about itself. Memory includes the parts of files that are loaded, so it is higher than in `docker stats`. |
 | Disk | The size of each system's data folder. AsapDB keeps the raw samples that the queries need in memory. Prometheus and VictoriaMetrics keep all raw data, so they can also answer other queries and past times. |
 | Latency | The time until the whole result has arrived, for all queries of the last 5 minutes. With few queries, p99 is nearly the slowest one. |
 | Queries not finished within the refresh interval | The refresh interval is the interval of the query in the workload file. In drop-in mode, a result that came from the database behind AsapDB, and not from AsapDB's plan, counts as finished, but not in latency and accuracy. |
