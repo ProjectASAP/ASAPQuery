@@ -112,8 +112,8 @@ your hardware and your workload.
   5 minutes to find the newest one of each series. Compare latencies after the first
   6 minutes.
 - **The comparison does not send a slow query again until it has finished.** It skips the
-  requests that are due in the meantime. Slow queries can affect both systems, because they compete for the same
-  CPUs.
+  requests that are due in the meantime. Slow queries can affect both systems, because
+  they compete for the same CPUs.
 
 ### Measurements
 
