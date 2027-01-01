@@ -59,6 +59,7 @@ use asap_sketchlib::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::durable_files::{create_dir_durably, sync_dir};
 pub(crate) use crate::segment::FORMAT_VERSION;
 use crate::segment::{encode_fragment, RecordHead, Segment, SegmentHeader, SegmentTexts};
 pub(crate) use crate::segment::{ViewRead, WindowLocation};
@@ -228,22 +229,7 @@ const STARTED_FILE_NAME: &str = "started";
 /// only a directory that never held view data starts fresh, whatever
 /// plan or stream start it is started with.
 pub(crate) fn note_started(dir: &Path) -> std::io::Result<bool> {
-    let missing: Vec<PathBuf> = dir
-        .ancestors()
-        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.exists())
-        .map(Path::to_path_buf)
-        .collect();
-    std::fs::create_dir_all(dir)?;
-    // Each directory created is durable once its parent is synced.
-    for created in &missing {
-        // A relative path's top directory has the empty parent: the
-        // current directory.
-        match created.parent() {
-            Some(parent) if parent.as_os_str().is_empty() => sync_dir(Path::new("."))?,
-            Some(parent) => sync_dir(parent)?,
-            None => {}
-        }
-    }
+    create_dir_durably(dir)?;
     let path = dir.join(STARTED_FILE_NAME);
     if path.exists() {
         return Ok(true);
@@ -256,12 +242,6 @@ pub(crate) fn note_started(dir: &Path) -> std::io::Result<bool> {
         .sync_all()?;
     sync_dir(dir)?;
     Ok(held_data)
-}
-
-/// Syncs directory `dir`, so the entries created or renamed in it are
-/// durable.
-fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::File::open(dir)?.sync_all()
 }
 
 // Reached from outside only through `test_support`.

@@ -3,8 +3,7 @@ resolver = "2"
 members = [
     "asap-examples",
     "asap-integration-tests",
-    "bins/asapdb-cli",
-    "bins/asapdb-server",
+    "bins/asapdb",
     "crates/adapters/asap-ingest-file",
     "crates/adapters/asap-ingest-otlp",
     "crates/adapters/asap-ingest-prometheus-remote-write",

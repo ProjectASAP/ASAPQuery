@@ -154,7 +154,7 @@ impl ResourceLabels {
 }
 
 /// The resource attributes a list of names promotes, as a command line
-/// gives them (for example `--otlp-promote-resource-attributes`): each name
+/// gives them (for example `promote_resource_attributes`): each name
 /// trimmed, empty ones left out. The list written into a collector-views
 /// file and every receiver's flag go through this rule, so the collector
 /// and the receiver promote the same attributes.

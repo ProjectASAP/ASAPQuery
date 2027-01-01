@@ -168,7 +168,7 @@ impl DataStore for PushStore {
         request: &RawDataRequest,
         _context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
-        let metric = asap_storage_engine::stored_metric(source);
+        let metric = asap_executor::planner::workload::bounds::source_name(source);
         let (sender, receiver) = unbounded();
         let reader = Reader {
             metric: metric.to_string(),

@@ -45,12 +45,7 @@ fn data_plane(dir: &tempfile::TempDir) -> DataPlane {
         persist_threads: 2,
         ..EngineOptions::default()
     };
-    DataPlane::with_options(
-        serde_json::to_string(&plan).unwrap(),
-        "http://127.0.0.1:1".into(),
-        options,
-    )
-    .unwrap()
+    DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap()
 }
 
 /// Dropped, a data plane stops its engine, whose threads then end; one

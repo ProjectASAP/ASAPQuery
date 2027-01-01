@@ -4,16 +4,15 @@ Install AsapDB with Docker, Cargo, or from source.
 
 ## Docker image
 
-There is no published image yet. Build one from the repository root; it
-holds both executables:
+There is no published image yet. Build one from the repository root:
 
 ```sh
-docker build -f deployment/Dockerfile -t asapdb .
+docker build -f deployment/Dockerfile -t asapdb \
+  --build-arg ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" .
 ```
 
-`deployment/docker-compose.yml` uses that image to plan a workload and
-serve it ([Configuration](../operate/configuration.md#docker) lists its
-environment variables).
+`deployment/standalone.yml` uses that image to serve a workload ([Configuration](../operate/configuration.md#docker) lists its
+settings).
 
 ## Cargo install
 
@@ -21,8 +20,7 @@ The crates are not published to crates.io yet. Install from a checkout
 instead:
 
 ```sh
-cargo install --locked --path bins/asapdb-server
-cargo install --locked --path bins/asapdb-cli
+cargo install --locked --path bins/asapdb
 ```
 
 ## Build from source
@@ -33,18 +31,17 @@ You need a Rust stable toolchain and a C/C++ toolchain with `cmake` and
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
-cargo build --release -p asapdb-server -p asapdb-cli
+cargo build --release -p asapdb
 ```
 
-The executables are `target/release/asapdb-server` and
-`target/release/asapdb-cli`. Building from source is covered in more
+The executable is `target/release/asapdb`. Building from source is covered in more
 detail in [Build and test](../../developer-guide/build-and-test.md).
 
 ## Check the install
 
 ```sh
-asapdb-server --help
-asapdb-cli --help
+asapdb --help
+asapdb serve --help
 ```
 
-Both print every flag, as listed in the [CLI reference](../../cli-reference/index.md).
+`asapdb --help` lists the commands, and each command's `--help` its flags, as in the [CLI reference](../../cli-reference/index.md).

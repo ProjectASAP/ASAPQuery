@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use asap_data_plane_server::engine::EngineOptions;
+use asap_data_plane_server::settings::{DatabaseType, ExistingDatabase};
 use asap_data_plane_server::{router, DataPlane};
 use asap_ingest_prometheus_remote_write::{encode, Label, Sample, TimeSeries, WriteRequest};
 use asap_query_engine::EXECUTION_HEADER;
@@ -43,7 +44,19 @@ async fn serve(app: Router) -> String {
 
 /// A data plane for ProjectASAP/ASAPPlanner#509 Example 1 that forwards to `prometheus_url`.
 fn data_plane(prometheus_url: String) -> Arc<DataPlane> {
-    Arc::new(DataPlane::new(common::plan_json("example1", true), prometheus_url, 0).unwrap())
+    let mut options = EngineOptions::default();
+    options.ingestion.allowed_lateness_ms = 0;
+    Arc::new(
+        DataPlane::install(
+            common::plan_json("example1", true),
+            options,
+            Some(&ExistingDatabase::new(
+                DatabaseType::Prometheus,
+                prometheus_url,
+            )),
+        )
+        .unwrap(),
+    )
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Option<String>, String) {
@@ -239,11 +252,13 @@ async fn forwarded_query_times_out() {
         "late"
     }
     let url = serve(Router::new().route("/api/v1/query", get(slow))).await;
-    let app = router(Arc::new(
-        DataPlane::new(common::plan_json("example1", true), url, 0)
-            .unwrap()
-            .with_forward_timeout(Duration::from_millis(100)),
-    ));
+    let prometheus = ExistingDatabase {
+        timeout_seconds: 1,
+        ..ExistingDatabase::new(DatabaseType::Prometheus, url)
+    };
+    let plan = common::plan_json("example1", true);
+    let state = DataPlane::install(plan, EngineOptions::default(), Some(&prometheus)).unwrap();
+    let app = router(Arc::new(state));
     let (status, _, body) = send(
         &app,
         Request::get("/api/v1/query?query=up")
@@ -293,14 +308,8 @@ async fn admits_a_large_request_into_an_empty_queue() {
         max_queued_samples: 2,
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            common::plan_json("example1", true),
-            "http://unused".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(common::plan_json("example1", true), options, None).unwrap());
     let app = router(state.clone());
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
     assert_eq!(samples_routed(&app).await, 3);
@@ -349,7 +358,7 @@ async fn stopped_engine_refuses_writes_and_readiness() {
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["engine_running"], false);
+    assert_eq!(body["state"], "not ready");
 }
 
 /// Once the engine's threads have exited without a stop (a panic), Remote
@@ -364,7 +373,7 @@ async fn exited_engine_fails_writes_and_readiness() {
     let (status, _, _) = send(&app, Request::get("/-/ready").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["engine_running"], false);
+    assert_eq!(body["state"], "not ready");
 }
 
 /// The samples the engine has routed, by `/api/v1/status/asap`: accepted,
@@ -401,7 +410,7 @@ async fn reports_sample_counters() {
     assert_eq!(write(&app, 3).await, StatusCode::NO_CONTENT);
     assert_eq!(samples_routed(&app).await, 3);
     let (_, body) = get_json(&app, "/api/v1/status/asap").await;
-    assert_eq!(body["engine_running"], true);
+    assert_eq!(body["state"], "running");
 }
 
 /// `/metrics` reports, in the Prometheus text format, the Remote Write
@@ -425,7 +434,7 @@ async fn exports_phase_metrics() {
         "asap_thread_cpu_seconds_total{thread=\"query-\"}",
     ];
     let mut body = String::new();
-    for _ in 0..200 {
+    for _ in 0..2000 {
         let (status, _, text) =
             send(&app, Request::get("/metrics").body(Body::empty()).unwrap()).await;
         assert_eq!(status, StatusCode::OK);

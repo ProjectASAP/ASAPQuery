@@ -75,7 +75,7 @@ Click **Open stage document or workload…** and pick your
 plans it and shows it. Or click **Workload sets** and pick a row.
 
 A workload you open this way is planned with accuracy targets ignored, so
-the plan shown can be cheaper than the one `asapdb-cli plan` selects.
+the plan shown can be cheaper than the one `asapdb plan` selects.
 **Deployment and planner settings** says which applied; the examples and
 the workload sets that say so are planned with accuracy targets enforced.
 

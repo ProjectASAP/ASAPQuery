@@ -42,7 +42,7 @@ use asap_executor::planner::plan::physical_asap_dag::{
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::Value;
 use asap_executor::Batch;
-use asap_self_instrumentation::QueryMetrics;
+use asap_self_instrumentation::{QueryMetrics, RawReadCounts};
 use asap_storage_engine::{RawReads, Snapshots, ViewStore};
 use futures::executor::block_on;
 use futures::StreamExt;
@@ -66,13 +66,15 @@ mod workers;
 pub(crate) use answer::{AnswerSource, EngineQueryResult};
 pub(crate) use engine::ExecutorQueryEngine;
 // The engine, its options, and how a query it does not answer falls back
-// (the query adapters' routes and asapdb-server).
+// (the query adapters' routes and asap-data-plane-server).
 pub use dispatcher::{Fallback, NotAnswered, QueryEngine};
 pub use engine::QueryOptions;
+// The language of a plan file's query texts, which the file does not name.
+pub use sql_window::is_sql;
 // Why the engine did not answer: in `NotAnswered`, which the Prometheus
 // routes build from a `QueryRunError`.
 pub use answer::QueryEngineError;
-// The installed plan's handle and what asapdb-server reads from it: the
+// The installed plan's handle and what asap-data-plane-server reads from it: the
 // compiled queries' measurements, the query-time results and the result
 // cache (`/metrics`), and the snapshot its test accessor returns.
 pub use query_time_results::QueryTimeResults;
@@ -81,8 +83,8 @@ pub use workers::InstalledQueries;
 // The forwarding seam the query adapters implement, and the headers the
 // routes set on an answer.
 pub use fallback::{
-    forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, EXECUTION_HEADER,
-    FORWARD_REASON_HEADER,
+    forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, ANSWERED_BY_PLAN,
+    EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 // Requests and results (the query adapters build and render them).
 pub use request::{QueryEval, QueryRequest};
@@ -163,6 +165,11 @@ pub struct CompiledQueries {
     /// The query roots' repeat intervals, which set how long the views
     /// they read stay decoded.
     reader_intervals: ReaderIntervals,
+    /// Whether raw reads return only the series the `Scan`'s label
+    /// predicates select; default true.
+    label_pushdown: bool,
+    /// Rows of the runs' raw reads.
+    raw_read_counts: Arc<RawReadCounts>,
 }
 
 impl CompiledQueries {
@@ -264,7 +271,22 @@ impl CompiledQueries {
             reads_raw_data,
             result_cache,
             reader_intervals,
+            label_pushdown: true,
+            raw_read_counts: Arc::default(),
         })
+    }
+
+    /// Raw reads return only the series the `Scan`'s label predicates
+    /// select when `label_pushdown`, every series in the time range
+    /// otherwise (for comparison).
+    pub(crate) fn with_label_pushdown(mut self, label_pushdown: bool) -> Self {
+        self.label_pushdown = label_pushdown;
+        self
+    }
+
+    /// Rows of the runs' raw reads.
+    pub fn raw_read_counts(&self) -> &RawReadCounts {
+        &self.raw_read_counts
     }
 
     /// Notes `root` evaluated at `time_ms` (an instant query's time, a
@@ -296,7 +318,7 @@ impl CompiledQueries {
     }
 
     /// The query-time `OneEvaluation` nodes several queries' runs share
-    /// (outside this crate, read only by tests through asapdb-server's
+    /// (outside this crate, read only by tests through asap-data-plane-server's
     /// `EngineHandle::shared_nodes`).
     #[doc(hidden)]
     pub fn shared_nodes(&self) -> &BTreeSet<PhysicalASAPNodeId> {
@@ -432,11 +454,14 @@ impl CompiledQueries {
         for &read in &run.reads {
             shared.insert(read, self.output(read, time_ms, snapshot)?);
         }
-        let run_store = Arc::new(
-            snapshot
-                .storage_snapshot
-                .for_run(Some(snapshot.raw_reads.clone()), shared),
-        );
+        let mut run_store = snapshot
+            .storage_snapshot
+            .for_run(Some(snapshot.raw_reads.clone()), shared)
+            .with_raw_read_counts(self.raw_read_counts.clone());
+        if !self.label_pushdown {
+            run_store = run_store.without_label_pushdown();
+        }
+        let run_store = Arc::new(run_store);
         run_compiled(&run.compiled, run_store.clone(), time_ms, &self.limits).map_err(|error| {
             match run_store.missing_rows() {
                 Some(missing) => QueryRunError::MissingRows(missing),
@@ -458,7 +483,7 @@ const _: fn() = || {
 /// What evaluations read: the raw data and views published when they
 /// started and the watermark then ([`asap_storage_engine::Snapshot`]), and the
 /// raw chunks they converted so far. Outside this crate, only tests name
-/// it (asapdb-server's `EngineHandle::snapshot`).
+/// it (asap-data-plane-server's `EngineHandle::snapshot`).
 #[doc(hidden)]
 pub struct Snapshot {
     storage_snapshot: asap_storage_engine::Snapshot,
@@ -476,6 +501,13 @@ impl Snapshot {
     #[doc(hidden)]
     pub fn view_rows(&self) -> asap_storage_engine::ViewRowsByView {
         self.storage_snapshot.views().rows()
+    }
+
+    /// The raw samples each ingest shard holds (for tests that check a
+    /// store spread over several shards).
+    #[doc(hidden)]
+    pub fn raw_samples_per_shard(&self) -> Vec<usize> {
+        self.storage_snapshot.raw_samples_per_shard()
     }
 }
 

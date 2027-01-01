@@ -45,6 +45,12 @@ enum TimeBound {
 /// What a time bound is written as in [`WindowedSql::shape`].
 const BOUND_PLACEHOLDER: &str = "__time_bound__";
 
+/// Whether `query` is SQL, as ClickHouse writes it, rather than PromQL: no
+/// PromQL expression parses as a SQL statement.
+pub fn is_sql(query: &str) -> bool {
+    WindowedSql::parse(query).is_some()
+}
+
 impl WindowedSql {
     /// `query` (ClickHouse SQL) with its time bounds taken out: every
     /// operand of a `BETWEEN` or of a comparison with a column that is a

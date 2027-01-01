@@ -474,7 +474,7 @@ pub fn parallelism_view(plan: &InstallablePlan, parallelism: &ParallelismPlan) -
             .collect();
         let (label, why) = if task.shared {
             (
-                format!("Q{index} · shared, single flight"),
+                format!("Q{index} · computed once for all queries that read it"),
                 format!(
                     "node {} is read by several queries' runs: the first run at an evaluation time computes it, the others wait",
                     task.output
@@ -720,26 +720,26 @@ fn lane_kind(tasks: &[TaskView]) -> LaneParallelism {
     }
 }
 
-/// `mergeability` in a few words: `concatenate`, `merge (Distributive,
-/// SummaryMerge)`, `not mergeable (OrderSensitive)`.
+/// `mergeability` in a few words: `concatenate`, `merged
+/// (SummaryMerge)`, `cannot be merged (OrderSensitive)`.
 fn describe(mergeability: &Mergeability) -> String {
     match mergeability {
         Mergeability::Concatenate => "concatenate".to_string(),
-        Mergeability::Merge { class, final_step } => {
+        Mergeability::Merge { final_step, .. } => {
             let step = format!("{final_step:?}");
             let step = step.split([' ', '{', '(']).next().unwrap_or_default();
-            format!("merge ({class:?}, {step})")
+            format!("merged ({step})")
         }
-        Mergeability::NotMergeable { reason } => format!("not mergeable ({reason:?})"),
+        Mergeability::NotMergeable { reason } => format!("cannot be merged ({reason:?})"),
     }
 }
 
 fn data_label(data: DataParallelismView) -> String {
     match data {
-        DataParallelismView::None => "no data parallelism".to_string(),
-        DataParallelismView::BySeries { copies } => format!("data ×{copies}"),
+        DataParallelismView::None => "one copy".to_string(),
+        DataParallelismView::BySeries { copies } => format!("{copies} copies"),
         DataParallelismView::ByTime { steps_in_flight } => {
-            format!("range queries only: up to {steps_in_flight} steps in flight")
+            format!("range queries only: up to {steps_in_flight} steps at a time")
         }
         DataParallelismView::OnSource => "on the collector".to_string(),
     }
@@ -770,14 +770,14 @@ fn lane_kind_line(kind: LaneParallelism, tasks: &[TaskView]) -> String {
         .count();
     match kind {
         LaneParallelism::None if tasks.is_empty() => "no task".to_string(),
-        LaneParallelism::None => "no parallelism: one task, one copy".to_string(),
-        LaneParallelism::Data => "data parallelism inside its one task".to_string(),
+        LaneParallelism::None => "one task, one copy".to_string(),
+        LaneParallelism::Data => "one task, split into copies".to_string(),
         LaneParallelism::Node => format!(
-            "node parallelism between {} tasks, no data parallelism",
+            "{} tasks that can run at the same time, each in one copy",
             tasks.len()
         ),
         LaneParallelism::Mix => format!(
-            "mix: node parallelism between {} tasks, data parallelism inside {with_data}",
+            "{} tasks that can run at the same time; {with_data} of them split into copies",
             tasks.len()
         ),
     }
@@ -798,7 +798,7 @@ impl ParallelismView {
         let ingest = &self.ingest;
         writeln!(
             w,
-            "\ningest: shards {}, close-time workers {}",
+            "\ningestion: {} ingest threads, {} precompute threads",
             ingest.shards, ingest.close_time_workers
         )
         .unwrap();
@@ -806,15 +806,15 @@ impl ParallelismView {
         for task in &ingest.tasks {
             let data = match task.data_parallelism {
                 DataParallelismView::BySeries { copies } => format!(
-                    "data parallelism ×{copies} by series_id % {copies}, merge: {} at window close",
+                    "split into {copies} copies by series (series_id % {copies}); when the window ends: {}",
                     merge_rules(task)
                 ),
-                _ => "no data parallelism".to_string(),
+                _ => "one copy".to_string(),
             };
             let views: Vec<String> = task.outputs.iter().map(ToString::to_string).collect();
             writeln!(
                 w,
-                "  {} [{} views: {}]: {data}; built: {}; one window at a time: {}; waits for: {}",
+                "  {} [every {}, views {}]: {data}; computed: {}; one window at a time: {}; waits for: {}",
                 task.id,
                 task.refresh.as_deref().unwrap_or("-"),
                 views.join(","),
@@ -832,7 +832,7 @@ impl ParallelismView {
         let query = &self.query;
         writeln!(
             w,
-            "\nquery: workers {}, data parallelism by time: up to {} range steps in flight (range queries only)",
+            "\nqueries: {} query threads; a range query computes up to {} of its steps at the same time",
             query.workers, query.range_steps_in_flight
         )
         .unwrap();
@@ -840,20 +840,20 @@ impl ParallelismView {
         for task in &query.tasks {
             writeln!(
                 w,
-                "  {} output {}: {}; waits for: {}",
+                "  {} result {}: {}; waits for: {}",
                 task.id,
                 task.outputs[0],
                 if task.shared {
-                    "shared, single flight"
+                    "computed once for all queries that read it"
                 } else {
-                    "not shared"
+                    "computed for this query"
                 },
                 list_or_dash(&task.waits_for),
             )
             .unwrap();
             write_task_body(w, task, &operator);
         }
-        writeln!(w, "\nedges between tasks:").unwrap();
+        writeln!(w, "\nbetween tasks:").unwrap();
         let crossing: Vec<&EdgeView> = self
             .edges
             .iter()
@@ -864,9 +864,9 @@ impl ParallelismView {
         }
         for edge in crossing {
             let arrow = match edge.kind {
-                EdgeKind::Waits => "==waits==>",
-                EdgeKind::ViaStore => ": via store :>",
-                EdgeKind::Duplicates => "~~dup~~>",
+                EdgeKind::Waits => "==waited for by==>",
+                EdgeKind::ViaStore => "--stored view read by-->",
+                EdgeKind::Duplicates => "~~also computed in~~>",
                 EdgeKind::Within => "->",
             };
             writeln!(
@@ -878,7 +878,7 @@ impl ParallelismView {
         }
         writeln!(
             w,
-            "\nlegend: task = node parallelism (one task)   [xN by series] [by time xN] data parallelism   <MERGE merge point\n        [reads all xN] each copy scans every sample of the window, keeps 1/N   [dup xN] in N tasks\n        ==waits==> waits (sync)   : via store :> via store   ~~dup~~> same node in another task"
+            "\nA task runs on one thread, or on one thread per copy. Every line under a task is one step of it: its\nnumber in the plan, what it does, and the metric it reads."
         )
         .unwrap();
         out
@@ -941,23 +941,23 @@ fn write_task_body(
             }
         }
         match placement.data {
-            DataParallelismView::None => line.push_str("  [serial]"),
+            DataParallelismView::None => line.push_str("  [one copy]"),
             DataParallelismView::BySeries { copies } => {
-                write!(line, "  [x{copies} by series]").unwrap()
+                write!(line, "  [{copies} copies, by series]").unwrap()
             }
             DataParallelismView::ByTime { steps_in_flight } => {
-                write!(line, "  [by time x{steps_in_flight}]").unwrap()
+                write!(line, "  [{steps_in_flight} steps at a time]").unwrap()
             }
             DataParallelismView::OnSource => line.push_str("  [on the collector]"),
         }
         if let Some(copies) = placement.reads_all {
-            write!(line, " [reads all x{copies}]").unwrap();
+            write!(line, " [each of {copies} copies reads all samples]").unwrap();
         }
         if let Some(duplicated) = &placement.duplicated {
-            write!(line, " [dup x{}]", duplicated.times).unwrap();
+            write!(line, " [in {} tasks]", duplicated.times).unwrap();
         }
         if let Some(rule) = &placement.merge_point {
-            write!(line, " <MERGE {rule}").unwrap();
+            write!(line, "  <- copies: {rule}").unwrap();
         }
         if let Some(node) = node {
             if !node.root_of.is_empty() {

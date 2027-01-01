@@ -153,6 +153,28 @@ fn csv_errors_name_the_column_or_row() {
     assert!(error.0.contains("row 2: value \"x\""), "{error}");
 }
 
+/// Every sample's `__name__` is the metric name, so an empty one would name
+/// no metric (Remote Write refuses an empty `__name__` the same way): the
+/// read stops before the first row, and so does the first-row check.
+#[test]
+fn an_empty_metric_name_is_an_error() {
+    let path = file("v\n1\n");
+    let mut source = source(
+        &path,
+        FileFormat::Csv {
+            timestamps: CsvTimestamps::Synthesized {
+                start_ms: 0,
+                step_ms: 1,
+            },
+        },
+        &[],
+    );
+    source.metric_name = String::new();
+    let error = read_rows(&source).unwrap_err();
+    assert!(error.0.contains("empty metric name"), "{error}");
+    assert_eq!(check_first_row(&source), Err(error));
+}
+
 /// A ClickBench `hits`-shaped JSON-lines file: `YYYY-MM-DD HH:MM:SS` or
 /// integer timestamps, numbers as label values, blank lines skipped.
 #[test]
@@ -222,13 +244,6 @@ fn a_send_error_stops_the_read() {
     );
     let error = read_file(&source, &mut Pairs, |_| Err("stopped".to_string())).unwrap_err();
     assert!(error.0.contains("row 2: stopped"), "{error}");
-}
-
-#[test]
-fn timestamp_units_parse_as_asapquery_names_them() {
-    assert_eq!("seconds".parse(), Ok(TimestampUnit::Seconds));
-    assert_eq!("millis".parse(), Ok(TimestampUnit::Millis));
-    assert!("ms".parse::<TimestampUnit>().is_err());
 }
 
 #[test]

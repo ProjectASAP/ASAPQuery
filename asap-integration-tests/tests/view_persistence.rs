@@ -34,11 +34,9 @@ fn view_dir(test: &str) -> PathBuf {
 fn data_plane(plan: &str, view_dir: &Path) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         view_dir: Some(view_dir.to_path_buf()),
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.into(), options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -252,12 +250,10 @@ fn data_plane_from_100s(plan: &str, dir: &Path) -> (Router, Arc<DataPlane>) {
     let mut options = EngineOptions {
         view_dir: Some(dir.to_path_buf()),
         view_segment_ms: 10_000,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
     options.ingestion.stream_start_ms = Some(100_000);
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.into(), options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -323,12 +319,10 @@ async fn a_restart_before_any_window_was_written_leaves_the_first_window_missing
     let data_plane = || {
         let mut options = EngineOptions {
             view_dir: Some(dir.clone()),
-            ..common::no_forward_options()
+            ..common::test_options()
         };
         options.ingestion.stream_start_ms = Some(1);
-        let state = Arc::new(
-            DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-        );
+        let state = Arc::new(DataPlane::install(plan.clone(), options, None).unwrap());
         (router(state.clone()), state)
     };
     let (app, state) = data_plane();
@@ -352,12 +346,10 @@ async fn a_restart_before_any_window_was_written_leaves_the_first_window_missing
 fn data_plane_from_1ms(plan: &str, dir: &Path) -> (Router, Arc<DataPlane>) {
     let mut options = EngineOptions {
         view_dir: Some(dir.to_path_buf()),
-        ..common::no_forward_options()
+        ..common::test_options()
     };
     options.ingestion.stream_start_ms = Some(1);
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.into(), options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -384,7 +376,7 @@ async fn a_restart_with_another_plan_file_is_still_a_restart() {
 /// A directory written before the started file existed is a restart when
 /// it holds view files, also when they are set aside at this start: a data
 /// plane without a declared stream start names its files by the plan alone,
-/// as before the file existed, and one upgraded with `--stream-start-ms`
+/// as before the file existed, and one upgraded with `stream_start_ms`
 /// names them differently. The window open at the stop is left missing,
 /// not taken as complete from the samples after the restart.
 #[tokio::test(flavor = "multi_thread")]
@@ -393,12 +385,10 @@ async fn view_files_without_a_started_file_are_a_restart() {
     let plan = plan_json(SUM);
     let mut options = EngineOptions {
         view_dir: Some(dir.clone()),
-        ..common::no_forward_options()
+        ..common::test_options()
     };
     options.ingestion.stream_start_ms = None;
-    let state = Arc::new(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.clone(), options, None).unwrap());
     let app = router(state.clone());
     // Windows through 20 s are written; (20, 30] is open with 21..=25 s.
     write(&app, "data", 0, 25).await;
@@ -434,12 +424,10 @@ async fn a_directory_reused_for_a_new_stream_is_a_restart() {
     // The new stream starts at 100 s + 1 ms: its first window is (100, 110].
     let mut options = EngineOptions {
         view_dir: Some(dir.clone()),
-        ..common::no_forward_options()
+        ..common::test_options()
     };
     options.ingestion.stream_start_ms = Some(100_001);
-    let state = Arc::new(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.clone(), options, None).unwrap());
     let app = router(state.clone());
     assert!(common::metric(&state, "asap_view_files_set_aside_total") > 0.0);
     assert_eq!(
@@ -462,12 +450,10 @@ async fn a_restart_that_declares_a_stream_start_is_still_a_restart() {
     let plan = plan_json(SUM);
     let mut options = EngineOptions {
         view_dir: Some(dir.clone()),
-        ..common::no_forward_options()
+        ..common::test_options()
     };
     options.ingestion.stream_start_ms = None;
-    let state = Arc::new(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.clone(), options, None).unwrap());
     let app = router(state.clone());
     // (20, 30] is open with 21..=25 s at the stop.
     write(&app, "data", 0, 25).await;
@@ -491,11 +477,9 @@ fn data_plane_with(
         view_dir: Some(dir.to_path_buf()),
         persist_threads,
         persist_delay_ms,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan.into(), "http://127.0.0.1:1".into(), options).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.into(), options, None).unwrap());
     (router(state.clone()), state)
 }
 
@@ -617,11 +601,9 @@ async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() 
         } else {
             Vec::new()
         },
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state = Arc::new(
-        DataPlane::with_options(plan.clone(), "http://127.0.0.1:1".into(), options(true)).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan.clone(), options(true), None).unwrap());
     let app = router(state.clone());
     // Samples through 121 s close the windows through 120 s; no barrier,
     // which would wait for their refreshes.
@@ -658,9 +640,7 @@ async fn stopping_refreshes_and_writes_the_windows_waiting_for_the_precompute() 
         .wait_stopped(std::time::Duration::from_secs(30)));
     drop((app, state));
 
-    let state = Arc::new(
-        DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options(false)).unwrap(),
-    );
+    let state = Arc::new(DataPlane::install(plan, options(false), None).unwrap());
     let app = router(state.clone());
     // The watermark jumped to 120 s, so the windows through 50 s were
     // skipped as past retention; [30s] ranges from 80 s on read the rest.

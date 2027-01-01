@@ -13,6 +13,7 @@ use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
 mod fallback;
+mod passed_on_body;
 mod routes;
 
 pub use fallback::PrometheusHttpFallback;

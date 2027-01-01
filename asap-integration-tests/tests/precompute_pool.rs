@@ -1,4 +1,4 @@
-//! The precompute task pool (`--precompute-threads`): windows computed on
+//! The precompute task pool (`threads.precompute`): windows computed on
 //! several threads store the views one thread stores; a group's windows
 //! are stored in window order even when a later one finishes first; a
 //! window's run reads only committed views and raw data that does not
@@ -107,6 +107,9 @@ fn requests(plan: &InstallablePlan, series: usize, from_ms: i64, to_ms: i64) -> 
         let minute_end = (minute_start + 60_000).min(to_ms);
         let mut timeseries = Vec::new();
         for metric in &metrics {
+            // Some values are negative, unless the plan relies on none being.
+            let one_sign = plan.metric_signs.iter().any(|m| m.metric == *metric);
+            let lowest = if one_sign { 0 } else { -100 };
             for i in 0..series {
                 let samples: Vec<Sample> = (minute_start / 10_000 + 1..=minute_end / 10_000)
                     .map(|step| Sample {
@@ -114,7 +117,7 @@ fn requests(plan: &InstallablePlan, series: usize, from_ms: i64, to_ms: i64) -> 
                         value: if metric.ends_with("_total") {
                             (step * (i as i64 + 1)) as f64
                         } else {
-                            ((step * 7919 + i as i64 * 104_729) % 1000 - 100) as f64
+                            ((step * 7919 + i as i64 * 104_729) % 1000 + lowest) as f64
                         },
                     })
                     .collect();
@@ -145,7 +148,6 @@ fn requests(plan: &InstallablePlan, series: usize, from_ms: i64, to_ms: i64) -> 
 fn options(threads: usize, view_dir: Option<PathBuf>) -> EngineOptions {
     EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         precompute_threads: threads,
         view_dir,
         // Written, not synced: a barrier waits for the writes only, and the
@@ -162,14 +164,8 @@ fn options(threads: usize, view_dir: Option<PathBuf>) -> EngineOptions {
 }
 
 fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(plan).unwrap(), options, None).unwrap());
     (router(state.clone()), state)
 }
 

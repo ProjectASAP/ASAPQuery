@@ -119,7 +119,6 @@ fn workload_file(name: &str, series: usize) -> asap_planner::PlanningWorkload {
 fn options(mode: PrecomputeMode, shards: usize) -> EngineOptions {
     EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         ingest_threads: shards,
         precompute_mode: mode,
         ingestion: IngestionOptions {
@@ -135,12 +134,8 @@ fn options(mode: PrecomputeMode, shards: usize) -> EngineOptions {
 fn install(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
     let mode = options.precompute_mode;
     let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap_or_else(|error| panic!("install in {mode:?} mode: {error:#}")),
+        DataPlane::install(serde_json::to_string(plan).unwrap(), options, None)
+            .unwrap_or_else(|error| panic!("install in {mode:?} mode: {error:#}")),
     );
     (router(state.clone()), state)
 }

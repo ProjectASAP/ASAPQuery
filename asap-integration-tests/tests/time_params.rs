@@ -24,9 +24,8 @@ use tower::ServiceExt;
 const SUM: &str = "sum(sum_over_time(data[1m]))";
 const SERIES: usize = 5;
 
-/// The plan of `SUM` every 10 s over `SERIES` series of `data`; with
-/// `no_forward`, a query the data plane does not answer from the plan is
-/// refused instead of forwarded.
+/// The plan of `SUM` every 10 s over `SERIES` series of `data`; a
+/// query the data plane does not answer from the plan is refused.
 fn data_plane() -> Router {
     let workload = serde_json::from_value(json!({
         "query_workload": {"language": "promql", "repeating_queries": [{
@@ -43,7 +42,6 @@ fn data_plane() -> Router {
     let plan = plan_workload(&workload, &common::inputs(false)).unwrap().0;
     let options = EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         view_dir: None,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
@@ -52,12 +50,7 @@ fn data_plane() -> Router {
         },
         ..EngineOptions::default()
     };
-    let state = DataPlane::with_options(
-        serde_json::to_string(&plan).unwrap(),
-        "http://127.0.0.1:1".into(),
-        options,
-    )
-    .unwrap();
+    let state = DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap();
     router(Arc::new(state))
 }
 

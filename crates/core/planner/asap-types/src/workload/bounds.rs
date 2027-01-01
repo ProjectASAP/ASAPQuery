@@ -13,7 +13,7 @@ use crate::ir::schema::Schema;
 use crate::ir::{
     ASAPOp, NonASAPOp, Operator, OperatorNode, OperatorResultKind, QueryRoot, ScalarExpr,
 };
-use crate::plan::physical_asap_dag::PhysicalASAPOperatorPayload as Payload;
+use crate::plan::physical_asap_dag::{PhysicalASAPDAGNode, PhysicalASAPOperatorPayload as Payload};
 use crate::plan::ValueSign;
 use crate::summary_type::SketchStatistic;
 use crate::workload::{DataWorkload, PrometheusMetricType, SourceFacts, ValueMagnitudeRange};
@@ -24,6 +24,19 @@ pub fn source_name(source: &Source) -> &str {
         Source::TimeSeries { metric } => metric,
         Source::Table { table_ref } => table_ref,
     }
+}
+
+/// The names of the sources the `Scan`s of `nodes` read.
+pub fn source_names<'a>(
+    nodes: impl IntoIterator<Item = &'a PhysicalASAPDAGNode>,
+) -> BTreeSet<&'a str> {
+    nodes
+        .into_iter()
+        .filter_map(|node| match &node.payload {
+            Payload::NonASAP(NonASAPOp::Scan { source, .. }) => Some(source_name(source)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// An upper bound on the rows one node and the operators below it see or

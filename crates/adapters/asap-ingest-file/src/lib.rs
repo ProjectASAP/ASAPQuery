@@ -22,8 +22,6 @@
 //! Rows go to the caller in batches of [`FileSource::batch_size`], in file
 //! order. An error stops the read: the batches already sent stay sent.
 //! [`ingest_file`] ingests a file into the installed ingest engine;
-//! [`ingest_file`] ingests a file into the installed ingest engine;
-//! [`read_file`] reads one into any [`SampleBuilder`]'s samples, and
 //! [`check_first_row`] reads only its header and first row.
 
 #![warn(unreachable_pub)]
@@ -32,8 +30,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-/// How [`read_file`] builds each row's series and sample.
-pub use asap_ingest_engine::SampleBuilder;
+use asap_ingest_engine::SampleBuilder;
 
 mod ingest;
 
@@ -44,7 +41,7 @@ pub use ingest::ingest_file;
 pub struct FileSource {
     pub path: PathBuf,
     pub format: FileFormat,
-    /// Every sample's `__name__`.
+    /// Every sample's `__name__`; not empty.
     pub metric_name: String,
     /// The column holding each row's value.
     pub value_col: String,
@@ -79,20 +76,6 @@ pub enum CsvTimestamps {
 pub enum TimestampUnit {
     Seconds,
     Millis,
-}
-
-impl std::str::FromStr for TimestampUnit {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, String> {
-        match text {
-            "seconds" => Ok(TimestampUnit::Seconds),
-            "millis" => Ok(TimestampUnit::Millis),
-            other => Err(format!(
-                "unknown timestamp unit {other:?}: expected \"seconds\" or \"millis\""
-            )),
-        }
-    }
 }
 
 impl TimestampUnit {
@@ -157,14 +140,17 @@ pub fn check_first_row(source: &FileSource) -> Result<(), FileIngestError> {
 
 /// Reads `source` into `builder`'s samples, handing each batch to `send`;
 /// an `Err` from `send` stops the read with that reason. [`ingest_file`]
-/// reads into the ingest engine's samples; `asapdb-cli import` into Remote
-/// Write series.
-pub fn read_file<B: SampleBuilder>(
+/// reads into the ingest engine's samples, and [`check_first_row`] into
+/// none.
+fn read_file<B: SampleBuilder>(
     source: &FileSource,
     builder: &mut B,
     mut send: impl FnMut(Vec<B::Sample>) -> Result<(), String>,
 ) -> Result<FileRead, FileIngestError> {
     let failed = |reason: String| FileIngestError(format!("{}: {reason}", source.path.display()));
+    if source.metric_name.is_empty() {
+        return Err(failed("empty metric name".to_string()));
+    }
     let mut label_cols = source.label_cols.clone();
     label_cols.sort();
     let mut batches = Batches {

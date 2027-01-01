@@ -24,12 +24,15 @@ struct ImportState {
     limits: Limits,
 }
 
+/// Where a sender posts VictoriaMetrics Remote Write requests.
+pub const IMPORT_PATH: &str = "/api/v1/import";
+
 /// `POST /api/v1/import` over `ingest`, bodies over
 /// `limits.max_compressed_bytes` refused with 413.
 pub fn router(ingest: InstalledPrecompute, limits: Limits) -> Router {
     let body_limit = DefaultBodyLimit::max(limits.max_compressed_bytes);
     Router::new()
-        .route("/api/v1/import", post(import).layer(body_limit))
+        .route(IMPORT_PATH, post(import).layer(body_limit))
         .with_state(Arc::new(ImportState { ingest, limits }))
 }
 

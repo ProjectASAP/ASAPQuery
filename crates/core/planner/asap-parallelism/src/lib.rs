@@ -50,21 +50,21 @@ use asap_types::plan::time_window::{windows_computed_from, TimeWindow};
 /// execution switches, and the views the source builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParallelismInputs {
-    /// Ingest shard threads (`--ingest-threads`).
+    /// Ingest shard threads (`threads.ingest`).
     pub ingest_shards: u32,
     /// Threads building tasks when their window closes
-    /// (`--precompute-threads`).
+    /// (`threads.precompute`).
     pub close_time_workers: u32,
     /// Whether a task may be built as samples arrive
-    /// (`--precompute-mode=push`).
+    /// (`precompute.mode: push`).
     pub build_as_samples_arrive: bool,
     /// The views the source builds before ingest (the roots of the source
     /// phase's sub-DAG, `SourceAssignment::dag`).
     pub source_views: BTreeSet<PhysicalASAPNodeId>,
-    /// Query worker threads (`--query-threads`).
+    /// Query worker threads (`threads.query`).
     pub query_workers: u32,
     /// Whether a query-time `OneEvaluation` node several queries read is
-    /// computed once per evaluation time (off: `--no-shared-results`).
+    /// computed once per evaluation time.
     pub share_one_evaluation_results: bool,
 }
 

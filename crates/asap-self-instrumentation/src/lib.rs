@@ -3,18 +3,21 @@
 //! precompute per refresh group, query run per query text), query latency,
 //! the watermark, bytes held, and each thread's CPU time by name, rendered
 //! with the stores' and the engines' gauges in the Prometheus text format
-//! for `GET /metrics` ([`render_metrics`]).
+//! for `GET /metrics` ([`render_metrics`]); and what limits a repeated log
+//! message ([`LogLimiter`], [`OutageLog`]).
 
 #![warn(unreachable_pub)]
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+mod log_limiter;
 mod prometheus_text;
 
+pub use log_limiter::{LogLimiter, OutageLog};
 pub use prometheus_text::{
     render_metrics, Gauges, IngestionCounts, QueryTimeResultCounts, ResultCacheCounts,
     ViewTierGauges,
@@ -168,6 +171,19 @@ impl WindowLatency {
         self.ready_max_ms
             .fetch_max(ready_ms as u64, Ordering::Relaxed);
     }
+}
+
+/// Rows of some runs' raw reads since the plan was installed (a new
+/// install starts from zero): how many were in the reads' time ranges, and
+/// how many the reads returned after the store kept only the series the
+/// `Scan`'s label predicates select.
+#[derive(Debug, Default)]
+pub struct RawReadCounts {
+    pub reads: AtomicU64,
+    /// Rows in the reads' time ranges; for an ingestion run split by
+    /// series, of its part of the series only.
+    pub rows_in_time_range: AtomicU64,
+    pub rows_returned: AtomicU64,
 }
 
 /// One planned query's measurements.
@@ -452,7 +468,7 @@ pub struct Metrics {
     pub precompute_windows: Vec<WindowLatency>,
     /// Wall time the precompute threads spent computing windows.
     pub precompute_busy_ns: AtomicU64,
-    /// Threads computing windows (`--precompute-threads`).
+    /// Threads computing windows (`threads.precompute`).
     pub precompute_threads: AtomicU64,
     /// The watermark, `i64::MIN` before the first.
     pub watermark_ms: AtomicI64,
@@ -478,6 +494,8 @@ pub struct Metrics {
     pub view_segments_marked_cold: AtomicU64,
     /// Collector view states, per view.
     pub collector_states: CollectorStateMetrics,
+    /// Rows of the ingestion runs' raw reads.
+    pub ingestion_raw_reads: Arc<RawReadCounts>,
 }
 
 impl Metrics {
@@ -520,6 +538,7 @@ impl Metrics {
             view_file_bytes: AtomicU64::new(0),
             view_segments_marked_cold: AtomicU64::new(0),
             collector_states: CollectorStateMetrics::default(),
+            ingestion_raw_reads: Arc::default(),
         }
     }
 }

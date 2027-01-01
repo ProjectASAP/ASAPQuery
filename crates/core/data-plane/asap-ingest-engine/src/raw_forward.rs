@@ -1,18 +1,19 @@
-//! Forward mode (`--raw-store-url`, docs/design/demo-plan.md §10.1): every
-//! Remote Write request the data plane accepts is also delivered, unchanged,
-//! to a raw store (a VictoriaMetrics single-node), so queries the plan does
-//! not answer can be proxied to it.
+//! `existing_database.ingest_through: asapdb`: every Remote Write request the
+//! data plane accepts is also delivered, unchanged, to the existing database
+//! (a VictoriaMetrics single-node), which answers the queries the plan does
+//! not.
 //!
 //! A request is acknowledged (204) only once the engine has admitted its
-//! samples and its body is queued for the raw store. The queue is bounded in
+//! samples and its body is queued for the existing database. The queue is bounded in
 //! bytes (bodies in flight included); when it is full the request is refused
 //! with 503 before the engine sees it, so a sender's retry never duplicates
-//! samples in either store. Queued bodies are delivered by a few workers on
-//! their own thread and retried until the raw store accepts them (2xx), with
+//! samples in either database. Queued bodies are delivered by a few workers on
+//! their own thread and retried until the existing database accepts them (2xx), with
 //! an exponential backoff on 429, 5xx, timeouts and connection errors. Any
-//! other answer (a 4xx: the raw store will never accept that body) drops the
-//! body and counts it. The queue is in memory: a crash loses at most the
-//! bytes queued.
+//! other answer (a 4xx: the existing database will never accept that body) drops the
+//! body and counts it. The queue is in memory: a shutdown waits for it
+//! ([`RawForwarder::wait_delivered`]), and a crash loses at most the bytes
+//! queued.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -23,10 +24,25 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::sync::Notify;
 
+use asap_self_instrumentation::{LogLimiter, OutageLog};
+
+/// `url` without its user name and password, for logs and status pages.
+pub fn url_without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(host_end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}")
+}
+
 /// How raw samples are forwarded.
 #[derive(Debug, Clone)]
 pub struct RawForwardOptions {
-    /// Base URL of the raw store; bodies go to `{url}/api/v1/write`.
+    /// Base URL of the existing database; bodies go to `{url}/api/v1/write`.
     pub url: String,
     /// Bytes of request bodies queued or in flight beyond which writes are
     /// refused with 503.
@@ -64,12 +80,43 @@ struct Shared {
     options: RawForwardOptions,
     queue: Mutex<VecDeque<Bytes>>,
     ready: Notify,
+    /// Notified when bytes leave `Counters::queued_bytes`.
+    released: Notify,
     counters: Counters,
+    /// Limits how often a rejected body is logged.
+    rejection_log_limiter: Mutex<LogLimiter>,
+    /// Logs that deliveries fail, and that they work again.
+    outage: OutageLog,
+    /// Limits how often a full queue is logged.
+    refusal_log_limiter: Mutex<LogLimiter>,
     /// Set when the forwarder is dropped: the workers stop.
     closed: AtomicBool,
 }
 
-/// Delivers accepted Remote Write bodies to the raw store.
+impl Shared {
+    /// `bytes` are no longer reserved, queued or in delivery.
+    fn release(&self, bytes: u64) {
+        self.counters
+            .queued_bytes
+            .fetch_sub(bytes, Ordering::SeqCst);
+        self.released.notify_waiters();
+    }
+}
+
+/// [`LogLimiter::suppressed_if_due`] of a shared limiter.
+fn suppressed_if_due(limiter: &Mutex<LogLimiter>) -> Option<u64> {
+    let mut limiter = limiter.lock().unwrap_or_else(|e| e.into_inner());
+    limiter.suppressed_if_due()
+}
+
+/// The writes a shutdown left undelivered; one in delivery counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UndeliveredWrites {
+    pub requests: u64,
+    pub bytes: u64,
+}
+
+/// Delivers accepted Remote Write bodies to the existing database.
 pub struct RawForwarder {
     shared: Arc<Shared>,
 }
@@ -86,15 +133,16 @@ impl Reservation<'_> {
     pub fn commit(mut self, body: Bytes) {
         self.committed = true;
         let shared = &self.forwarder.shared;
+        // Counted first: a worker may deliver the body at once.
+        shared
+            .counters
+            .queued_requests
+            .fetch_add(1, Ordering::SeqCst);
         shared
             .queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push_back(body);
-        shared
-            .counters
-            .queued_requests
-            .fetch_add(1, Ordering::SeqCst);
         shared.ready.notify_one();
     }
 }
@@ -102,11 +150,7 @@ impl Reservation<'_> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         if !self.committed {
-            self.forwarder
-                .shared
-                .counters
-                .queued_bytes
-                .fetch_sub(self.bytes, Ordering::SeqCst);
+            self.forwarder.shared.release(self.bytes);
         }
     }
 }
@@ -118,7 +162,11 @@ impl RawForwarder {
             options,
             queue: Mutex::new(VecDeque::new()),
             ready: Notify::new(),
+            released: Notify::new(),
             counters: Counters::default(),
+            rejection_log_limiter: Mutex::default(),
+            outage: OutageLog::default(),
+            refusal_log_limiter: Mutex::default(),
             closed: AtomicBool::new(false),
         });
         let worker_shared = shared.clone();
@@ -156,6 +204,14 @@ impl RawForwarder {
             let total = current.saturating_add(bytes);
             if current > 0 && total > max {
                 counters.refused.fetch_add(1, Ordering::Relaxed);
+                if let Some(suppressed) = suppressed_if_due(&self.shared.refusal_log_limiter) {
+                    tracing::warn!(
+                        queued_bytes = current,
+                        max_queued_bytes = max,
+                        suppressed,
+                        "writes refused (503): the queue of writes to the existing database is full"
+                    );
+                }
                 return None;
             }
             match counters.queued_bytes.compare_exchange(
@@ -176,7 +232,31 @@ impl RawForwarder {
         }
     }
 
-    /// The raw store's base URL.
+    /// Waits until every accepted write is delivered, or until `deadline`:
+    /// `Err` with what is left then. The caller has stopped accepting
+    /// writes. The deliveries stop when this is dropped.
+    pub async fn wait_delivered(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), UndeliveredWrites> {
+        let counters = &self.shared.counters;
+        loop {
+            // Before the count is read, so that a release after it wakes this.
+            let released = self.shared.released.notified();
+            let bytes = counters.queued_bytes.load(Ordering::SeqCst);
+            if bytes == 0 {
+                return Ok(());
+            }
+            if tokio::time::timeout_at(deadline, released).await.is_err() {
+                return Err(UndeliveredWrites {
+                    requests: counters.queued_requests.load(Ordering::SeqCst),
+                    bytes,
+                });
+            }
+        }
+    }
+
+    /// The existing database's base URL.
     pub fn url(&self) -> &str {
         &self.shared.options.url
     }
@@ -185,7 +265,7 @@ impl RawForwarder {
     pub fn status(&self) -> serde_json::Value {
         let c = &self.shared.counters;
         serde_json::json!({
-            "url": self.shared.options.url,
+            "url": url_without_credentials(&self.shared.options.url),
             "queued_bytes": c.queued_bytes.load(Ordering::Relaxed),
             "queued_requests": c.queued_requests.load(Ordering::Relaxed),
             "delivered_requests": c.delivered.load(Ordering::Relaxed),
@@ -202,17 +282,17 @@ impl RawForwarder {
         let load = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = writeln!(
             out,
-            "# HELP asap_raw_forward_queued_bytes Remote Write bytes queued or in flight to the raw store.\n# TYPE asap_raw_forward_queued_bytes gauge\nasap_raw_forward_queued_bytes {}",
+            "# HELP asap_raw_forward_queued_bytes Remote Write bytes queued or in flight to the existing database.\n# TYPE asap_raw_forward_queued_bytes gauge\nasap_raw_forward_queued_bytes {}",
             load(&c.queued_bytes)
         );
         let _ = writeln!(
             out,
-            "# HELP asap_raw_forward_queued_requests Remote Write requests queued or in flight to the raw store.\n# TYPE asap_raw_forward_queued_requests gauge\nasap_raw_forward_queued_requests {}",
+            "# HELP asap_raw_forward_queued_requests Remote Write requests queued or in flight to the existing database.\n# TYPE asap_raw_forward_queued_requests gauge\nasap_raw_forward_queued_requests {}",
             load(&c.queued_requests)
         );
         let _ = writeln!(
             out,
-            "# HELP asap_raw_forward_requests_total Remote Write requests forwarded to the raw store, by outcome.\n# TYPE asap_raw_forward_requests_total counter"
+            "# HELP asap_raw_forward_requests_total Remote Write requests forwarded to the existing database, by outcome.\n# TYPE asap_raw_forward_requests_total counter"
         );
         for (outcome, value) in [
             ("delivered", load(&c.delivered)),
@@ -226,12 +306,12 @@ impl RawForwarder {
         for (name, help, value) in [
             (
                 "asap_raw_forward_retries_total",
-                "Delivery attempts to the raw store that failed and were retried.",
+                "Delivery attempts to the existing database that failed and were retried.",
                 load(&c.retried),
             ),
             (
                 "asap_raw_forward_delivered_bytes_total",
-                "Remote Write bytes the raw store accepted.",
+                "Remote Write bytes the existing database accepted.",
                 load(&c.delivered_bytes),
             ),
             (
@@ -257,7 +337,7 @@ impl Drop for RawForwarder {
 }
 
 /// One delivery worker: takes the oldest queued body and delivers it,
-/// retrying until the raw store accepts or rejects it.
+/// retrying until the existing database accepts or rejects it.
 async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
     let url = format!("{}/api/v1/write", shared.options.url);
     loop {
@@ -290,8 +370,20 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                 .body(body.clone())
                 .send()
                 .await;
+            let failed = |reason: &dyn std::fmt::Display| {
+                shared.outage.failed(|| {
+                    tracing::warn!(
+                        %reason,
+                        queued_bytes = shared.counters.queued_bytes.load(Ordering::Relaxed),
+                        "the existing database does not take writes; they wait in memory until it does"
+                    );
+                });
+            };
             let retry = match attempt {
                 Ok(response) if response.status().is_success() => {
+                    shared.outage.worked(|| {
+                        tracing::info!("the existing database takes writes again");
+                    });
                     shared.counters.delivered.fetch_add(1, Ordering::Relaxed);
                     shared
                         .counters
@@ -302,15 +394,18 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
                 Ok(response)
                     if response.status().as_u16() == 429 || response.status().is_server_error() =>
                 {
+                    failed(&response.status());
                     true
                 }
                 Ok(response) => {
-                    tracing::warn!(status = %response.status(), "raw store rejected a Remote Write body; dropped");
+                    if let Some(suppressed) = suppressed_if_due(&shared.rejection_log_limiter) {
+                        tracing::warn!(status = %response.status(), suppressed, "the existing database rejected a Remote Write body; dropped");
+                    }
                     shared.counters.dropped.fetch_add(1, Ordering::Relaxed);
                     false
                 }
                 Err(error) => {
-                    tracing::debug!(%error, "raw store unreachable; retrying");
+                    failed(&error);
                     true
                 }
             };
@@ -323,11 +418,34 @@ async fn deliver(shared: Arc<Shared>, client: reqwest::Client) {
         }
         shared
             .counters
-            .queued_bytes
-            .fetch_sub(body.len() as u64, Ordering::SeqCst);
-        shared
-            .counters
             .queued_requests
             .fetch_sub(1, Ordering::SeqCst);
+        shared.release(body.len() as u64);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A user name and a password never show; an `@` after the host is part
+    /// of the path.
+    #[test]
+    fn a_url_is_shown_without_its_credentials() {
+        for (url, shown) in [
+            (
+                "http://user:secret@db:9090/select/0",
+                "http://db:9090/select/0",
+            ),
+            ("https://user@db", "https://db"),
+            ("http://db:9090", "http://db:9090"),
+            ("http://db/a@b", "http://db/a@b"),
+            ("http://user:p@ss@db", "http://db"),
+        ] {
+            assert_eq!(url_without_credentials(url), shown);
+        }
+        let options = RawForwardOptions::new("http://user:secret@127.0.0.1:1");
+        let status = RawForwarder::start(options).unwrap().status();
+        assert_eq!(status["url"], "http://127.0.0.1:1");
     }
 }

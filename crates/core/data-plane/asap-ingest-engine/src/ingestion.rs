@@ -63,6 +63,7 @@ use asap_executor::planner::plan::physical_asap_dag::{PhysicalASAPDAG, PhysicalA
 use asap_executor::runtime::{Limits, RunContext, Scope};
 use asap_executor::values::SchemaRef;
 use asap_executor::Batch;
+use asap_self_instrumentation::RawReadCounts;
 use asap_storage_engine::{
     kept_ms, millis, window_end, PanesToCompress, RawData, RawSample, RawShards, SeriesPartition,
     Snapshot, ViewStore, MAX_TIME_MS,
@@ -572,7 +573,8 @@ impl Ingestion {
                 let lookback_ms = retained
                     .lookback_ms()
                     .map(|lookback| millis(lookback).saturating_add(margin_ms));
-                let metric = asap_storage_engine::stored_metric(retained.source());
+                let metric =
+                    asap_executor::planner::workload::bounds::source_name(retained.source());
                 (metric.to_string(), lookback_ms)
             })
             .collect();
@@ -642,6 +644,8 @@ impl Ingestion {
                 runs,
                 tasks: graph,
                 limits,
+                label_pushdown: true,
+                raw_read_counts: None,
             },
         ))
     }
@@ -1542,9 +1546,27 @@ pub(crate) struct Precompute {
     runs: Vec<RefreshGroupRun>,
     tasks: RefreshTaskGraph,
     limits: Limits,
+    /// Whether the runs' raw reads return only the series the `Scan`'s
+    /// label predicates select; default true.
+    label_pushdown: bool,
+    /// Where the runs count their raw reads' rows; `None`: not counted.
+    raw_read_counts: Option<Arc<RawReadCounts>>,
 }
 
 impl Precompute {
+    /// The runs' raw reads return only the series the `Scan`'s label
+    /// predicates select when `label_pushdown`, and count their rows in
+    /// `counts`.
+    pub(crate) fn with_raw_reads(
+        mut self,
+        label_pushdown: bool,
+        counts: Arc<RawReadCounts>,
+    ) -> Self {
+        self.label_pushdown = label_pushdown;
+        self.raw_read_counts = Some(counts);
+        self
+    }
+
     /// Runs `window`'s group's views in one ingestion run over
     /// `(end - W, end]`, reading `raw_data` (as it was when the window
     /// closed) and `views`, without storing its rows ([`Self::commit`]
@@ -1590,7 +1612,14 @@ impl Precompute {
         partition: Option<SeriesPartition>,
     ) -> Result<asap_executor::runtime::IngestionOutputs<Batch>, asap_executor::Error> {
         let group = &self.runs[group];
-        let store = Arc::new(Snapshot::for_partition(raw_data, views, partition));
+        let mut store = Snapshot::for_partition(raw_data, views, partition);
+        if !self.label_pushdown {
+            store = store.without_label_pushdown();
+        }
+        if let Some(counts) = &self.raw_read_counts {
+            store = store.with_raw_read_counts(counts.clone());
+        }
+        let store = Arc::new(store);
         let instance = group.compiled.instantiate(store)?;
         let context = RunContext::new(
             Scope::Ingestion {

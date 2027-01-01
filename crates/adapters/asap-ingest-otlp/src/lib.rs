@@ -87,7 +87,7 @@
 mod grpc;
 mod routes;
 
-pub use routes::{decode_samples, router, serve_grpc};
+pub use routes::{decode_samples, refuse_grpc, router, serve_grpc, METRICS_PATH};
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -126,9 +126,9 @@ pub struct LabelOptions {
 }
 
 impl LabelOptions {
-    /// The options of `--otlp-promote-resource-attributes` names: each
+    /// The options of the `otlp` data source's `promote_resource_attributes`: each
     /// trimmed, empty ones left out.
-    pub fn from_flag(names: &[String]) -> Self {
+    pub fn from_setting(names: &[String]) -> Self {
         Self {
             promote_resource_attributes: prometheus_labels::promoted_resource_attributes(names),
         }

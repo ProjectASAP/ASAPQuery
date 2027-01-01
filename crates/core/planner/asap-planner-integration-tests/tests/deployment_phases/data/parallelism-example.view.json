@@ -19,7 +19,7 @@
     "tasks": [
       {
         "id": "T0",
-        "label": "T0 · data ×4 · as samples arrive",
+        "label": "T0 · 4 copies · as samples arrive",
         "data_parallelism": {
           "kind": "by_series",
           "copies": 4
@@ -84,7 +84,7 @@
       },
       {
         "id": "T1",
-        "label": "T1 · data ×4 · when the window closes",
+        "label": "T1 · 4 copies · when the window closes",
         "data_parallelism": {
           "kind": "by_series",
           "copies": 4
@@ -353,7 +353,7 @@
       "metric": "",
       "root_of": [],
       "mergeability_by_series": "concatenate",
-      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+      "mergeability_by_time": "merged (SummaryMerge)"
     },
     {
       "id": 2,
@@ -369,7 +369,7 @@
       "metric": "",
       "root_of": [],
       "mergeability_by_series": "concatenate",
-      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+      "mergeability_by_time": "merged (SummaryMerge)"
     },
     {
       "id": 4,
@@ -403,7 +403,7 @@
       "metric": "",
       "root_of": [],
       "mergeability_by_series": "concatenate",
-      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+      "mergeability_by_time": "merged (SummaryMerge)"
     },
     {
       "id": 8,
@@ -419,7 +419,7 @@
       "metric": "",
       "root_of": [],
       "mergeability_by_series": "concatenate",
-      "mergeability_by_time": "merge (MergeableSummary, SummaryMerge)"
+      "mergeability_by_time": "merged (SummaryMerge)"
     },
     {
       "id": 10,
@@ -442,8 +442,8 @@
       "operator": "Aggregate",
       "metric": "",
       "root_of": [],
-      "mergeability_by_series": "merge (Distributive, Aggregate)",
-      "mergeability_by_time": "merge (Distributive, Aggregate)"
+      "mergeability_by_series": "merged (Aggregate)",
+      "mergeability_by_time": "merged (Aggregate)"
     },
     {
       "id": 13,
@@ -459,7 +459,7 @@
       "metric": "",
       "root_of": [],
       "mergeability_by_series": "concatenate",
-      "mergeability_by_time": "merge (Algebraic, SummaryMerge)"
+      "mergeability_by_time": "merged (SummaryMerge)"
     },
     {
       "id": 15,
@@ -475,7 +475,7 @@
       "metric": "",
       "root_of": [],
       "mergeability_by_series": "concatenate",
-      "mergeability_by_time": "merge (Algebraic, SummaryMerge)"
+      "mergeability_by_time": "merged (SummaryMerge)"
     },
     {
       "id": 17,
@@ -490,8 +490,8 @@
       "operator": "Aggregate",
       "metric": "",
       "root_of": [],
-      "mergeability_by_series": "merge (Distributive, Aggregate)",
-      "mergeability_by_time": "merge (Distributive, Aggregate)"
+      "mergeability_by_series": "merged (Aggregate)",
+      "mergeability_by_time": "merged (Aggregate)"
     },
     {
       "id": 19,
@@ -508,7 +508,7 @@
       "root_of": [
         "q2"
       ],
-      "mergeability_by_series": "not mergeable (CrossPartitionMatch)",
+      "mergeability_by_series": "cannot be merged (CrossPartitionMatch)",
       "mergeability_by_time": "concatenate"
     }
   ],
@@ -758,7 +758,7 @@
         "first": 0,
         "last": 0,
         "pool_size": 4,
-        "label": "shard 0",
+        "label": "ingest thread 0",
         "tracks": 1
       },
       {
@@ -766,7 +766,7 @@
         "first": 1,
         "last": 1,
         "pool_size": 4,
-        "label": "shard 1",
+        "label": "ingest thread 1",
         "tracks": 1
       },
       {
@@ -774,7 +774,7 @@
         "first": 2,
         "last": 2,
         "pool_size": 4,
-        "label": "shard 2",
+        "label": "ingest thread 2",
         "tracks": 1
       },
       {
@@ -782,7 +782,7 @@
         "first": 3,
         "last": 3,
         "pool_size": 4,
-        "label": "shard 3",
+        "label": "ingest thread 3",
         "tracks": 1
       },
       {
@@ -790,7 +790,7 @@
         "first": 0,
         "last": 0,
         "pool_size": 4,
-        "label": "close-time worker 0",
+        "label": "precompute thread 0",
         "tracks": 1
       },
       {
@@ -798,7 +798,7 @@
         "first": 1,
         "last": 1,
         "pool_size": 4,
-        "label": "close-time worker 1",
+        "label": "precompute thread 1",
         "tracks": 1
       },
       {
@@ -806,7 +806,7 @@
         "first": 2,
         "last": 2,
         "pool_size": 4,
-        "label": "close-time worker 2",
+        "label": "precompute thread 2",
         "tracks": 1
       },
       {
@@ -814,7 +814,7 @@
         "first": 3,
         "last": 3,
         "pool_size": 4,
-        "label": "close-time worker 3",
+        "label": "precompute thread 3",
         "tracks": 1
       },
       {
@@ -822,7 +822,7 @@
         "first": 0,
         "last": 0,
         "pool_size": 16,
-        "label": "query worker 0",
+        "label": "query thread 0",
         "tracks": 1
       },
       {
@@ -830,7 +830,7 @@
         "first": 1,
         "last": 1,
         "pool_size": 16,
-        "label": "query worker 1",
+        "label": "query thread 1",
         "tracks": 1
       },
       {
@@ -838,7 +838,7 @@
         "first": 2,
         "last": 15,
         "pool_size": 16,
-        "label": "query workers 2–15 (×14)",
+        "label": "query threads 2–15 (×14)",
         "tracks": 1
       }
     ],
@@ -864,7 +864,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 0: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 0 · series_id % 4 = 0 · w0 · append + update",
         "short": "T0 %4=0"
       },
@@ -889,7 +889,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 1: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 1 · series_id % 4 = 1 · w0 · append + update",
         "short": "T0 %4=1"
       },
@@ -914,7 +914,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 2: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 2 · series_id % 4 = 2 · w0 · append + update",
         "short": "T0 %4=2"
       },
@@ -939,7 +939,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 3: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 3 · series_id % 4 = 3 · w0 · append + update",
         "short": "T0 %4=3"
       },
@@ -964,7 +964,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 0: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 0 · series_id % 4 = 0 · w1 · append + update",
         "short": "T0 %4=0"
       },
@@ -989,7 +989,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 1: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 1 · series_id % 4 = 1 · w1 · append + update",
         "short": "T0 %4=1"
       },
@@ -1014,7 +1014,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 2: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 2 · series_id % 4 = 2 · w1 · append + update",
         "short": "T0 %4=2"
       },
@@ -1039,7 +1039,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 3: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 3 · series_id % 4 = 3 · w1 · append + update",
         "short": "T0 %4=3"
       },
@@ -1064,7 +1064,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 0: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 0 · series_id % 4 = 0 · w2 · append + update",
         "short": "T0 %4=0"
       },
@@ -1089,7 +1089,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 1: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 1 · series_id % 4 = 1 · w2 · append + update",
         "short": "T0 %4=1"
       },
@@ -1114,7 +1114,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 2: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 2 · series_id % 4 = 2 · w2 · append + update",
         "short": "T0 %4=2"
       },
@@ -1139,7 +1139,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 3: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 3 · series_id % 4 = 3 · w2 · append + update",
         "short": "T0 %4=3"
       },
@@ -1164,7 +1164,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 0: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 0: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 0 · series_id % 4 = 0 · w3 · append + update",
         "short": "T0 %4=0"
       },
@@ -1189,7 +1189,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 1: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 1: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 1 · series_id % 4 = 1 · w3 · append + update",
         "short": "T0 %4=1"
       },
@@ -1214,7 +1214,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 2: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 2: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 2 · series_id % 4 = 2 · w3 · append + update",
         "short": "T0 %4=2"
       },
@@ -1239,7 +1239,7 @@
           "copies": 4
         },
         "reads_all": null,
-        "slice": "owns series_id % 4 = 3: each sample goes to shard series_id % 4",
+        "slice": "owns series_id % 4 = 3: each sample goes to ingest thread series_id % 4",
         "label": "T0 copy 3 · series_id % 4 = 3 · w3 · append + update",
         "short": "T0 %4=3"
       },
@@ -1816,7 +1816,7 @@
         "last_lane": 3,
         "track": 0,
         "start": 0,
-        "split": "split by series_id % 4: each sample goes to one shard",
+        "split": "split by series_id % 4: each sample goes to one ingest thread",
         "merge": "concatenate at window close into views 1,7"
       },
       {
@@ -1825,7 +1825,7 @@
         "last_lane": 3,
         "track": 0,
         "start": 96,
-        "split": "split by series_id % 4: each sample goes to one shard",
+        "split": "split by series_id % 4: each sample goes to one ingest thread",
         "merge": "concatenate at window close into views 1,7"
       },
       {
@@ -1834,7 +1834,7 @@
         "last_lane": 3,
         "track": 0,
         "start": 192,
-        "split": "split by series_id % 4: each sample goes to one shard",
+        "split": "split by series_id % 4: each sample goes to one ingest thread",
         "merge": "concatenate at window close into views 1,7"
       },
       {
@@ -1843,7 +1843,7 @@
         "last_lane": 3,
         "track": 0,
         "start": 288,
-        "split": "split by series_id % 4: each sample goes to one shard",
+        "split": "split by series_id % 4: each sample goes to one ingest thread",
         "merge": "concatenate at window close into views 1,7"
       },
       {
@@ -1879,7 +1879,7 @@
         "last_lane": 10,
         "track": 0,
         "start": 426,
-        "split": "split by time: step k computes t = start + k·1m, ≤16 in flight",
+        "split": "split by time: step k computes t = start + k·1m, ≤16 at the same time",
         "merge": "steps assembled into the range result of q1"
       },
       {
@@ -1888,7 +1888,7 @@
         "last_lane": 10,
         "track": 0,
         "start": 498,
-        "split": "split by time: step k computes t = start + k·1m, ≤16 in flight",
+        "split": "split by time: step k computes t = start + k·1m, ≤16 at the same time",
         "merge": "steps assembled into the range result of q1"
       }
     ],
@@ -1907,8 +1907,8 @@
         "kind": "via_store",
         "from": "T0@w2",
         "to": "Q0@eval",
-        "label": "view 1 window w2 via store (from T0)",
-        "short": "via store: view 1",
+        "label": "view 1 window w2, stored by T0",
+        "short": "reads view 1",
         "views": [
           1
         ]
@@ -1917,8 +1917,8 @@
         "kind": "via_store",
         "from": "T0@w2",
         "to": "Q1@eval",
-        "label": "view 7 window w2 via store (from T0)",
-        "short": "via store: view 7",
+        "label": "view 7 window w2, stored by T0",
+        "short": "reads view 7",
         "views": [
           7
         ]
@@ -1927,8 +1927,8 @@
         "kind": "via_store",
         "from": "T1@w2",
         "to": "Q1@eval",
-        "label": "view 14 window w2 via store (from T1)",
-        "short": "via store: view 14",
+        "label": "view 14 window w2, stored by T1",
+        "short": "reads view 14",
         "views": [
           14
         ]
@@ -1945,7 +1945,7 @@
         "until": 96,
         "anchor": "start",
         "texts": [
-          "T0 split by series_id % 4: each sample goes to one shard",
+          "T0 split by series_id % 4: each sample goes to one ingest thread",
           "T0 split by series_id % 4",
           "T0 split: series_id % 4",
           "T0: series_id % 4",
@@ -2012,10 +2012,10 @@
         "until": 570,
         "anchor": "end",
         "texts": [
-          "range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight",
-          "range [start, start + 31·1m], step 1m → 32 steps, ≤16 in flight",
-          "32 steps of 1m, ≤16 in flight",
-          "≤16 in flight"
+          "range request of q1: [start, start + 31·1m], step 1m → 32 steps, ≤16 at the same time",
+          "range [start, start + 31·1m], step 1m → 32 steps, ≤16 at the same time",
+          "32 steps of 1m, ≤16 at the same time",
+          "≤16 at the same time"
         ]
       },
       {

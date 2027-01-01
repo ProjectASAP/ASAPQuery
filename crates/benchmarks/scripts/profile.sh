@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Records a CPU profile of a running asapdb-server and writes a flamegraph.
+# Records a CPU profile of a running asapdb server and writes a flamegraph.
 #
 #   crates/benchmarks/scripts/profile.sh [SECONDS] [OUTPUT.svg]
 #
 # Build with symbols first, so frames have names and stacks are whole:
-#   CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p asapdb-server
+#   CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p asapdb
 # Needs `perf` (and perf_event_paranoid <= 1, or root). The flamegraph is
 # drawn with inferno (`inferno-collapse-perf`, `inferno-flamegraph`); without
 # it, with the FlameGraph scripts (`stackcollapse-perf.pl`, `flamegraph.pl`)
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 seconds="${1:-30}"
-output="${2:-asapdb-server-flamegraph.svg}"
+output="${2:-asapdb-flamegraph.svg}"
 
 command -v perf >/dev/null || {
   echo "perf not found" >&2
@@ -36,8 +36,8 @@ else
   echo "missing ${missing[*]} (cargo install inferno), and no stackcollapse-perf.pl and flamegraph.pl in \$FLAMEGRAPH_DIR or on the PATH" >&2
   exit 1
 fi
-pid="$(pgrep -n -x asapdb-server)" || {
-  echo "no running asapdb-server process" >&2
+pid="$(pgrep -n -x asapdb)" || {
+  echo "no running asapdb server process" >&2
   exit 1
 }
 

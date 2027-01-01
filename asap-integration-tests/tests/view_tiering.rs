@@ -67,10 +67,9 @@ fn view_dir(test: &str) -> PathBuf {
 fn options(dir: &Path, max_bytes: Option<u64>, idle_ms: Option<u64>) -> EngineOptions {
     EngineOptions {
         clock: WallClock::stopped(),
-        no_forward: true,
         view_dir: Some(dir.to_path_buf()),
         view_cache_max_bytes: max_bytes,
-        view_cache_idle_ms: idle_ms,
+        view_cache_retention_period_ms: idle_ms,
         ingestion: IngestionOptions {
             allowed_lateness_ms: 0,
             stream_start_ms: Some(0),
@@ -86,14 +85,8 @@ fn in_memory(dir: &Path) -> EngineOptions {
 }
 
 fn data_plane(plan: &InstallablePlan, options: EngineOptions) -> (Router, Arc<DataPlane>) {
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(plan).unwrap(), options, None).unwrap());
     (router(state.clone()), state)
 }
 

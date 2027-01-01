@@ -87,7 +87,7 @@ def query_interval_ms(q):
 
 def query_range(q):
     """The query's range request {step_ms, span_ms}: --range for every query, else the
-    manifest query's own `range` (2026-11-22, demo48: one range panel among instant
+    manifest query's own `range` (one range panel among instant
     queries), else None."""
     if RANGE:
         return {"step_ms": RANGE["step_ms"], "span_ms": RANGE["span_ms"]}
@@ -242,7 +242,7 @@ def scaled_manifest(manifest, label0):
     # metrics; a label marked `scale_with_label0` gets --label0 values.
     for spec in manifest.get("extra_metrics", {}).values():
         for label in spec["labels"]:
-            # true: label_0's cardinality; a number (2026-11-22, demo48): round(label_0 x it).
+            # true: label_0's cardinality; a number: round(label_0 x it).
             factor = label.pop("scale_with_label0", False)
             if factor and label0:
                 label["cardinality"] = max(1, round(label0 * float(factor)))
@@ -262,7 +262,7 @@ def scaled_manifest(manifest, label0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--set", required=True,
-                        help="seed-862, seed-862-x5, seed-862-long, or demo (../workloads/*.json)")
+                        help="seed-862, seed-862-x5, seed-862-long, or eval (../workloads/*.json)")
     parser.add_argument("--workload", required=True, help="workload-01 .. workload-10, or dashboard-heavy")
     parser.add_argument("--label0", type=int, help="label_0 values per job (scales the series count)")
     parser.add_argument("--out", required=True)
@@ -356,7 +356,7 @@ def main():
     manifest["data_facts"]["column_magnitudes"] = declared_magnitudes(manifest, table)
     write_json(out / "manifest.json", manifest)
     write_json(out / "feeder_table.json", table)
-    # FEEDER_SHARDS=N (2026-11-22, demo48): N feeder tables (feeder_table.<i>.json), the
+    # FEEDER_SHARDS=N: N feeder tables (feeder_table.<i>.json), the
     # metrics split by samples/s (a paired metric with its base), one feeder process each.
     # Values do not change: the feeder seeds each metric from its name.
     for old in out.glob("feeder_table.*.json"):
@@ -416,25 +416,10 @@ def main():
             shutil.copy(pilot_dir(args.set, args.workload) / name, asapq / name)
 
     if not args.skip_plan:
-        # A query with `engines` not naming asap (2026-11-22, demo48: L1, L5) is not planned;
+        # A query with `engines` not naming asap is not planned;
         # the asap arm does not send it (run.py).
         prepare_backend(out, [q for q in promql if "asap" in q.get("engines", ["asap"])])
     print(out)
-
-
-def planner_command():
-    """How this planner build plans a workload, and the flags it takes:
-    newer builds plan with the `plan` subcommand, older ones with top-level
-    flags (and the oldest take `--cost-model`, newer ones `--cost-inputs`
-    and `--report`)."""
-    try:
-        top = subprocess.run([BIN["asapdb-cli"], "--help"], capture_output=True, text=True).stdout
-        if "\n  plan " in top:
-            plan = subprocess.run([BIN["asapdb-cli"], "plan", "--help"], capture_output=True, text=True)
-            return [BIN["asapdb-cli"], "plan"], plan.stdout
-        return [BIN["asapdb-cli"]], top
-    except OSError:
-        return [BIN["asapdb-cli"]], ""
 
 
 def plan(workload, plan_path, backend):
@@ -443,25 +428,19 @@ def plan(workload, plan_path, backend):
     the planner's one-time cost, never charged to an arm."""
     import time
 
-    command, flags = planner_command()
-    cmd = command + ["--workload", workload, "--out", plan_path,
-           "--deployment-capabilities", backend / "deployment_capabilities.json"]
+    cmd = [BIN["asapdb"], "plan", "--workload", workload, "--out", plan_path,
+           "--deployment-capabilities", backend / "deployment_capabilities.json",
+           "--cost-report", str(plan_path).replace(".json", ".report.json")]
     # Accuracy guarantees are enforced (a quantile gets a DDSketch whose
     # guarantee meets the 5% target); IGNORE_ACCURACY_GUARANTEES=1 compares
     # candidates on cost alone, as the earlier MVP runs did.
     if os.environ.get("IGNORE_ACCURACY_GUARANTEES") == "1":
         cmd.append("--ignore-accuracy-guarantees")
-    if "--cost-model" in flags:
-        cmd += ["--cost-model", "aws-fargate-us-east-1"]
     # PLANNER_COST_INPUTS=<CostInputs JSON> (2026-11-21, the memory-budget config):
     # Stage 3's cost model and limits, e.g. cost model 3 LowestMeanLatency with a
     # memory limit. Recorded in plan_joint_summary.json as cost_inputs.
     if os.environ.get("PLANNER_COST_INPUTS"):
-        if "--cost-inputs" not in flags:
-            raise SystemExit("PLANNER_COST_INPUTS set but this planner has no --cost-inputs")
         cmd += ["--cost-inputs", os.environ["PLANNER_COST_INPUTS"]]
-    if "--report" in flags:
-        cmd += ["--report", str(plan_path).replace(".json", ".report.json")]
     started = time.monotonic()
     proc = subprocess.Popen([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     output = proc.stdout.read()
@@ -481,7 +460,7 @@ def plan(workload, plan_path, backend):
 
 
 def report_summary(report_path):
-    """Stage 3's prediction for the selected plan (asapdb-cli plan --report)."""
+    """Stage 3's prediction for the selected plan (asapdb plan --cost-report)."""
     if not report_path.exists():
         return {}
     report = read_json(report_path)
