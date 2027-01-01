@@ -77,7 +77,8 @@ use `http://host.docker.internal:9090`.
 Whatever sends samples to AsapDB must also reach it: Prometheus in path 1, your agent in
 path 2. By default, only programs on the Docker host can. If the sender runs in a container
 or on another machine, add `LISTEN_ADDRESS=0.0.0.0` to the command. AsapDB asks for no
-password, so do this only on a network you trust.
+password, so do this only on a network you trust. This opens Grafana too, so also set
+`GRAFANA_PASSWORD` before the first start.
 
 ## Compare in Grafana
 
