@@ -1172,10 +1172,10 @@ fn with_result_caches(max_results_bytes: Option<u64>) -> CostInputs {
 /// keeps), and the answer cache: the MILP charges each `OneEvaluation`
 /// execution's kept results, their bound as the least of the pool and the
 /// bound ($t$, $b$), the answer cache's whole bound, and a range request's
-/// new steps only, as `plan_cost` does. Workloads: two windowed quantiles sharing a query-time scan (raw
-/// data retained), a 1 h range at 15 s steps every 15 s, and a 1 h range of
-/// `rate(..[5m] offset 1h)` every 60 s. Under the bound the shared-scan
-/// plan costs less than without it.
+/// new steps only, as `plan_cost` does. Workloads: two windowed quantiles
+/// sharing a query-time scan (raw data retained), a 1 h range at 15 s steps
+/// every 15 s, and a 1 h range of `rate(..[5m] offset 1h)` every 60 s.
+/// Under the bound the shared-scan plan costs less than without it.
 #[test]
 fn the_objective_is_the_plan_cost_with_result_and_answer_caches() {
     let quantiles = over_m(vec![

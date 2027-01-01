@@ -395,9 +395,10 @@ pub(crate) fn dominated_theta_families(
 /// Per execution, whether some term of the objective (cost model 1's, or
 /// one of `quantities`) charges it together with other executions, so its
 /// own cost and its edges' do not say what it adds: $h_v$, raw data kept,
-/// columns it builds, bytes it keeps in a bounded result cache, or a read (as the store read or as the consumer of the
-/// reading edge) of a store without $h_v$, of a resident window under the
-/// window cache, or charged once per source.
+/// columns it builds, bytes it keeps in a bounded result cache, or a read
+/// (as the store read or as the consumer of the reading edge) of a store
+/// without $h_v$, of a resident window under the window cache, or charged
+/// once per source.
 ///
 /// Example: under a result cache bounded at 0 bytes, a build keeping 1
 /// byte, charged 1 per byte, costs 1 in `per_execution` but adds 0 to the

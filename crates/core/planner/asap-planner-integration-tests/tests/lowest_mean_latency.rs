@@ -108,6 +108,40 @@ async fn a3_a_tighter_memory_limit_switches_to_a_smaller_state_plan() {
     assert!(selected.usage("peak_memory_bytes") <= (peak - 1) as f64);
 }
 
+/// A3 with an answer cache of 64 MiB, which fills up under every plan: the
+/// memory limit counts its whole bound beside the plan's own peak. A limit
+/// at their sum keeps the chain, one byte below it selects the raw read,
+/// and no plan fits a limit one byte below the cache's bound.
+#[tokio::test]
+async fn a3_the_memory_limit_counts_the_whole_answer_cache() {
+    const ANSWER_CACHE_BYTES: u64 = 64 << 20;
+    let workload = over_m(vec![max_every_10s(None)], 1000);
+    let settings = |memory, execution| {
+        cost_inputs(
+            cluster("lowest_mean_latency", memory, None, None),
+            max_min_table(100.0, 10_000.0, 0.0),
+            json!({}),
+            execution,
+        )
+    };
+    let without_cache = plan(&workload, &settings(None, json!({})), true).await;
+    assert!(without_cache.has_ingestion_views());
+    let peak = without_cache.usage("peak_memory_bytes") as u64 + ANSWER_CACHE_BYTES;
+    let with_cache = |memory| {
+        let execution = json!({"answer_cache": {"max_bytes": ANSWER_CACHE_BYTES}});
+        settings(Some(memory), data_plane(execution))
+    };
+    let at_peak = plan(&workload, &with_cache(peak), true).await;
+    assert!(at_peak.has_ingestion_views(), "the chain fits at its peak");
+    assert_eq!(at_peak.usage("peak_memory_bytes"), peak as f64);
+    let selected = plan(&workload, &with_cache(peak - 1), true).await;
+    assert!(!selected.has_ingestion_views(), "the raw read");
+    assert!(selected.usage("peak_memory_bytes") <= (peak - 1) as f64);
+    let refused = planned(&workload, &with_cache(ANSWER_CACHE_BYTES - 1), true).await;
+    let reason = refused.err().expect("no plan is smaller than the cache");
+    assert!(reason.contains("memory"), "{reason}");
+}
+
 /// A3 under a window cache of 60 s idle time, for
 /// `max_over_time(m[5m] offset 1h)`: the chain's peak memory is the most
 /// windows its reader keeps resident and the one being built, in the

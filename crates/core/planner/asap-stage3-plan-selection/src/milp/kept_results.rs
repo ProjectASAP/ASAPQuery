@@ -6,8 +6,8 @@
 //!   (`ExecutionCosts::kept_result_bytes_per_execution`). Under a bound
 //!   $B$ the cache holds $\min(S, B)$ of their sum $S = \sum k_e x_e$; the
 //!   selection charges $t \ge S - M b$, $t \ge B b$ ($b$ binary, $M$ the
-//!   largest $S$ less $B$) in place of $S$: $t = \min(S, B)$ at the optimum, as its
-//!   quantity per byte is positive.
+//!   largest $S$ less $B$) in place of $S$: $t = \min(S, B)$ at the
+//!   optimum, as its quantity per byte is positive.
 //! - **Answers.** The answer cache fills up to its bound under every plan,
 //!   so it is no term of the selection: `select_plan` adds its cost
 //!   (`answer_cache_cost_per_second`) to the optimum, and the cluster's
@@ -22,8 +22,9 @@ use crate::cost::ExecutionCosts;
 
 /// The result cache's terms of `costs`' quantity (module doc) over the
 /// executions' variables `x`, with the terms' own variables added to
-/// `problem` and their rows to `rows`: each (quantity per unit, variable), unscaled. `kept` by
-/// execution position: an execution left out keeps nothing.
+/// `problem` and their rows to `rows`: each (quantity per unit, variable),
+/// unscaled. `kept` by execution position: an execution left out keeps
+/// nothing.
 pub(crate) fn kept_result_terms(
     inputs: &SelectionInputs<'_>,
     costs: &ExecutionCosts,
