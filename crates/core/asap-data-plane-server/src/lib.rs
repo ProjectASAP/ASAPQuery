@@ -426,7 +426,8 @@ pub fn starting_router(phase: watch::Receiver<StartPhase>) -> Router {
         .with_state(phase)
 }
 
-/// The data plane's state ([`ServerState`]) and counters, as JSON: the installed plan (its id and queries),
+/// The data plane's state ([`ServerState`]) and counters, as JSON: the installed plan (its id, its queries
+/// and where the answer of each comes from),
 /// the watermark (`null` before the first sample), ingestion's sample and
 /// window counters, the samples queued for it, the windows closed and not yet
 /// refreshed.
@@ -439,6 +440,7 @@ async fn status(State(state): State<Arc<DataPlane>>) -> Response {
         "state": server_state,
         "plan_id": state.engine.plan_id(),
         "queries": state.queries,
+        "query_sources": state.engine.query_sources(),
         "watermark_ms": state.engine.watermark_ms(),
         "samples_queued": state.engine.queued_samples(),
         "precompute_backlog": state.engine.precompute_backlog(),

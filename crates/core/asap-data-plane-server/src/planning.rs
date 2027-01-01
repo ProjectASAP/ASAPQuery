@@ -15,6 +15,7 @@ mod summary;
 pub mod test_support;
 
 pub use summary::plan_summary;
+pub(crate) use summary::query_sources;
 
 use anyhow::Context;
 use asap_executor::planner::ir::schema::{DataType, Field, Schema};

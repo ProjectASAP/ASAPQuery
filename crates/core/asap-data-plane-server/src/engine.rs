@@ -25,6 +25,7 @@ use asap_storage_engine::{
 };
 
 use crate::installer::PlanInstaller;
+use crate::planning::query_sources;
 
 /// Whether the views of a closed refresh window may be built as samples
 /// arrive (docs/design/parallel-precompute.md): the setting
@@ -277,6 +278,8 @@ impl Default for EngineOptions {
 pub struct EngineHandle {
     /// The installed plan's id (its DAG's hash).
     plan_id: String,
+    /// Where the answer of each query comes from.
+    query_sources: Arc<[String]>,
     precompute: InstalledPrecompute,
     query: InstalledQueries,
     query_engine: Arc<QueryEngine>,
@@ -305,6 +308,7 @@ impl EngineHandle {
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
         let plan_id = plan.dag.plan_id().to_string();
+        let query_sources = query_sources(&plan.dag)?.into();
         let view_tier = options
             .view_dir
             .is_some()
@@ -346,6 +350,7 @@ impl EngineHandle {
         .install(plan)?;
         let handle = Self {
             plan_id,
+            query_sources,
             precompute: precompute.installed().expect("installed").clone(),
             query: query_engine.installed().expect("installed").clone(),
             query_engine,
@@ -357,6 +362,13 @@ impl EngineHandle {
     /// The installed plan's id (its DAG's hash).
     pub fn plan_id(&self) -> &str {
         &self.plan_id
+    }
+
+    /// Where the answer of each of the plan's queries comes from, in root
+    /// order, as `asapdb plan` prints it: `raw samples of data`, or the
+    /// views and what they are computed from.
+    pub fn query_sources(&self) -> &[String] {
+        &self.query_sources
     }
 
     /// Ingestion's watermark (ms), the one `asap_watermark_lag_seconds`

@@ -569,6 +569,48 @@ fn a_restart_answers_from_the_stored_views() {
     wait_for_answer_of(query, &url, start_s + 10, "30");
 }
 
+/// The status says where the answer of each query comes from, in the words
+/// of `asapdb plan`: for a workload, after a restart, and for a plan file.
+#[test]
+fn the_status_has_the_source_of_each_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    // [`QUERY`] is answered from raw samples, and a sum over an hour of
+    // another metric from views.
+    let over_views = "sum by (job) (sum_over_time(other[1h]))";
+    edit_json(&workload, |workload| {
+        let queries = &mut workload["query_workload"]["repeating_queries"];
+        let mut query = queries[0].clone();
+        query["query"] = over_views.into();
+        queries.as_array_mut().unwrap().push(query);
+        let sources = &mut workload["data_workload"]["sources"];
+        sources["other"] = sources["data"].clone();
+    });
+    let plan = plan_file(dir.path(), &workload);
+    let (summary, _) = exits_with(0, &["plan", "--workload", arg(&workload)]);
+
+    let from_workload = ["--workload", arg(&workload)];
+    for args in [from_workload, from_workload, ["--plan", arg(&plan)]] {
+        let mut server = Server::start(dir.path(), &args);
+        server.wait_ready();
+        let (_, status) = get(&format!("{}/api/v1/status/asap", server.url()));
+        let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(status["queries"], serde_json::json!([QUERY, over_views]));
+        let sources = status["query_sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 2, "{status}");
+        for (source, expected) in sources
+            .iter()
+            .zip(["raw samples of data", "computed ahead of time every "])
+        {
+            assert!(source.as_str().unwrap().contains(expected), "{source}");
+        }
+        for (query, source) in [QUERY, over_views].iter().zip(sources) {
+            let printed = format!("  {query}\n    from {}\n", source.as_str().unwrap());
+            assert!(summary.contains(&printed), "no {printed:?} in\n{summary}");
+        }
+    }
+}
+
 /// A server killed after it wrote a new plan and before it wrote what the
 /// plan was made from leaves another workload's plan beside the earlier
 /// inputs: the next start with those inputs does not take that plan.
