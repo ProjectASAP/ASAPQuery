@@ -17,7 +17,7 @@ Using AsapDB takes four steps:
 
 ## Map of this guide
 
-- [Quickstart](getting-started/quickstart.md): standalone AsapDB on your laptop, end to end.
+- [Standalone quickstart](getting-started/standalone-quickstart.md): standalone AsapDB on your laptop, end to end.
 - [Installation](getting-started/installation.md): build from source or with Docker.
 - [Drop-in quickstart](getting-started/drop-in-quickstart.md): AsapDB in front of Prometheus.
 - [Two ways to run AsapDB](two-ways-to-run.md): standalone or drop-in.

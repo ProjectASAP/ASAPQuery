@@ -25,7 +25,7 @@ Look at the `x-asap-execution` header of the response:
   `exceeded_latency_targets` when the plan misses a `max_latency_ms`).
   Set a `max_latency_ms` in the workload if it has none, and plan again.
 - Answers forwarded right after start: they come from the plan once its
-  first windows close ([Quickstart](../getting-started/quickstart.md#run-a-query)).
+  first windows close ([Quickstart](../getting-started/standalone-quickstart.md#run-a-query)).
 
 ## File an issue
 

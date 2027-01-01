@@ -7,8 +7,6 @@ already set up.
 sample data ──> AsapDB <──queries── Grafana
 ```
 
-Already use Prometheus? See how to [run AsapDB with it](drop-in-quickstart.md).
-
 ## Before you start
 
 You need:
@@ -44,7 +42,7 @@ If a panel shows an error, there is not enough data yet. Wait a few more seconds
 AsapDB can answer these queries because they are listed in a file called a
 **workload**. It tells AsapDB which queries to prepare for, so that AsapDB keeps only
 the data they need. Here is
-[the workload for this page](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/user-guide/quickstart-workload.json).
+[the workload for this page](https://github.com/ProjectASAP/AsapDB/blob/main/docs/user-guide/examples/quickstart-workload.json).
 
 ## Run a query
 
@@ -73,7 +71,6 @@ docker compose -f deployment/quickstart/standalone.yml down -v
 
 ## Next steps
 
-- [Run AsapDB with Prometheus](drop-in-quickstart.md).
 - [Install AsapDB](installation.md).
 - Use your own queries: [write a workload](../workload/writing-a-workload.md).
 - Send your own data: [load data](../load-data.md).

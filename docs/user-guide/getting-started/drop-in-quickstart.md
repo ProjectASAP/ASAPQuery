@@ -1,84 +1,89 @@
-# Quickstart: run AsapDB with Prometheus
+# Drop-in quickstart
 
-Compare AsapDB and Prometheus side by side on live sample data, in a Grafana
-dashboard that is already set up.
+AsapDB in front of Prometheus or VictoriaMetrics, with Grafana showing both side by side.
 
-```text
-sample data ──> Prometheus ──copy of the data──> AsapDB <──queries── Grafana
-                    ^                               │
-                    └──────── other queries ────────┘
-```
+In drop-in mode your database keeps all the data and answers every query
+AsapDB was not told about. AsapDB gets the same samples and answers the
+workload's queries.
 
-Prometheus keeps all the data. AsapDB answers the queries you choose, and passes all
-other queries to Prometheus. Do not use Prometheus? You can
-[run AsapDB on its own](quickstart.md).
+A packaged side-by-side demo stack (database, Grafana and AsapDB in one
+Compose file) is not in this repository yet. These steps set it up with
+your own database and Grafana. Pick the path your samples take.
 
-## Before you start
-
-You need:
-
-- Docker with Docker Compose
-- Ports 3000 (Grafana), 8088 (AsapDB) and 9090 (Prometheus) free on your machine
-
-## Start everything
-
-```sh
-git clone https://github.com/ProjectASAP/AsapDB
-cd AsapDB
-docker compose -f deployment/quickstart/drop-in.yml up -d
-```
-
-This downloads and starts Prometheus, AsapDB, Grafana and a program that sends
-made-up website data to Prometheus.
-
-## Open the dashboard
-
-Wait about two minutes for enough data to arrive. Then open <http://localhost:3000>.
-
-The dashboard refreshes every 10 seconds. Each row shows the latest answer to one
-question, with AsapDB on the left and Prometheus on the right:
-
-| Question | Query |
-|---|---|
-| How many requests per second did each job get over the last minute? | `sum by (job) (rate(http_requests_total[1m]))` |
-| Within how many seconds did 99% of each job's requests finish over the last minute? | `histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[1m])))` |
-
-The two sides should show nearly the same numbers. Small differences are normal,
-because new data reaches AsapDB a moment after it reaches Prometheus.
-
-AsapDB answers these queries itself because they are listed in a file called a
-**workload**. It tells AsapDB which queries to prepare for. Here is
-[the workload for this page](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/user-guide/quickstart-workload.json).
-
-## Run a query
-
-You can also send a query to AsapDB from your terminal:
-
-```sh
-docker exec asapdb asapdb query \
-  --query-string 'sum by (job) (rate(http_requests_total[1m]))'
-```
-
-You get one row per job, and a line that says where the answer came from:
+## Path 1: samples go through Prometheus
 
 ```text
-answered by: the plan
+targets ──samples──> Prometheus ──copy of the samples──> AsapDB
 ```
 
-This means that AsapDB answered the query itself. If it says
-`answered by: the existing database`, the answer came from Prometheus, because AsapDB
-does not have enough data yet. Wait a few seconds and try again.
+Prometheus keeps scraping its targets. Tell AsapDB where it is:
 
-## Stop everything
-
-This stops the quickstart and deletes its data:
+```yaml
+# asapdb.yaml
+existing_database:
+  type: prometheus
+  url: http://prometheus:9090
+  ingest_through: existing_database
+```
 
 ```sh
-docker compose -f deployment/quickstart/drop-in.yml down -v
+asapdb serve --workload docs/examples/planner-layering-example1.json \
+  --config asapdb.yaml
 ```
 
-## Next steps
+Then add AsapDB as a Remote Write target in `prometheus.yml`:
 
-- Learn more about [using AsapDB with Prometheus](../connectors/prometheus.md).
-- [Install AsapDB](installation.md).
-- Use your own queries: [write a workload](../workload/writing-a-workload.md).
+```yaml
+remote_write:
+  - url: http://asapdb:8088/api/v1/write
+```
+
+## Path 2: samples go through AsapDB
+
+```text
+agent ──samples──> AsapDB ──every sample──> VictoriaMetrics
+```
+
+AsapDB writes every Remote Write request it accepts to VictoriaMetrics too:
+
+```yaml
+# asapdb.yaml
+existing_database:
+  type: victoriametrics
+  url: http://victoriametrics:8428
+  ingest_through: asapdb
+```
+
+```sh
+asapdb serve --workload docs/examples/planner-layering-example1.json \
+  --config asapdb.yaml
+```
+
+Then point your agent's `remote_write` at `http://asapdb:8088/api/v1/write`
+instead of VictoriaMetrics.
+
+## With Docker
+
+`EXISTING_DATABASE` holds the same setting on one line:
+
+```sh
+EXISTING_DATABASE='{type: prometheus, url: "http://prometheus:9090", ingest_through: existing_database}' \
+  docker compose -f deployment/docker-compose.yml up --build
+```
+
+The container must be able to reach the URL. For a database on the Docker host,
+use `http://host.docker.internal:9090`.
+
+## Compare in Grafana
+
+Add `http://asapdb:8088` as a second Prometheus data source and open the
+same panel on both data sources. Panels whose query is in the workload are
+answered by AsapDB (`x-asap-execution: plan` in the browser's network
+tab); every other panel is answered by the existing database and looks the same.
+
+## What runs
+
+AsapDB stores only the metrics the workload's queries read, and keeps only
+what its plan needs: summaries and the raw windows that are still to be
+closed. Details: [Prometheus connector](../connectors/prometheus.md) and
+[Two ways to run](../two-ways-to-run.md).

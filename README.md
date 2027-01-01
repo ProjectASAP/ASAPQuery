@@ -71,7 +71,7 @@ flowchart LR
     linkStyle 1 stroke:#9333ea,stroke-width:2px
 ```
 
-[Get started with standalone deployment →](docs/user-guide/getting-started/quickstart.md)
+[Get started with standalone deployment →](docs/user-guide/getting-started/standalone-quickstart.md)
 
 #### Drop-in
 
