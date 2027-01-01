@@ -336,3 +336,48 @@ async fn a_refreshed_range_over_raw_samples_is_answered_once_one_span_is_cached(
         }
     }
 }
+
+/// A late sample changes a view's window, and an answer that read only raw
+/// samples of a plan with that view stays kept: here its raw samples are
+/// evicted, so dropping the answer would refuse the repeated query.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_merge_keeps_the_cached_answers_that_read_no_view() {
+    const RAW: &str = "max by (job) (data)";
+    const VIEW: &str = "sum by (job) (sum_over_time(other[5m]))";
+    let entry = |query: &str| {
+        json!({
+            "query": query,
+            "demand": {"fixed_interval_at": {"interval": 60_000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+        })
+    };
+    let source = json!({"series_count": 2, "sample_interval": 1000,
+        "metric_type": "gauge", "column_signs": {"value": "non_negative"}});
+    let workload = serde_json::from_value(json!({
+        "query_workload": {"language": "promql", "repeating_queries": [entry(RAW), entry(VIEW)]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 4.0}},
+          "sources": {"data": source, "other": source}},
+    }))
+    .unwrap();
+    let plan = asap_data_plane_server::planning::plan_workload(&workload, &common::inputs(true))
+        .unwrap()
+        .0;
+    let (app, state) = data_plane(serde_json::to_string(&plan).unwrap(), true);
+    let every_second = |from_s: i64, to_s: i64| (from_s..=to_s).map(|s| s * 1000);
+    let data: Vec<i64> = every_second(1, 600).collect();
+    write(&app, "data", &data, 0).await;
+    let without_595s: Vec<i64> = every_second(1, 600).filter(|&t| t != 595_000).collect();
+    write(&app, "other", &without_595s, 600_000).await;
+    let raw = get(&app, common::instant_uri(RAW, 600)).await;
+    let view = get(&app, common::instant_uri(VIEW, 600)).await;
+
+    write(&app, "other", &[595_000], 600_000).await;
+    assert_eq!(state.engine.stats().samples_merged_late, 2);
+    assert_ne!(get(&app, common::instant_uri(VIEW, 600)).await, view);
+    // The raw samples that the answer at 600 s was read from are evicted.
+    let later: Vec<i64> = every_second(601, 900).collect();
+    write(&app, "data", &later, 900_000).await;
+    write(&app, "data", &[901_000], 900_000).await;
+    assert_eq!(get(&app, common::instant_uri(RAW, 600)).await, raw);
+}

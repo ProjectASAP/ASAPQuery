@@ -646,6 +646,8 @@ keeps a rollup result cache for this; the data plane keeps one too
   it is kept anyway. An answer's age never drops it: a range reads steps as
   old as its span, and the plan keeps their inputs only for one refresh.
   `query.result_cache: false` turns it off.
+- A late sample that changes a view's window makes the kept answers at or
+  after the window's end stale, except those of queries that read no view.
 - Metrics: `asap_result_cache_{hits,misses,evictions}_total`,
   `asap_result_cache_{entries,bytes}`, and per query
   `asap_range_query_steps_total` and `asap_range_query_steps_cached_total`.

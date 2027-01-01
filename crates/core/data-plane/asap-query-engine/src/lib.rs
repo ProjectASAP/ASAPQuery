@@ -385,9 +385,10 @@ impl CompiledQueries {
     /// root reads raw data through a `Scan`, `time_ms` is at or before the
     /// watermark the snapshot was published with (no sample at or before
     /// it is expected any more). A late merge that later revises a window
-    /// it read makes the kept answer stale ([`ResultCache::get`]). The
-    /// result cache is not read here: callers read it first
-    /// ([`Self::cached`]).
+    /// it read makes the kept answer stale ([`ResultCache::get`]); one that
+    /// read raw samples only stays final, as raw data takes no sample at or
+    /// before the watermark any more. The result cache is not read here:
+    /// callers read it first ([`Self::cached`]).
     pub(crate) fn evaluate(
         &self,
         root: PhysicalASAPNodeId,
@@ -406,8 +407,11 @@ impl CompiledQueries {
             let final_answer = !self.reads_raw_data.contains(&root)
                 || watermark_ms.is_some_and(|watermark| time_ms <= watermark);
             if final_answer {
-                let views_revision = snapshot.storage_snapshot.views().revision();
-                return Ok(cache.insert(root, time_ms, samples, Some(views_revision)));
+                let views_revision = self
+                    .reader_intervals
+                    .reads_a_view(root)
+                    .then(|| snapshot.storage_snapshot.views().revision());
+                return Ok(cache.insert(root, time_ms, samples, views_revision));
             }
         }
         Ok(Arc::new(samples))
