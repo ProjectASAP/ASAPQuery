@@ -4,7 +4,7 @@ See AsapDB answer queries over live sample data, in a Grafana dashboard that is
 already set up.
 
 ```text
-sample data ──> AsapDB <──queries── Grafana
+data source ──ingest──> AsapDB <──queries── Grafana
 ```
 
 ## Before you start
@@ -19,7 +19,7 @@ You need:
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
-docker compose -f deployment/quickstart/standalone.yml up -d
+docker compose -f deployment/standalone.yml up -d
 ```
 
 This downloads and starts AsapDB, Grafana and a program that sends made-up website
@@ -66,7 +66,7 @@ This means that AsapDB answered the query itself.
 This stops the quickstart and deletes its data:
 
 ```sh
-docker compose -f deployment/quickstart/standalone.yml down -v
+docker compose -f deployment/standalone.yml down -v
 ```
 
 ## Next steps

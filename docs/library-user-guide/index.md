@@ -11,7 +11,7 @@ to change the planner, see the [Developer guide](../developer-guide/index.md).
 
 | You want to | Use |
 |---|---|
-| Fast answers to your dashboards' queries, with data sent to a server | AsapDB: `asapdb serve --workload` plans the workload and answers its queries ([Quickstart](../user-guide/getting-started/standalone-quickstart.md)) |
+| Fast answers to your dashboards' queries, with data sent to a server | AsapDB: `asapdb serve --workload` plans the workload and answers its queries ([Quickstart](../user-guide/getting-started/quickstart.md)) |
 | A plan for a runtime of your own, which installs and executes it | The planner library: `asap_planner::plan_installable` ([Plan a workload](plan-a-workload.md)) |
 | To see why a workload gets the plan it gets, or plan many workloads in a batch | The `asap_planner` command line and the Plan Viewer ([Inspect plans](inspect-plans.md)) |
 
