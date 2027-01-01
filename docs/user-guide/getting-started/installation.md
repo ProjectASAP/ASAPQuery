@@ -1,15 +1,16 @@
 # Installation
 
-To only try AsapDB, go to the [Quickstart](quickstart.md): it builds everything for you.
+To evaluate AsapDB, start with the [Quickstart](quickstart.md), which builds and runs all
+components for you.
 
 To install AsapDB, choose one of these methods:
 
-| Method | You need |
+| Method | Requirements |
 |---|---|
 | [Build the Docker image](#build-the-docker-image) | Docker |
 | [Compile with Cargo](#compile-with-cargo) | Rust and a C++ compiler |
 
-There is no image to download yet.
+A prebuilt image is not available yet.
 
 ## Build the Docker image
 
@@ -20,29 +21,29 @@ ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
   docker compose -f demo/standalone.yml build asapdb
 ```
 
-Run AsapDB commands through the image like this:
+Run AsapDB commands with the image:
 
 ```sh
 docker run --rm asapdb --help
 ```
 
-To start AsapDB with Grafana, for your own queries and data, see
+To deploy AsapDB and Grafana for your own queries and data, see
 [Configuration](../operate/configuration.md#docker).
 
 ## Compile with Cargo
 
-You need:
+Requirements:
 
 - [Rust](https://www.rust-lang.org/tools/install), the latest stable version
 - A C++ compiler, `cmake` and `libclang`
 
-On Debian or Ubuntu, this installs everything except Rust:
+On Debian or Ubuntu, install all requirements except Rust:
 
 ```sh
 sudo apt-get install git make cmake g++ libclang-dev
 ```
 
-Then compile and install AsapDB:
+Compile and install AsapDB:
 
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
@@ -50,5 +51,5 @@ cd AsapDB
 cargo install --locked --path bins/asapdb
 ```
 
-You can now run `asapdb` from any folder. To change AsapDB's code, see
+The `asapdb` command is now available in any directory. To modify AsapDB, see
 [Build and test](../../developer-guide/build-and-test.md).

@@ -1,10 +1,11 @@
-# Quickstart: AsapDB next to Prometheus
+# Quickstart: compare AsapDB with Prometheus
 
-AsapDB is made for queries that repeat all the time, such as those of a dashboard. You
-tell it these queries in advance, and it answers them faster and with less CPU.
+AsapDB is designed for recurring queries, such as those behind dashboards. You define
+these queries in advance, and AsapDB answers them with lower latency and CPU usage.
 
-See it for yourself: on this page, AsapDB and Prometheus get the same live data and the
-same queries, and a Grafana page compares them.
+This quickstart runs AsapDB and Prometheus side by side. Both receive the same live data
+and the same queries, and a Grafana dashboard compares their results, resource usage,
+latency and accuracy.
 
 ```text
 sample data ──> AsapDB     <──┐
@@ -12,15 +13,13 @@ sample data ──> AsapDB     <──┐
 sample data ──> Prometheus <──┘
 ```
 
-## Before you start
-
-You need:
+## Prerequisites
 
 - Docker with Docker Compose
-- 4 CPU cores and about 20 GB of free disk space
-- Ports 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus) free on your machine
+- 4 CPU cores and 20 GB of free disk space
+- Available ports: 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus)
 
-## Start everything
+## Start the demo
 
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
@@ -28,62 +27,62 @@ cd AsapDB
 docker compose -f demo/standalone.yml up -d --build
 ```
 
-The first start compiles AsapDB. That takes about 2 minutes on a large server, and longer
-on a laptop. Later starts take less than a minute.
+The first run compiles AsapDB, which takes about 2 minutes on a large server and longer on
+a laptop. Subsequent runs start in less than a minute.
 
-## Open the page
+## View the dashboard
 
-When the command returns, open <http://localhost:3000>. You need no login.
+When the command completes, open <http://localhost:3000>. No login is required.
 
-The sample data is 100,000 sensors that each send one reading per second. Every second,
-both systems get the same four queries, for example:
+The sample data simulates 100,000 sensors, each reporting one reading per second. Every
+second, both systems receive four queries that compute the 99th, 95th, 90th and 50th
+percentile of the readings in each region. For example:
 
-| Question | Query |
+```promql
+quantile by (region) (0.99, sensor_reading)
+```
+
+The dashboard includes these panels:
+
+| Panel | What it shows |
 |---|---|
-| Below which value are 99% of the readings in each region? | `quantile by (region) (0.99, sensor_reading)` |
+| **Query results** | The results of both systems for the selected query. They should be nearly identical. |
+| **Latency** | The time to complete a query. Prometheus' latency increases for about 6 minutes after startup before it stabilizes. |
+| **Queries not finished within the refresh interval** | The share of queries whose result arrived too late for a dashboard that refreshes every second. |
+| **CPU cores** | The CPU usage of each system for the same workload. |
+| **Accuracy** | How close AsapDB's results are to those of Prometheus. This workload allows an error of up to 1%. |
 
-The other three ask the same for 95%, 90% and 50%.
-
-Look at these graphs first:
-
-| Graph | What to look for |
-|---|---|
-| **Query results** | Both systems show nearly the same lines. |
-| **Latency** | AsapDB stays at a fraction of a second. Prometheus gets slower for about 6 minutes, and then stays level. |
-| **Queries not finished within the refresh interval** | How many results came too late for a dashboard that refreshes every second. |
-| **CPU cores** | How much work each system does for the same queries. |
-| **Accuracy** | AsapDB may be off by up to 1% here. |
-
-This is what we measured on a server with 56 hardware threads:
+The following results were measured on a server with 56 hardware threads:
 
 | | AsapDB | Prometheus |
 |---|---|---|
-| Half of the queries finished within | 0.29 s | 3.18 s |
-| CPU cores in use | 0.48 | 5.4 |
+| Median query latency | 0.29 s | 3.18 s |
+| CPU usage, in cores | 0.48 | 5.4 |
 
-Your numbers depend on your machine. [The demo's README](https://github.com/ProjectASAP/AsapDB/blob/main/demo/README.md)
-says how each value is measured.
+Results vary with your hardware. The
+[demo's README](https://github.com/ProjectASAP/AsapDB/blob/main/demo/README.md) describes
+how each value is measured.
 
-## Why AsapDB is faster here
+## How AsapDB reduces query cost
 
-AsapDB knows the four queries in advance, from a file called a **workload**. Here is
-[the workload for this page](https://github.com/ProjectASAP/AsapDB/blob/main/demo/quantiles-by-region.json).
-It also says how accurate each result must be: here, within 1%.
+AsapDB reads the expected queries from a **workload** file, which also specifies the
+required accuracy of each result. See
+[the workload for this demo](https://github.com/ProjectASAP/AsapDB/blob/main/demo/quantiles-by-region.json).
 
-With that, AsapDB summarizes the readings of each region once per second, and answers all
-four queries from the same summary. Prometheus goes through the raw data again for each
-query.
+Based on the workload, AsapDB summarizes the readings of each region once per second and
+answers all four queries from the same summary. Prometheus processes the raw data
+separately for each query.
 
 ## Run a query
 
-You can also send a query from your terminal:
+You can also query AsapDB from the command line:
 
 ```sh
 docker exec asapdb asapdb query \
   --query-string 'quantile by (region) (0.99, sensor_reading)'
 ```
 
-You get one row per region, and a line that says who answered:
+The output states which system answered the query, followed by one row per region:
 
 ```text
 answered by AsapDB
@@ -93,22 +92,22 @@ region_1   1798839237.673  159.19327143165123
 ...
 ```
 
-To see which queries AsapDB is prepared for, run `docker exec asapdb asapdb status`.
+To list the queries in the workload, run `docker exec asapdb asapdb status`.
 
-## Stop everything
+## Stop the demo
 
-This stops the demo and deletes its data:
+Stop all containers and delete the demo's data:
 
 ```sh
 docker compose -p asapdb-demo down -v
 ```
 
-Do not leave it running: Prometheus writes more than 6 GB per hour to your disk, up to
-about 20 GB.
+Stop the demo when you no longer need it. Prometheus writes more than 6 GB per hour to
+disk, up to about 20 GB.
 
 ## Next steps
 
-- Use your own queries: [write a workload](../workload/writing-a-workload.md).
-- Send your own data: start AsapDB [without the demo](../operate/configuration.md#docker),
-  then [ingest data](../ingest-data.md).
-- [Install AsapDB](installation.md) without Docker.
+- [Write a workload](../workload/writing-a-workload.md) for your own queries.
+- [Deploy AsapDB](../operate/configuration.md#docker) without the demo, and
+  [ingest your own data](../ingest-data.md).
+- [Install AsapDB](installation.md) from source, with Docker or Cargo.
