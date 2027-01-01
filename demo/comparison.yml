@@ -1,7 +1,11 @@
 # What the demo adds to deployment/: sample data, the compared system with the same
 # sample data, the program that compares both, and its page in Grafana.
+#
+# restart: on-failure, here and below: unlike a deployment, the demo does not start by
+# itself after a reboot, where it would go on writing samples to disk.
 services:
   asapdb:
+    restart: on-failure
     # Without --config, so that no `existing_database` from your own settings can
     # receive the sample data. Two settings differ from the defaults:
     # - allowed_lateness_ms, 15 s by default: like the compared systems, AsapDB waits
@@ -21,7 +25,7 @@ services:
 
   compared:
     extends: {file: ../demo/systems.yml, service: "${COMPARED_SYSTEM:-prometheus}"}
-    restart: unless-stopped
+    restart: on-failure
     ports: ["${LISTEN_ADDRESS:-127.0.0.1}:9091:9090"]
     cpus: "${CPUS:-0}"
     mem_limit: "${MEMORY:-0}"
@@ -35,7 +39,7 @@ services:
       context: https://github.com/ProjectASAP/ASAPBench.git#4a9abd080c0531f9e211e774930264ad49ba952f
       dockerfile: aqpbm-datagen/Dockerfile
     image: asapdb-demo-sample-data
-    restart: unless-stopped
+    restart: on-failure
     command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write", "--backfill-seconds=${BACKFILL_SECONDS}", --backfill-done-file=/tmp/backfill-done]
     volumes:
       - &workload
@@ -61,8 +65,8 @@ services:
       compared: {condition: service_healthy}
 
   comparison:
-    build: https://github.com/ProjectASAP/ASAPBench.git#bfd36bbbbe942bd4edd84e4bf16bfa5962fc1ec9:tools/live-comparison
-    restart: unless-stopped
+    build: https://github.com/ProjectASAP/ASAPBench.git#6accf2101fe6a7b20e4552189152d19d3813202e:tools/live-comparison
+    restart: on-failure
     init: true  # without it, the program ignores the signal to stop
     environment:
       ASAPDB_URL: http://asapdb:8088
@@ -82,9 +86,11 @@ services:
     logging: *logging
 
   monitoring:
+    restart: on-failure
     configs: [{source: comparison-scrape, target: /etc/prometheus/scrape.d/comparison.yml}]
 
   grafana:
+    restart: on-failure
     environment:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/demo/comparison.json
     volumes:
@@ -102,7 +108,9 @@ configs:
   comparison-scrape:
     content: |
       scrape_configs:
+        # Often, so that a result shows on the page when it arrives.
         - job_name: comparison
+          scrape_interval: 1s
           static_configs: [{targets: ["comparison:9100"]}]
         - job_name: compared
           static_configs: [{targets: ["compared:9090"]}]

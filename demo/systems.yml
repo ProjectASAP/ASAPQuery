@@ -1,13 +1,15 @@
 # The parts that differ between Prometheus and VictoriaMetrics. Nothing here is
 # started by itself: comparison.yml and database.yml take the service they need.
 services:
-  # The compared system, for comparison.yml.
+  # The compared system, for comparison.yml. Both limit the disk space that a forgotten
+  # demo can take: Prometheus by its size, VictoriaMetrics, which cannot do that, by time.
   prometheus:
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     command:
       - --config.file=/dev/null
       - --storage.tsdb.path=/prometheus
       - --web.enable-remote-write-receiver
+      - --storage.tsdb.retention.size=20GB
     volumes: [compared-prometheus:/prometheus]
     healthcheck: {test: [CMD, wget, -q, --spider, "http://127.0.0.1:9090/-/ready"]}
   victoriametrics:
@@ -15,7 +17,7 @@ services:
     # latencyOffset: by default, it does not show the newest 30 s.
     # dedup: when the sample data restarts, it sends its last samples again, and without
     # this VictoriaMetrics would count them twice.
-    command: [--storageDataPath=/storage, "--httpListenAddr=:9090", --search.latencyOffset=0s, --dedup.minScrapeInterval=1ms]
+    command: [--storageDataPath=/storage, "--httpListenAddr=:9090", --retentionPeriod=1d, --search.latencyOffset=0s, --dedup.minScrapeInterval=1ms]
     volumes: [compared-victoriametrics:/storage]
     healthcheck: {test: [CMD, wget, -q, --spider, "http://127.0.0.1:9090/health"]}
 
@@ -42,6 +44,11 @@ services:
   sample-data-victoriametrics: {}
 
   # The database behind AsapDB, with the same options as the compared system.
-  database-prometheus: {}
+  database-prometheus:
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+      - --storage.tsdb.retention.size=20GB
   database-victoriametrics:
-    command: [--storageDataPath=/storage, --search.latencyOffset=0s, --dedup.minScrapeInterval=1ms]
+    command: [--storageDataPath=/storage, --retentionPeriod=1d, --search.latencyOffset=0s, --dedup.minScrapeInterval=1ms]

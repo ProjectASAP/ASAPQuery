@@ -3,7 +3,7 @@
   "title": "AsapDB demo",
   "schemaVersion": 41,
   "editable": true,
-  "refresh": "10s",
+  "refresh": "5s",
   "time": {
     "from": "now-15m",
     "to": "now"
@@ -243,7 +243,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No query results of both systems for the same time yet.",
+          "noValue": "No query results yet.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -344,7 +344,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "No query results of both systems for the same time yet.",
+          "noValue": "No query results yet.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -927,8 +927,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Failed queries per minute",
-      "description": "Queries that returned an error, an empty result, or no result within 60 seconds.",
+      "title": "Queries not finished within the refresh interval",
+      "description": "Share of the queries whose result did not arrive before the next refresh was due. It includes failed queries, and queries that were skipped because the previous one was still running. Lower is better.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -940,20 +940,31 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (system) (rate(comparison_requests_total{outcome=~\"refused|failed|empty|forwarded\"}[1m])) * 60",
-          "legendFormat": "{{system}}"
+          "legendFormat": "AsapDB",
+          "expr": "1 - (sum(rate(comparison_requests_total{system=\"AsapDB\", outcome=~\"answered|forwarded\"}[1m])) or vector(0)) / sum(rate(comparison_requests_total{system=\"AsapDB\"}[1m]))"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "legendFormat": "$compared",
+          "expr": "1 - (sum(rate(comparison_requests_total{system!=\"AsapDB\", outcome=~\"answered|forwarded\"}[1m])) or vector(0)) / sum(rate(comparison_requests_total{system!=\"AsapDB\"}[1m]))"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "percentunit",
           "min": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
             "showPoints": "never",
             "spanNulls": false
-          }
+          },
+          "max": 1,
+          "decimals": 0
         },
         "overrides": [
           {
@@ -1025,7 +1036,7 @@
             "uid": "monitoring"
           },
           "legendFormat": "AsapDB",
-          "expr": "clamp_min(1 - sum(rate(asap_samples_total{outcome=~\"accepted|unrouted\"}[1m])) / scalar(comparison_expected_samples_per_second), 0) and on() (sum(asap_samples_total{outcome=~\"accepted|unrouted\"} offset 2m) > 0)"
+          "expr": "clamp(1 - sum(deriv(asap_samples_total{outcome=~\"accepted|unrouted\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum(asap_samples_total{outcome=~\"accepted|unrouted\"} offset 3m) > 0)"
         },
         {
           "refId": "B",
@@ -1034,7 +1045,7 @@
             "uid": "monitoring"
           },
           "legendFormat": "$compared",
-          "expr": "clamp_min(1 - sum(rate({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[1m])) / scalar(comparison_expected_samples_per_second), 0) and on() (sum({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"} offset 2m) > 0)"
+          "expr": "clamp(1 - sum(deriv({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"} offset 3m) > 0)"
         }
       ],
       "fieldConfig": {
@@ -1048,7 +1059,7 @@
             "spanNulls": false,
             "axisSoftMax": 0.05
           },
-          "decimals": 1
+          "decimals": 0
         },
         "overrides": [
           {
@@ -1120,7 +1131,7 @@
     {
       "type": "timeseries",
       "title": "Accuracy compared with $compared",
-      "description": "How close AsapDB's query results are to those of $compared. 100% means identical. Each line shows the least accurate series of one query.",
+      "description": "How close AsapDB's query results are to those of $compared. 100% means identical. Each line shows the least accurate series of one query. Series that AsapDB did not return count as 0%.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"

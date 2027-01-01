@@ -6,6 +6,7 @@ services:
       database: {condition: service_healthy}
   database:
     extends: {file: ../demo/systems.yml, service: "database-${DATABASE:-prometheus}"}
+    restart: on-failure
     # The same limits as the two systems.
     cpus: "${CPUS:-0}"
     mem_limit: "${MEMORY:-0}"

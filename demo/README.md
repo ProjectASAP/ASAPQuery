@@ -61,11 +61,12 @@ sample data ──> compared system <──┘
 
 At the top, choose a query and how many series of its result to show. The page shows
 both systems' results for it, and below them the values of each system for all queries
-together. It records at most 20 series of a result.
+together. Each system's results show when they arrive, so those of a slow system come
+later. At most 20 series of a result are recorded.
 
 ### What to expect from the default workload
 
-The workload is four quantile queries over 100,000 series, each asked every 10 s.
+The workload is four quantile queries over 100,000 series, each asked every 1 s.
 
 - **AsapDB's plan** is one DDSketch per region, built from raw samples at query time and
   shared by all 4 queries. AsapDB precomputes nothing for it. The four queries
@@ -73,21 +74,32 @@ The workload is four quantile queries over 100,000 series, each asked every 10 s
 - **Wait about 6 minutes before you compare latencies.** Prometheus gets slower at
   first: it reads the samples of the last 5 minutes to find the newest one of each
   series.
+- **A query is not sent again while the last one is still running.** When a system needs
+  longer than 1 s for a query, results are missing or late: see "Queries not finished
+  within the refresh interval".
 - **Stop the demo when you are done.** Prometheus writes about 6 GB of samples
-  per hour to disk at this size (preliminary value).
-- **Other workloads give other results.** For queries over a short window, Prometheus can
-  be faster than AsapDB.
+  per hour to disk at this size (preliminary value). It deletes old data at about 20 GB,
+  and VictoriaMetrics after a day. The demo does not start again by itself after
+  a reboot.
+- **Other workloads give other results.**
 
 ### What the values mean
 
 | Panel | How it is measured |
 |---|---|
 | CPU cores, Memory | What each system reports about itself. Memory includes the parts of files that are loaded, so it is higher than in `docker stats`. AsapDB's CPU value is a little too low, by about 0.001 cores, when it has almost nothing to do. |
-| Disk | The size of each system's data folder. AsapDB keeps the raw samples that the queries need in memory. Prometheus keeps all raw data for 15 days and VictoriaMetrics for a month, so they can also answer other queries and past times. |
+| Disk | The size of each system's data folder. AsapDB keeps the raw samples that the queries need in memory. Prometheus and VictoriaMetrics keep all raw data, so they can also answer other queries and past times. |
 | Latency | The time until the whole result has arrived, for all queries of the last 5 minutes. With few queries, p99 is nearly the slowest one. |
-| Failed queries per minute | For AsapDB, this also counts queries whose result came from the database behind it. A late result, one that arrives after the same query was due again, is not a failure. While a system still works on a query, it does not get the same query again; that is not a failure either. |
-| Samples not ingested | The samples that arrived in the last minute, compared with those that the workload file promises. It starts after 2 minutes. About 0.1 % is normal variation. It stays empty when the workload file does not say how many series a metric has. |
-| Accuracy | Compares the results of both systems for the same time. The other system is the reference, and not always the truth: VictoriaMetrics computes `rate()` and `increase()` in a different way from Prometheus and AsapDB, which makes up to 1 % on the sample data. |
+| Queries not finished within the refresh interval | The refresh interval is the interval of the query in the workload file. In drop-in mode, a result that came from the database behind AsapDB, and not from AsapDB's plan, counts as finished, but not in latency and accuracy. |
+| Samples not ingested | The samples that arrived in the last 2 minutes, compared with those that the workload file promises. It starts after 3 minutes, and reads too high for 2 minutes after a restart of the system. It stays empty when the workload has a histogram, or a metric without a number of series. |
+| Accuracy | Compares the results of both systems for the same time. A series that AsapDB did not return counts as 0 %. The other system is the reference, and not always the truth: VictoriaMetrics computes `rate()` and `increase()` in a different way from Prometheus and AsapDB, which makes up to 1 % on the sample data. |
+
+To see failed queries alone, and those that the database behind AsapDB answered
+(`forwarded`), count the results by outcome:
+
+```sh
+docker exec asapdb-demo-monitoring-1 wget -qO- http://comparison:9100/metrics | grep comparison_requests_total
+```
 
 In drop-in mode, AsapDB's CPU, memory and disk include the database behind it, because
 you run both. VictoriaMetrics uses more memory on a machine that has more, unless
