@@ -25,12 +25,22 @@ pub use prometheus_text::{
 
 /// CPU time this thread has used, in nanoseconds.
 pub fn thread_cpu_ns() -> u64 {
+    cpu_clock_ns(libc::CLOCK_THREAD_CPUTIME_ID)
+}
+
+/// CPU time of the whole process, in seconds, with the threads that have ended.
+fn process_cpu_seconds() -> f64 {
+    cpu_clock_ns(libc::CLOCK_PROCESS_CPUTIME_ID) as f64 / 1e9
+}
+
+/// The time of a CPU clock, in nanoseconds; 0 if it cannot be read.
+fn cpu_clock_ns(clock: libc::clockid_t) -> u64 {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: `time` is a valid timespec to write.
-    let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    let status = unsafe { libc::clock_gettime(clock, &mut time) };
     if status != 0 {
         return 0;
     }
@@ -600,5 +610,20 @@ mod tests {
         std::hint::black_box(x);
         stats.record(timer);
         assert!(stats.cpu_ns.load(Ordering::Relaxed) > 0);
+    }
+
+    /// The CPU time of the process keeps the time of a thread that has ended.
+    #[test]
+    fn process_cpu_includes_ended_threads() {
+        let before = process_cpu_seconds();
+        let used_ns = std::thread::spawn(|| {
+            while thread_cpu_ns() < 20_000_000 {
+                std::hint::spin_loop();
+            }
+            thread_cpu_ns()
+        })
+        .join()
+        .unwrap();
+        assert!(process_cpu_seconds() - before >= used_ns as f64 / 1e9);
     }
 }

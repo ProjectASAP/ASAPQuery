@@ -214,7 +214,8 @@ sample counts and raw data from `/metrics`.
   query text);
 - query latency, sample counters `asap_samples_total{outcome=...}`, window
   counters, backlogs and watermark lag;
-- bytes held by raw panes and views, RSS, and each thread's CPU time;
+- bytes held by raw panes and views, RSS, and the CPU time of the process
+  and of each thread;
 - the view tier: `asap_view_cache_*`, `asap_view_{pending,pinned,file}_bytes`,
   `asap_view_cold_reads_total`, `asap_view_files_set_aside_total`,
   `asap_view_windows_not_persisted_total`;
