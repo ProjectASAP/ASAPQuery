@@ -73,6 +73,8 @@ services:
     restart: unless-stopped
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
+      # On a slow disk, the first start takes much longer without it.
+      GF_DATABASE_WAL: "true"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dashboards/results.json
     ports: ["${LISTEN_ADDRESS:-127.0.0.1}:3000:3000"]
     configs:
