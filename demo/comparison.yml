@@ -2,7 +2,7 @@
 # workload's queries to both systems and measures them, and Grafana shows it.
 services:
   comparison:
-    build: https://github.com/ProjectASAP/ASAPBench.git#ccba318749923a42a630e6d1eb55c68d744a91bf:tools/live-comparison
+    build: https://github.com/ProjectASAP/ASAPBench.git#90b0f2b0855600acc4df536c1361d4ac7ede8246:tools/live-comparison
     restart: unless-stopped
     environment:
       ASAPDB_URL: http://asapdb:8088
@@ -10,12 +10,17 @@ services:
       COMPARED_NAME: ${COMPARED_SYSTEM:-prometheus}
       PROJECT: ${COMPOSE_PROJECT_NAME}
     volumes:
-      - ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}:/workload.json:ro
+      - type: bind
+        source: ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}
+        target: /workload.json
+        read_only: true
+        bind: {create_host_path: false}
       # For the containers' CPU and memory. Whoever can use this socket controls Docker.
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       asapdb: {condition: service_healthy}
       compared: {condition: service_healthy}
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 
   monitoring:
     configs: [{source: comparison-scrape, target: /etc/prometheus/scrape.d/comparison.yml}]

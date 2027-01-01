@@ -13,7 +13,8 @@ services:
       - --web.enable-remote-write-receiver
     ports: ["${LISTEN_ADDRESS:-127.0.0.1}:9091:9090"]
     configs: [{source: compared, target: /etc/prometheus/prometheus.yml}]
-    volumes: [compared:/prometheus]
+    volumes: [compared-prometheus:/prometheus]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     healthcheck:
       test: [CMD, wget, -q, --spider, "http://localhost:9090/-/ready"]
       interval: 5s
@@ -31,4 +32,4 @@ configs:
     content: "global: {}"
 
 volumes:
-  compared:
+  compared-prometheus:

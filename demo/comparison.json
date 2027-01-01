@@ -31,21 +31,37 @@
   },
   "panels": [
     {
-      "type": "row",
-      "title": "Cost",
-      "collapsed": false,
-      "panels": [],
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "**AsapDB** and **the compared system** get the same samples and the same queries at the same moment. In drop-in mode, the cost of the database behind AsapDB counts as AsapDB's. Ignore the first two minutes: until both systems have the data of a query's whole window, AsapDB refuses it and the other system answers from a part."
+      },
       "id": 1,
       "gridPos": {
         "x": 0,
         "y": 0,
+        "w": 24,
+        "h": 2
+      }
+    },
+    {
+      "type": "row",
+      "title": "Cost",
+      "collapsed": false,
+      "panels": [],
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 2,
         "w": 24,
         "h": 1
       }
     },
     {
       "type": "timeseries",
-      "title": "CPU",
+      "title": "CPU cores",
       "description": "CPU cores in use by each system's containers, measured by Docker. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
@@ -119,10 +135,10 @@
           "sort": "desc"
         }
       },
-      "id": 2,
+      "id": 3,
       "gridPos": {
         "x": 0,
-        "y": 1,
+        "y": 3,
         "w": 8,
         "h": 8
       }
@@ -203,10 +219,10 @@
           "sort": "desc"
         }
       },
-      "id": 3,
+      "id": 4,
       "gridPos": {
         "x": 8,
-        "y": 1,
+        "y": 3,
         "w": 8,
         "h": 8
       }
@@ -287,10 +303,10 @@
           "sort": "desc"
         }
       },
-      "id": 4,
+      "id": 5,
       "gridPos": {
         "x": 16,
-        "y": 1,
+        "y": 3,
         "w": 8,
         "h": 8
       }
@@ -447,10 +463,10 @@
         "showHeader": true,
         "cellHeight": "sm"
       },
-      "id": 5,
+      "id": 6,
       "gridPos": {
         "x": 0,
-        "y": 9,
+        "y": 11,
         "w": 24,
         "h": 6
       }
@@ -460,10 +476,10 @@
       "title": "Performance",
       "collapsed": false,
       "panels": [],
-      "id": 6,
+      "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 17,
         "w": 24,
         "h": 1
       }
@@ -544,10 +560,10 @@
           "sort": "desc"
         }
       },
-      "id": 7,
+      "id": 8,
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 18,
         "w": 8,
         "h": 8
       }
@@ -555,7 +571,7 @@
     {
       "type": "timeseries",
       "title": "Query latency, p99",
-      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan.",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. Over the few requests of a small workload, p99 is nearly the slowest one.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -628,18 +644,18 @@
           "sort": "desc"
         }
       },
-      "id": 8,
+      "id": 9,
       "gridPos": {
         "x": 8,
-        "y": 16,
+        "y": 18,
         "w": 8,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "Queries not answered by the system",
-      "description": "Refused (HTTP 4xx), failed or empty answers per minute, and for AsapDB also those that it forwarded to the database behind it. AsapDB does not answer a query until it has the data of the query's whole window.",
+      "title": "Queries not answered, per minute",
+      "description": "Refused (HTTP 4xx), failed or empty answers, and for AsapDB also those that it forwarded to the database behind it. AsapDB does not answer a query until it has the data of the query's whole window.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -710,10 +726,10 @@
           "mode": "multi"
         }
       },
-      "id": 9,
+      "id": 10,
       "gridPos": {
         "x": 16,
-        "y": 16,
+        "y": 18,
         "w": 8,
         "h": 8
       }
@@ -721,7 +737,7 @@
     {
       "type": "table",
       "title": "By query",
-      "description": "Latencies over the last 5 minutes. 'By the plan' is the share of the requests that AsapDB answered from its plan. The error is of the latest answer.",
+      "description": "Latencies over the last 5 minutes. 'By the plan' is the share of the requests that AsapDB answered from its plan. The error is of the latest answer. 'Skipped' counts the times not asked for, because the queries before took too long.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -796,6 +812,16 @@
           "expr": "max by (query) (comparison_relative_error{over=\"max\"})",
           "format": "table",
           "instant": true
+        },
+        {
+          "refId": "H",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum by (query) (increase(comparison_skipped_total[5m]))",
+          "format": "table",
+          "instant": true
         }
       ],
       "transformations": [
@@ -818,6 +844,7 @@
               "Time 5": true,
               "Time 6": true,
               "Time 7": true,
+              "Time 8": true,
               "Value #A": true,
               "Info": true
             },
@@ -829,6 +856,7 @@
               "Value #E": "Compared p99",
               "Value #F": "By the plan",
               "Value #G": "Error",
+              "Value #H": "Skipped",
               "query": "Query",
               "text": "Text"
             }
@@ -917,6 +945,18 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Skipped"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Query"
             },
             "properties": [
@@ -929,12 +969,100 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Text"
+              "options": "AsapDB p50"
             },
             "properties": [
               {
                 "id": "custom.width",
-                "value": 560
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p50"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AsapDB p99"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Compared p99"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "By the plan"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Skipped"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Text"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 150
+              },
+              {
+                "id": "custom.inspect",
+                "value": true
               }
             ]
           }
@@ -944,10 +1072,10 @@
         "showHeader": true,
         "cellHeight": "sm"
       },
-      "id": 10,
+      "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 26,
         "w": 24,
         "h": 6
       }
@@ -957,10 +1085,10 @@
       "title": "Accuracy",
       "collapsed": false,
       "panels": [],
-      "id": 11,
+      "id": 12,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 32,
         "w": 24,
         "h": 1
       }
@@ -968,7 +1096,7 @@
     {
       "type": "timeseries",
       "title": "Largest error of an answer",
-      "description": "|AsapDB - compared| / |compared|, the largest over the answer's values. The compared system is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus.",
+      "description": "|AsapDB - compared| / |compared|, the largest over the answer's values. In the first two minutes it is large, because the two systems got their first samples at different moments. The compared system is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1010,18 +1138,18 @@
           "sort": "desc"
         }
       },
-      "id": 12,
+      "id": 13,
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 33,
         "w": 12,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "Series in only one of the two answers",
-      "description": "With topk, two systems may choose different series of nearly equal value.",
+      "title": "Series and points in only one of the two answers",
+      "description": "Series that only one system returned, and points that only one returned of a series in both, in the latest answer. The error does not cover them. With topk, two systems may choose different series of nearly equal value.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1034,7 +1162,16 @@
             "uid": "monitoring"
           },
           "expr": "max by (query) (comparison_unmatched_series)",
-          "legendFormat": "{{query}}"
+          "legendFormat": "{{query}} series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "max by (query) (comparison_unmatched_points)",
+          "legendFormat": "{{query}} points"
         }
       ],
       "fieldConfig": {
@@ -1063,10 +1200,10 @@
           "sort": "desc"
         }
       },
-      "id": 13,
+      "id": 14,
       "gridPos": {
         "x": 12,
-        "y": 31,
+        "y": 33,
         "w": 12,
         "h": 8
       }
@@ -1076,10 +1213,10 @@
       "title": "Answers of $query",
       "collapsed": false,
       "panels": [],
-      "id": 14,
+      "id": 15,
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 41,
         "w": 24,
         "h": 1
       }
@@ -1179,10 +1316,10 @@
         "showHeader": true,
         "cellHeight": "sm"
       },
-      "id": 15,
+      "id": 16,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 42,
         "w": 24,
         "h": 9
       }
