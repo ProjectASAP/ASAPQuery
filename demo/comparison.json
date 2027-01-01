@@ -143,7 +143,7 @@
         "x": 0,
         "y": 0,
         "w": 12,
-        "h": 9
+        "h": 10
       }
     },
     {
@@ -159,18 +159,18 @@
         "x": 12,
         "y": 0,
         "w": 12,
-        "h": 9
+        "h": 10
       }
     },
     {
       "type": "row",
-      "title": "Answers to ${query:text}",
+      "title": "Query results: ${query:text}",
       "collapsed": false,
       "panels": [],
       "id": 3,
       "gridPos": {
         "x": 0,
-        "y": 9,
+        "y": 10,
         "w": 24,
         "h": 1
       }
@@ -178,7 +178,7 @@
     {
       "type": "timeseries",
       "title": "AsapDB",
-      "description": "The newest value of each series in AsapDB's answers, for the same times and with the same axis as the graph beside it. Show and Series at the top select the series. The comparison records the first 20 series of an answer, in the order of their labels.",
+      "description": "AsapDB's results for the selected query, one line per series.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -243,7 +243,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "The two systems have not answered for the same time yet.",
+          "noValue": "No query results of both systems for the same time yet.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -271,7 +271,7 @@
       "id": 4,
       "gridPos": {
         "x": 0,
-        "y": 10,
+        "y": 11,
         "w": 12,
         "h": 10
       }
@@ -279,7 +279,7 @@
     {
       "type": "timeseries",
       "title": "$compared",
-      "description": "The newest value of each series in $compared's answers, for the same times and with the same axis as the graph beside it. Show and Series at the top select the series. The comparison records the first 20 series of an answer, in the order of their labels.",
+      "description": "$compared's results for the selected query, one line per series.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -344,7 +344,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "The two systems have not answered for the same time yet.",
+          "noValue": "No query results of both systems for the same time yet.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -372,7 +372,7 @@
       "id": 5,
       "gridPos": {
         "x": 12,
-        "y": 10,
+        "y": 11,
         "w": 12,
         "h": 10
       }
@@ -385,7 +385,7 @@
       "id": 6,
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 21,
         "w": 24,
         "h": 1
       }
@@ -393,7 +393,7 @@
     {
       "type": "timeseries",
       "title": "CPU cores",
-      "description": "CPU time that each system's own process reports, per second. AsapDB's reads a little low when it is nearly idle, by about 0.001 cores. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "CPU cores in use. Lower is better.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -478,7 +478,7 @@
       "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 22,
         "w": 8,
         "h": 8
       }
@@ -486,7 +486,7 @@
     {
       "type": "timeseries",
       "title": "Memory",
-      "description": "Resident memory that each system's own process reports. It includes the pages of files that the process has mapped, which the kernel can drop. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "Physical memory in use. Lower is better.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -571,7 +571,7 @@
       "id": 8,
       "gridPos": {
         "x": 8,
-        "y": 21,
+        "y": 22,
         "w": 8,
         "h": 8
       }
@@ -579,7 +579,7 @@
     {
       "type": "timeseries",
       "title": "Disk",
-      "description": "Space that the files in each system's data folder take, measured in the same way for both. They keep different data: AsapDB only what the workload's queries need, some of it in memory; $compared every sample, for 15 days (Prometheus) or a month (VictoriaMetrics), so it can answer other queries and past times. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "Disk space in use. AsapDB currently stores only views, which are precomputed results for the predefined queries, and no raw data. $compared stores all raw data.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -655,7 +655,7 @@
       "id": 9,
       "gridPos": {
         "x": 16,
-        "y": 21,
+        "y": 22,
         "w": 8,
         "h": 8
       }
@@ -668,7 +668,7 @@
       "id": 10,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 30,
         "w": 24,
         "h": 1
       }
@@ -676,7 +676,7 @@
     {
       "type": "timeseries",
       "title": "Latency, p50",
-      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. A request is skipped, and has no latency here, when the system still works on the same query. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
+      "description": "Half of the queries finish within this time.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -752,15 +752,15 @@
       "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 30,
-        "w": 5,
+        "y": 31,
+        "w": 8,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "Latency, p95",
-      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. A request is skipped, and has no latency here, when the system still works on the same query. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result.",
+      "description": "95% of the queries finish within this time.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -835,16 +835,16 @@
       },
       "id": 12,
       "gridPos": {
-        "x": 5,
-        "y": 30,
-        "w": 5,
+        "x": 8,
+        "y": 31,
+        "w": 8,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "Latency, p99",
-      "description": "All queries of the workload together, over each system's answers of the last 5 minutes, also the late ones, and for AsapDB those from its plan. A request is skipped, and has no latency here, when the system still works on the same query. Queries that need the same data can share one result in AsapDB: the first one at each time takes longer, the others reuse its result. Over the few requests of a small workload, this is nearly the slowest one.",
+      "description": "99% of the queries finish within this time.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -919,16 +919,16 @@
       },
       "id": 13,
       "gridPos": {
-        "x": 10,
-        "y": 30,
-        "w": 5,
+        "x": 16,
+        "y": 31,
+        "w": 8,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "Failed queries per minute",
-      "description": "Requests that were sent and got no answer that counts: refused (HTTP 4xx), failed (HTTP 5xx, a broken connection or answer, or none within 60 s), or empty. For AsapDB, also those that the database behind it answered. Late answers and skipped requests are not in this number.",
+      "description": "Queries that returned an error, an empty result, or no result within 60 seconds.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1003,29 +1003,16 @@
       },
       "id": 14,
       "gridPos": {
-        "x": 15,
-        "y": 30,
-        "w": 9,
+        "x": 0,
+        "y": 39,
+        "w": 12,
         "h": 8
       }
     },
     {
-      "type": "row",
-      "title": "Accuracy",
-      "collapsed": false,
-      "panels": [],
-      "id": 15,
-      "gridPos": {
-        "x": 0,
-        "y": 38,
-        "w": 24,
-        "h": 1
-      }
-    },
-    {
       "type": "timeseries",
-      "title": "Error compared with $compared",
-      "description": "How far AsapDB's answer is from $compared's, in percent of $compared's. An answer has many series; the graph shows the largest error among those that both systems returned. It is for the latest time that both answered. After a restart of AsapDB, and for queries over a longer time than BACKFILL_SECONDS, it can be large until AsapDB has the data of the whole window (#1318). $compared is the reference, not the truth: VictoriaMetrics computes rate() and increase() differently from Prometheus. The line has a gap while the error is infinite: $compared answered 0 and AsapDB did not.",
+      "title": "Samples not ingested",
+      "description": "Share of the input data that the system did not take in. 0% means that nothing was lost.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -1037,7 +1024,115 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "max by (query) (comparison_relative_error{over=\"max\"})",
+          "legendFormat": "AsapDB",
+          "expr": "clamp_min(1 - sum(rate(asap_samples_total{outcome=~\"accepted|unrouted\"}[1m])) / scalar(comparison_expected_samples_per_second), 0) and on() (sum(asap_samples_total{outcome=~\"accepted|unrouted\"} offset 2m) > 0)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "legendFormat": "$compared",
+          "expr": "clamp_min(1 - sum(rate({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[1m])) / scalar(comparison_expected_samples_per_second), 0) and on() (sum({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"} offset 2m) > 0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisSoftMax": 0.05
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 12,
+        "y": 39,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "row",
+      "title": "Accuracy",
+      "collapsed": false,
+      "panels": [],
+      "id": 16,
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Accuracy compared with $compared",
+      "description": "How close AsapDB's query results are to those of $compared. 100% means identical. Each line shows the least accurate series of one query.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "clamp_min(1 - max by (query) (comparison_relative_error{over=\"max\"}), 0)",
           "legendFormat": "{{query}}"
         }
       ],
@@ -1050,7 +1145,9 @@
             "fillOpacity": 0,
             "showPoints": "never",
             "spanNulls": false
-          }
+          },
+          "max": 1,
+          "decimals": 2
         },
         "overrides": []
       },
@@ -1067,10 +1164,10 @@
           "sort": "desc"
         }
       },
-      "id": 16,
+      "id": 17,
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 48,
         "w": 24,
         "h": 8
       }

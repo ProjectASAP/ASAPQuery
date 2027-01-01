@@ -2,8 +2,8 @@
 
 The quickest way to try AsapDB. It starts AsapDB with an example workload and sample
 data, next to Prometheus or VictoriaMetrics with the same data and the same queries.
-A page in Grafana shows what each costs, how fast it answers, and how close the
-answers are. For your own data, use [`deployment/`](../deployment/).
+A page in Grafana shows both systems' query results, resource usage, query latency and
+query accuracy. For your own data, use [`deployment/`](../deployment/).
 
 ```sh
 docker compose -f demo/standalone.yml up -d --build   # AsapDB alone, compared with Prometheus
@@ -43,7 +43,7 @@ sample data ──> compared system <──┘
   AsapDB does not read your settings file here.
 - **The compared system** has its own copy of the sample data. It is not the
   database behind AsapDB in drop-in mode.
-- **The comparison** sends the queries to both and measures their answers. It is
+- **The comparison** sends the queries to both, and measures the latency and the query results. It is
   [live-comparison](https://github.com/ProjectASAP/ASAPBench/tree/main/tools/live-comparison)
   in ASAPBench.
 
@@ -59,63 +59,57 @@ sample data ──> compared system <──┘
 
 ## Reading the dashboard
 
-The page shows, from top to bottom, both systems' answers to one query, side by
-side, then their CPU, memory and disk, their latency and failed queries, and how far
-AsapDB's answers are from the compared system's. At the top, select the query, and which series of its answer to show: the
-first 5 at the start. The comparison records at most 20 series of an answer.
-This works for every workload, because the graphs show the recorded answers.
+At the top, choose a query and how many series of its result to show. The page shows
+both systems' results for it, and below them the values of each system for all queries
+together. It records at most 20 series of a result.
 
-- **Cost in drop-in mode** counts the database behind AsapDB on AsapDB's side:
-  you run both. VictoriaMetrics takes memory according to what it may use, so
-  without `MEMORY` its number depends on the machine.
-- **CPU and memory are what each process reports about itself** on its `/metrics`.
-  Memory is resident memory. It includes mapped files, such as the program itself,
-  which the kernel can drop, so it is higher than `docker stats` shows: in one
-  run 244 against 213 MB for AsapDB, and 216 against 137 MB for Prometheus. CPU
-  differed by at most 0.01 cores. AsapDB's own CPU number reads a little low, by about
-  0.001 cores, when it is nearly idle.
-- **Disk is the space that each system's files take.** The two keep
-  different data: AsapDB only what the workload's queries need, some of it in
-  memory; the compared system every sample, Prometheus for 15 days and
-  VictoriaMetrics for a month, so it can answer other queries and past times.
-- **The default workload** is four quantile queries over 27,000 series, each asked
-  every 10 s. AsapDB's plan for it is one DDSketch per region, built from raw samples at
-  query time and shared by all 4 queries. It keeps no view. The first query at each
-  time builds the sketches, in about 80 to 90 ms, and the other three only read them,
-  in 2 to 3 ms. So look at p95 and p99 too: p50 shows only the reading.
-- **The result depends on the workload**: for queries over a short window,
-  Prometheus can be faster than AsapDB.
-- **Wait about 10 minutes before you compare latencies.** Prometheus' latency
-  rises after a start with empty data, because it reads the samples of the last 5
-  minutes to find the newest one of each series.
-- **Each system has its own schedule**, so a slow one does not delay the other. A
-  request is skipped for a system that still works on the same query, and has no
-  latency; `comparison_requests_total` counts it. Errors compare only answers for
-  the same time.
-- **The first answers can be wrong for queries over a longer time than
-  `BACKFILL_SECONDS`.** AsapDB then refuses some queries and answers
-  others, such as `rate()`, with too low values
+### What to expect from the default workload
+
+The workload is four quantile queries over 100,000 series, each asked every 10 s.
+
+- **AsapDB's plan** is one DDSketch per region, built from raw samples at query time and
+  shared by all 4 queries. AsapDB precomputes nothing for it. The four queries
+  arrive together, so all four wait for the same sketches and take about the same time.
+- **Wait about 6 minutes before you compare latencies.** Prometheus gets slower at
+  first: it reads the samples of the last 5 minutes to find the newest one of each
+  series.
+- **Stop the demo when you are done.** Prometheus writes about 6 GB of samples
+  per hour to disk at this size (preliminary value).
+- **Other workloads give other results.** For queries over a short window, Prometheus can
+  be faster than AsapDB.
+
+### What the values mean
+
+| Panel | How it is measured |
+|---|---|
+| CPU cores, Memory | What each system reports about itself. Memory includes the parts of files that are loaded, so it is higher than in `docker stats`. AsapDB's CPU value is a little too low, by about 0.001 cores, when it has almost nothing to do. |
+| Disk | The size of each system's data folder. AsapDB keeps the raw samples that the queries need in memory. Prometheus keeps all raw data for 15 days and VictoriaMetrics for a month, so they can also answer other queries and past times. |
+| Latency | The time until the whole result has arrived, for all queries of the last 5 minutes. With few queries, p99 is nearly the slowest one. |
+| Failed queries per minute | For AsapDB, this also counts queries whose result came from the database behind it. A late result, one that arrives after the same query was due again, is not a failure. While a system still works on a query, it does not get the same query again; that is not a failure either. |
+| Samples not ingested | The samples that arrived in the last minute, compared with those that the workload file promises. It starts after 2 minutes. About 0.1 % is normal variation. It stays empty when the workload file does not say how many series a metric has. |
+| Accuracy | Compares the results of both systems for the same time. The other system is the reference, and not always the truth: VictoriaMetrics computes `rate()` and `increase()` in a different way from Prometheus and AsapDB, which makes up to 1 % on the sample data. |
+
+In drop-in mode, AsapDB's CPU, memory and disk include the database behind it, because
+you run both. VictoriaMetrics uses more memory on a machine that has more, unless
+you set `MEMORY`.
+
+### When AsapDB's results can be wrong
+
+- **At the start, for queries over a longer time than `BACKFILL_SECONDS`.** AsapDB
+  refuses some of them, and its results for others, such as `rate()`, are too low
   ([#1318](https://github.com/ProjectASAP/AsapDB/issues/1318)).
-- **Neither system waits for late samples here**, so that their latencies compare:
-  AsapDB waits 15 s by default, and VictoriaMetrics hides the newest 30 s. Both
-  are set to 0 in the demo, and only there. A sample that arrives after AsapDB
-  has finished its time window is missing from AsapDB's answers.
-- **On a busy machine, the answers differ slightly.** Each system has its own
-  generator, which leaves samples out when it cannot send them all within their
-  interval, and says so in its log: `docker logs asapdb-demo-sample-data-1`.
-- **After a restart of AsapDB**, its answers are wrong until the queries' windows
-  no longer reach into the time that it missed.
-- **Every query asks both systems for the time 5 s ago**, so that the newest
-  samples have arrived. It asks at multiples of the query's interval, because
-  AsapDB refuses some queries at other times
-  ([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
-- **Only answers from AsapDB's plan count** as AsapDB's, in latency and in
-  error. An answer from the database behind AsapDB does not.
-- **The latency graphs cover all queries of the workload together**, over the last 5
-  minutes. With few requests in that time, p99 is nearly the slowest answer.
-- **The error** is measured against the compared system, which is a reference
-  and not always the truth. VictoriaMetrics computes `rate()` and
-  `increase()` from the last sample before the window, Prometheus and AsapDB from
-  the first one in it. They differ by up to 1 % on the sample data. A system that was
-  down also misses the samples of that time, which the generator does not send
-  again.
+- **After a restart of AsapDB**, until the queries no longer need samples from the time
+  when it was down.
+- **On a busy machine.** When a system cannot take in all samples in time, the rest is
+  left out for that system. You see it in "Samples not ingested", and in the log of the
+  generator: `docker logs asapdb-demo-sample-data-1` for AsapDB,
+  `asapdb-demo-compared-data-1` for the other system.
+
+### What differs from a real deployment
+
+- **No waiting for late samples.** AsapDB waits 15 s for them by default, and
+  VictoriaMetrics hides the newest 30 s. Both are 0 here, so that the latencies
+  compare. Every query asks for the time 5 s ago, when the samples have arrived.
+- **AsapDB keeps raw samples for a shorter time**, to use less memory: 10 s longer than
+  the queries need them, instead of 60 s (`storage.extra_retention_ms`). That is
+  enough here, because the queries ask for a time only 5 s ago.

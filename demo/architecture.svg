@@ -36,7 +36,7 @@
 
   <rect class="box" x="384" y="114" width="134" height="90" rx="8"/>
   <text class="t" x="451" y="141">Comparison</text><text class="s" x="451" y="163">asks both,</text>
-  <text class="s" x="451" y="181">compares answers</text>
+  <text class="s" x="451" y="181">compares results</text>
   <rect class="box" x="560" y="130" width="118" height="58" rx="8"/>
   <text class="t" x="619" y="154">Monitoring</text><text class="s" x="619" y="174">keeps results</text>
   <rect class="box" x="560" y="38" width="118" height="58" rx="8"/>
