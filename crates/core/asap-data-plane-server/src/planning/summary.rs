@@ -1,6 +1,6 @@
 //! A selected plan in a few lines for a person: what `asapdb plan` prints.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use anyhow::Context;
@@ -9,9 +9,10 @@ use asap_executor::planner::ir::operator::node::Operator;
 use asap_executor::planner::ir::schema::{Field, FieldDataType, Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::plan::physical_asap_dag::PhysicalASAPDAGNode;
 use asap_executor::planner::plan::Lifetime;
+use asap_executor::planner::summary_type::ExactKind;
 use asap_planner::{
     IngestionRefresh, InstallablePlan, MaterializedView, MaterializedViewRefresh, PhysicalASAPDAG,
-    PhysicalASAPNodeId, SelectedPlanReport, ViewRetention,
+    PhysicalASAPNodeId, SelectedPlanReport, SketchAlgorithm, ViewRetention,
 };
 use asap_storage_engine::scanned_metrics;
 
@@ -45,7 +46,11 @@ pub fn plan_summary(plan: &InstallablePlan, report: &SelectedPlanReport) -> anyh
         )?;
     }
     writeln!(out, "\nqueries: {}", plan.query_texts.len())?;
-    for (query, from) in plan.query_texts.iter().zip(query_sources(dag)?) {
+    for (query, from) in plan
+        .query_texts
+        .iter()
+        .zip(query_sources(dag, &BTreeSet::new())?)
+    {
         writeln!(out, "  {query}\n    from {from}")?;
     }
     let usage = &report.predicted_usage;
@@ -67,82 +72,95 @@ pub fn plan_summary(plan: &InstallablePlan, report: &SelectedPlanReport) -> anyh
     Ok(out)
 }
 
-/// Where the answer of each query comes from, in root order: the views, the
-/// summaries built at query time and the raw samples that it reads, each
-/// readable on its own. `asapdb plan` prints this, and a running server's
-/// status has it.
-pub(crate) fn query_sources(dag: &PhysicalASAPDAG) -> anyhow::Result<Vec<String>> {
+/// Something that an answer is computed from.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum AnswerSource {
+    /// A view, or a summary built at query time directly over raw samples.
+    Node(PhysicalASAPNodeId),
+    /// The metric whose raw samples are read without such a summary.
+    RawSamples(String),
+}
+
+/// The text for each query on where its answer comes from, in root order: the
+/// views, the summaries built at query time and the raw samples that it reads,
+/// and how many other queries share each of them. `asapdb plan` prints the
+/// texts, and a running server's status has them. A collector sends
+/// `collector_views`; AsapDB computes the other views.
+pub(crate) fn query_sources(
+    dag: &PhysicalASAPDAG,
+    collector_views: &BTreeSet<PhysicalASAPNodeId>,
+) -> anyhow::Result<Vec<String>> {
     let views = dag.materialized_views()?;
-    let sources: Vec<_> = dag
+    let is_view = |id| views.iter().any(|view| view.node_id == id);
+    let describe = |source: &AnswerSource| {
+        let id = match source {
+            AnswerSource::RawSamples(metric) => return format!("raw samples of {metric}"),
+            AnswerSource::Node(id) => *id,
+        };
+        let summary = summary_name(&node(dag, id).output_schema);
+        let (views_read, metrics) = reads(dag, id, is_view);
+        let input = source_names(views_read.iter().map(|id| format!("view {id}")), &metrics);
+        let Some(view) = views.iter().find(|view| view.node_id == id) else {
+            return format!("{summary}, built at query time from {input}");
+        };
+        let when = refresh(dag, view);
+        if collector_views.contains(&id) {
+            return format!("view {id}: {summary}, received from the collector {when}");
+        }
+        let ahead = match view.refresh() {
+            MaterializedViewRefresh::OnFirstRead => "",
+            _ => "ahead of time ",
+        };
+        format!("view {id}: {summary}, computed {ahead}{when} from {input}")
+    };
+    let queries: Vec<_> = dag
         .roots
         .iter()
         .map(|&root| answer_sources(dag, root))
         .collect();
-    let describe = |node: &PhysicalASAPDAGNode| {
-        let view = views.iter().find(|view| view.node_id == node.id);
-        let (name, built) = match view {
-            Some(view) => {
-                let ahead = match view.refresh() {
-                    MaterializedViewRefresh::OnFirstRead => "",
-                    _ => "ahead of time ",
-                };
-                let when = refresh(dag, view);
-                (
-                    format!("view {}: ", node.id),
-                    format!("computed {ahead}{when}"),
-                )
-            }
-            None => (String::new(), "built at query time".to_owned()),
-        };
-        // All metrics below the node, also through other views.
-        let (_, metrics) = reads(dag, node.id, |_| false);
-        let metrics = Vec::from_iter(metrics).join(", ");
-        // A summary that only one evaluation of one query holds is built
-        // again for each query.
-        let readers = match node.lifetime {
-            Lifetime::None => 1,
-            _ => sources
-                .iter()
-                .filter(|(nodes, _)| nodes.contains(&node.id))
-                .count(),
-        };
-        let shared = match readers - 1 {
-            0 => String::new(),
-            1 => ", shared with 1 other query".to_owned(),
-            others => format!(", shared with {others} other queries"),
-        };
-        let held = held_by(&node.output_schema);
-        format!("{name}{held}, {built} from raw samples of {metrics}{shared}")
+    let text = |query: &BTreeMap<AnswerSource, BTreeSet<_>>| {
+        let texts = query.iter().map(|(source, kept)| {
+            // The queries that share `source`, with `query` itself.
+            let sharing = queries.iter().filter(|other| {
+                let other = other.get(source);
+                other.is_some_and(|other| !other.is_disjoint(kept))
+            });
+            let shared = match sharing.count() {
+                1 => String::new(),
+                2 => ", shared with 1 other query".to_owned(),
+                queries => format!(", shared with {} other queries", queries - 1),
+            };
+            describe(source) + &shared
+        });
+        match query.is_empty() {
+            true => "no stored data".to_owned(),
+            false => texts.collect::<Vec<_>>().join("; "),
+        }
     };
-    let texts = sources.iter().map(|(nodes, metrics)| {
-        let nodes = dag.nodes.iter().filter(|node| nodes.contains(&node.id));
-        let metrics = metrics
-            .iter()
-            .map(|metric| format!("raw samples of {metric}"));
-        nodes
-            .map(describe)
-            .chain(metrics)
-            .collect::<Vec<_>>()
-            .join("; ")
-    });
-    Ok(texts.collect())
+    Ok(queries.iter().map(text).collect())
 }
 
-/// What the answer `root` is computed from: the views, the summaries built
-/// at query time directly over raw samples, and the metrics that it scans
-/// without building one.
+/// What the answer `root` is computed from. With each source, the nodes from
+/// it up to `root` whose output is kept for other queries: two queries share a
+/// source when they read it through one of the same nodes.
 fn answer_sources(
     dag: &PhysicalASAPDAG,
     root: PhysicalASAPNodeId,
-) -> (BTreeSet<PhysicalASAPNodeId>, BTreeSet<String>) {
-    let (mut nodes, mut metrics) = (BTreeSet::new(), BTreeSet::new());
-    // Each node to visit, with the lowest summary built above it.
-    let mut pending = vec![(root, None)];
-    while let Some((id, mut build)) = pending.pop() {
-        let node = dag.nodes.iter().find(|node| node.id == id);
-        let node = node.expect("a validated plan has the node of every edge");
+) -> BTreeMap<AnswerSource, BTreeSet<PhysicalASAPNodeId>> {
+    let mut sources: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    // Each node to visit, with the lowest summary built above it and the kept
+    // nodes above it. Equal queries have one root, which is computed once.
+    let mut pending = vec![(root, None, BTreeSet::from([root]))];
+    while let Some((id, mut build, mut kept)) = pending.pop() {
+        let node = node(dag, id);
+        if node.is_view() || matches!(node.lifetime, Lifetime::OneEvaluation(_)) {
+            kept.insert(id);
+        }
         if node.is_view() {
-            nodes.insert(id);
+            sources
+                .entry(AnswerSource::Node(id))
+                .or_default()
+                .extend(kept);
             continue;
         }
         if matches!(
@@ -151,25 +169,50 @@ fn answer_sources(
         ) {
             build = Some(id);
         }
-        let scanned = scanned_metrics([node]);
-        match build {
-            Some(build) if !scanned.is_empty() => _ = nodes.insert(build),
-            _ => metrics.extend(scanned),
+        for metric in scanned_metrics([node]) {
+            let source = build.map_or(AnswerSource::RawSamples(metric), AnswerSource::Node);
+            sources.entry(source).or_default().extend(&kept);
         }
-        let inputs = dag.edges.iter().filter(|edge| edge.consumer == id);
-        pending.extend(inputs.map(|edge| (edge.producer, build)));
+        for edge in dag.edges.iter().filter(|edge| edge.consumer == id) {
+            pending.push((edge.producer, build, kept.clone()));
+        }
     }
-    (nodes, metrics)
+    sources
+}
+
+fn node(dag: &PhysicalASAPDAG, id: PhysicalASAPNodeId) -> &PhysicalASAPDAGNode {
+    let node = dag.nodes.iter().find(|node| node.id == id);
+    node.expect("a validated plan has the node of every root and edge")
 }
 
 /// What the rows of `schema` hold, and for which labels: `DDSketch by
-/// region`, or `exact Sum per series`.
-fn held_by(schema: &Schema) -> String {
+/// (region)`, or `sum per series`.
+fn summary_name(schema: &Schema) -> String {
     let is_plain = |field: &&Field| matches!(field.dtype, FieldDataType::Plain(_));
     let state = schema.fields.iter().find(|field| !is_plain(field));
-    let held = match state.map(|field| &field.dtype) {
-        Some(FieldDataType::Sketch(algorithm)) => format!("{algorithm:?}"),
-        Some(FieldDataType::ExactAggregate(kind, _)) => format!("exact {kind:?}"),
+    let summary = match state.map(|field| &field.dtype) {
+        Some(FieldDataType::Sketch(algorithm)) => match algorithm {
+            SketchAlgorithm::KLL => "KLL sketch".to_owned(),
+            SketchAlgorithm::HLL | SketchAlgorithm::HLLHip => "HyperLogLog sketch".to_owned(),
+            SketchAlgorithm::KMV => "KMV sketch".to_owned(),
+            SketchAlgorithm::CountMinSketch => "Count-Min sketch".to_owned(),
+            SketchAlgorithm::CountMinSketchWithHeap => "Count-Min sketch with heap".to_owned(),
+            SketchAlgorithm::CountSketch => "Count sketch".to_owned(),
+            SketchAlgorithm::CountSketchWithHeap => "Count sketch with heap".to_owned(),
+            SketchAlgorithm::UnivMon => "UnivMon sketch".to_owned(),
+            other => format!("{other:?}"),
+        },
+        Some(FieldDataType::ExactAggregate(kind, _)) => match kind {
+            ExactKind::Sum => "sum",
+            ExactKind::Count => "count",
+            ExactKind::Min => "minimum",
+            ExactKind::Max => "maximum",
+            ExactKind::Avg => "average",
+            ExactKind::Counter => "counter increase",
+            ExactKind::IRate => "last two samples",
+            ExactKind::Last | ExactKind::LastOrStaleMarker => "last sample",
+        }
+        .to_owned(),
         Some(_) => "summary".to_owned(),
         // A view of finished values, whose columns are not all labels.
         None => return "values".to_owned(),
@@ -185,11 +228,11 @@ fn held_by(schema: &Schema) -> String {
         .map(String::as_str)
         .collect();
     if labels.contains(&PROMQL_SERIES_IDENTITY) {
-        format!("{held} per series")
+        format!("{summary} per series")
     } else if labels.is_empty() {
-        format!("one {held}")
+        format!("{summary} over all samples")
     } else {
-        format!("{held} by {}", labels.join(", "))
+        format!("{summary} by ({})", labels.join(", "))
     }
 }
 
@@ -262,7 +305,7 @@ mod tests {
             "  view 2: computed from view 1 every ",
             "queries: 1\n  quantile_over_time(0.99, data[5m])\n    from view 1: DDSketch per series, \
              computed ahead of time every ",
-            "; view 2: DDSketch per series, computed ahead of time every ",
+            "; view 2: DDSketch per series, computed ahead of time every 60 s from view 1\n",
             "predicted cost: ",
             "\nassumed data fact: source data declares no column_magnitudes",
         ] {
@@ -270,31 +313,85 @@ mod tests {
         }
     }
 
-    /// Quantiles of the same samples read one sketch, and each says so.
-    #[test]
-    fn queries_that_share_a_sketch_say_so() {
-        let query = |quantile: f64| {
+    /// The sources of `queries` over the gauges `g` and `h`, asked every 10 s.
+    fn sources_of(queries: &[&str]) -> Vec<String> {
+        let queries = queries.iter().map(|query| {
             serde_json::json!({
-                "query": format!("quantile by (region) ({quantile}, sensor_reading)"),
+                "query": query,
                 "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
                 "requirements": {"accuracy": {"max_error": 0.01, "failure_probability": 0.01,
                     "accuracy_metric": "relative"}},
                 "predictability": {"predictable": {"known_at": null}},
             })
-        };
-        let workload = serde_json::from_value(serde_json::json!({
+        });
+        let gauge = serde_json::json!({"series_count": 27000, "sample_interval": 1000,
+            "metric_type": "gauge", "distinct_values_per_label": {"region": 30},
+            "column_signs": {"value": "non_negative"},
+            "column_magnitudes": {"value": {"min_abs": 1.0, "max_abs": 1000.0}}});
+        sources_of_workload(serde_json::json!({
             "query_workload": {"language": "promql",
-                "repeating_queries": [query(0.99), query(0.95), query(0.5)]},
-            "data_workload": {"arrival": {"ingesting": {"rows_per_second": 27000.0}},
-                "sources": {"sensor_reading": {"series_count": 27000, "sample_interval": 1000,
-                    "metric_type": "gauge", "distinct_values_per_label": {"region": 30},
-                    "column_signs": {"value": "non_negative"},
-                    "column_magnitudes": {"value": {"min_abs": 1.0, "max_abs": 1000.0}}}}},
+                "repeating_queries": queries.collect::<Vec<_>>()},
+            "data_workload": {"arrival": {"ingesting": {"rows_per_second": 54000.0}},
+                "sources": {"g": gauge, "h": gauge}},
         }))
-        .unwrap();
+    }
+
+    fn sources_of_workload(workload: serde_json::Value) -> Vec<String> {
+        let workload = serde_json::from_value(workload).unwrap();
         let (plan, _) = plan_workload(&workload, &DeploymentInputs::default()).unwrap();
-        let shared = "DDSketch by region, built at query time from raw samples of \
-                      sensor_reading, shared with 2 other queries";
-        assert_eq!(query_sources(&plan.dag).unwrap(), [shared; 3]);
+        query_sources(&plan.dag, &BTreeSet::new()).unwrap()
+    }
+
+    /// Quantiles of the same samples read one sketch, and each says so.
+    #[test]
+    fn queries_that_share_a_sketch_say_so() {
+        let quantiles = [0.99, 0.95, 0.5].map(|q| format!("quantile by (region) ({q}, g)"));
+        let shared = "DDSketch by (region), built at query time from raw samples of g, \
+                      shared with 2 other queries";
+        assert_eq!(
+            sources_of(&quantiles.each_ref().map(|q| q.as_str())),
+            [shared; 3]
+        );
+    }
+
+    /// The plan keeps a step above the summary for two queries, so they also
+    /// share the summary: that of the requests, not that of the errors.
+    #[test]
+    fn queries_that_share_a_later_step_say_so() {
+        let sources = sources_of_workload(
+            serde_json::from_str(include_str!(
+                "../../../../../asap-integration-tests/tests/workloads/complex-shapes.json"
+            ))
+            .unwrap(),
+        );
+        let requests = "counter increase per series, built at query time from raw samples of \
+                        http_requests_total, shared with 1 other query";
+        let errors = "counter increase per series, built at query time from raw samples of \
+                      http_errors_total";
+        // `topk(3, increase(http_requests_total[10m]))`, and the ratio of the
+        // errors' increase to the requests'.
+        assert_eq!(sources[3], requests);
+        assert_eq!(sources[6], format!("{requests}; {errors}"));
+    }
+
+    /// Queries also share what is computed from raw samples without a summary.
+    #[test]
+    fn queries_that_share_raw_samples_say_so() {
+        let sum = "sum by (job) (g)";
+        let shared = "raw samples of g, shared with 1 other query";
+        assert_eq!(
+            sources_of(&[sum, "sum by (job) (g) / sum by (job) (h)"]),
+            [shared, &format!("{shared}; raw samples of h")]
+        );
+        assert_eq!(sources_of(&[sum, sum]), [shared; 2]);
+        assert_eq!(
+            sources_of(&[sum, "max by (job) (h)"]),
+            ["raw samples of g", "raw samples of h"]
+        );
+    }
+
+    #[test]
+    fn a_query_without_data_says_so() {
+        assert_eq!(sources_of(&["vector(1)"]), ["no stored data"]);
     }
 }

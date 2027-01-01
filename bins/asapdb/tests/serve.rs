@@ -678,6 +678,25 @@ fn views_that_cannot_be_written_are_refused_before_planning() {
     assert!(!log.contains("planning the workload"), "{log}");
 }
 
+/// The status says which views a collector sends.
+#[test]
+fn the_status_names_the_collector_as_a_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan_file(dir.path(), &repo(COLLECTED_WORKLOAD));
+    let views = collector_views(&plan);
+    let args = ["--plan", arg(&plan), "--collector-views", arg(&views)];
+    let otlp = ["--set", "data_sources=[{type: otlp}]"];
+    let mut server = Server::start(dir.path(), &[&args[..], &otlp].concat());
+    server.wait_ready();
+    let (_, status) = get(&format!("{}/api/v1/status/asap", server.url()));
+    let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+    let source = status["query_sources"][0].as_str().unwrap();
+    assert!(
+        source.starts_with("view 1: DDSketch per series, received from the collector every "),
+        "{source}"
+    );
+}
+
 /// Collector views of another plan than the one the server makes are
 /// refused as `--plan` refuses them.
 #[test]

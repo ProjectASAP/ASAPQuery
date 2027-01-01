@@ -209,14 +209,18 @@ writes to the existing database with `ingest_through: asapdb`, else `null`). `as
 sample counts and raw data from `/metrics`.
 
 Each text in `query_sources` is for a person to read, and its wording can change.
-It names what the answer is computed from, separated by `; `. For example:
+The text names the data that the answer is computed from, and how many other queries
+share that data. A `; ` separates several sources. Examples:
 
-- `raw samples of sensor_reading`;
-- `DDSketch by region, built at query time from raw samples of sensor_reading,
-  shared with 3 other queries`: a summary that AsapDB builds once for the queries
-  that ask for the same time;
-- `view 1: exact Sum per series, computed ahead of time every 10 s from raw samples
-  of sensor_reading`: a stored result.
+- `raw samples of sensor_reading`: AsapDB reads the samples when the query runs.
+- `DDSketch by (region), built at query time from raw samples of sensor_reading,
+  shared with 3 other queries`: AsapDB builds one summary per region when a query
+  runs. The 3 other queries use the same summary when they ask for the same time.
+- `view 1: sum per series, computed ahead of time every 10 s from raw samples of
+  sensor_reading`: AsapDB has stored the sums before the query runs.
+- `view 1: sum per series, received from the collector every 10 s`: the collector
+  computes the sums.
+- `no stored data`: the query reads no samples, such as `vector(1)`.
 
 `GET /metrics` returns, in the Prometheus text format:
 
