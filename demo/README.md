@@ -75,8 +75,8 @@ sample data ──> compared <─┘
   times in that time, so its p99 is nearly its slowest answer.
 - **The error** is measured against the compared system, which is a reference
   and not always the truth. VictoriaMetrics computes `rate()` and
-  `increase()` differently from Prometheus, so they differ even when AsapDB is
-  exact. A system that was down also misses the samples of that time, which the
+  `increase()` from the last sample before the window, Prometheus and AsapDB from
+  the first one in it. They differ by up to 1 % on the sample data. A system that was down also misses the samples of that time, which the
   generator does not send again.
 - **The sample workload is small.** It shows that everything works, not how the
   systems scale. Raise `series_count` in your workload file to see that.
