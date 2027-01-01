@@ -5,7 +5,7 @@ edition.workspace = true
 
 # The ingest side of the data plane: ingest shards, the ingest coordinator,
 # push pipelines and the precompute pool over the Planner's executor, the
-# declared-sign check, back-pressure, and forward mode's raw store delivery.
+# declared-sign check, back-pressure, and the writes to the existing database.
 # Owns the ingest boundary the ingestion adapters build: `SampleBuilder` and
 # the collector view metrics.
 [features]
@@ -19,16 +19,14 @@ ahash = "0.8"
 # The exact state header collector states carry.
 asap-collector-contract.workspace = true
 asap-executor.workspace = true
-# Forward mode: the Remote Write bodies queued for the raw store.
+# The Remote Write bodies queued for the existing database.
 bytes = "1"
 asap-installed-plan.workspace = true
 asap-self-instrumentation.workspace = true
 asap-storage-engine.workspace = true
 anyhow.workspace = true
-# `PrecomputeMode` is a command-line value of the data plane
-# (`--precompute-mode`).
 futures = "0.3"
-# Forward mode: the raw store's delivery workers (`raw_forward`).
+# The workers that write to the existing database (`raw_forward`).
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

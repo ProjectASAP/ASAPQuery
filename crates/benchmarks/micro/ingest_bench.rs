@@ -137,8 +137,7 @@ async fn main() {
             ),
         },
         precompute_mode: std::env::var("PRECOMPUTE_MODE").map_or(PrecomputeMode::Window, |mode| {
-            <PrecomputeMode as clap::ValueEnum>::from_str(&mode, false)
-                .unwrap_or_else(|error| panic!("PRECOMPUTE_MODE: {error}"))
+            serde_yaml::from_str(&mode).unwrap_or_else(|error| panic!("PRECOMPUTE_MODE: {error}"))
         }),
         precompute_threads: std::env::var("PRECOMPUTE_THREADS")
             .ok()
@@ -160,14 +159,8 @@ async fn main() {
             "in memory"
         }
     );
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
 
     let labels: Vec<Vec<Label>> = metrics

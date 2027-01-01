@@ -325,13 +325,13 @@ pub(crate) fn installable_with_report(
         cost_inputs,
     );
     let installable =
-        installable_plan_of(plan, entries, free_variables).map_err(PlanError::Installable)?;
+        installable_plan_of(plan, entries, free_variables, data).map_err(PlanError::Installable)?;
     Ok((installable, report))
 }
 
 /// The installable plan of `plan`, the plan Stage 3 built for a workload
 /// whose entries are `entries` (in `QueryWorkload::entries()` order) and
-/// whose free variable table is `free_variables`: what
+/// whose free variable table is `free_variables`, over `data`: what
 /// [`plan_installable`] returns after planning, without its cost report.
 /// [`InstallablePlan::of_dag`], with each view's refresh and the query run
 /// compiled ([`executor_compiles`]): a plan the Planner's executor cannot
@@ -340,9 +340,10 @@ pub fn installable_plan_of(
     plan: PhysicalASAPDAG,
     entries: &[QueryWorkloadEntry],
     free_variables: &[FreeVariable],
+    data: &DataWorkload,
 ) -> Result<InstallablePlan, InstallablePlanError> {
     let query_texts: Vec<String> = entries.iter().map(|entry| entry.query.0.clone()).collect();
-    let plan = InstallablePlan::of_dag(plan, query_texts, free_variables)?;
+    let plan = InstallablePlan::of_dag(plan, query_texts, free_variables, data)?;
     executor_compiles(&plan.dag, &plan.materialized_views()?)?;
     Ok(plan)
 }

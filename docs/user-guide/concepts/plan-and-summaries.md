@@ -13,7 +13,7 @@ again.
 
 ## The plan
 
-`asapdb-cli` asks ASAPPlanner for a plan: which summaries and exact
+AsapDB asks ASAPPlanner for a plan: which summaries and exact
 aggregates to keep for each window (materialized views), how long to keep
 each one, which raw samples to keep, and how each query is answered from
 them. The planner picks the cheapest plan that meets every query's accuracy
@@ -33,6 +33,6 @@ built from narrower ones, so a 5 min and a 1 h query can share the same
                                                   └─────────> query B: topk by (job) (10, ...)
 ```
 
-`asapdb-cli plan --report report.json` writes the plan's predicted cost per
-node and per query, and `asapdb-cli parallelism` shows how the server runs
+`asapdb plan --cost-report report.json` writes the plan's predicted cost per
+node and per query, and `asapdb explain` shows how the server runs
 it.

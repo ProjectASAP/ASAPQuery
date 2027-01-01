@@ -52,7 +52,7 @@ fn workload(query: &str, accuracy: Value, sources: Value) -> PlanningWorkload {
 }
 
 /// A data plane running `workload`'s plan (no raw data kept, nothing
-/// forwarded), checking the signs its data workload declares.
+/// forwarded), which checks the signs the plan carries.
 fn data_plane(
     workload: &PlanningWorkload,
     inputs: &DeploymentInputs,
@@ -60,14 +60,11 @@ fn data_plane(
     let plan = plan_workload(workload, inputs)
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
-    let mut options = common::no_forward_options();
-    options.data_workload =
-        Some(asap_ingest_engine::data_workload_of_plan(&plan, workload.clone()).unwrap());
     let state = Arc::new(
-        DataPlane::with_options(
+        DataPlane::install(
             serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
+            common::test_options(),
+            None,
         )
         .unwrap(),
     );
@@ -364,18 +361,35 @@ async fn a_sql_table_refuses_a_sample_breaking_its_declared_sign() {
     assert_eq!(common::metric(&state, REJECTED), 1.0);
 }
 
-/// A workload whose queries are not the plan's is refused: its declared
-/// signs would be of another plan.
+/// The plan carries the signs of the metrics it scans, each as the workload
+/// says it or as the Planner's default for a histogram's series; a scanned
+/// metric of unknown sign and a metric it does not scan have no entry, and a
+/// plan file without the field is refused rather than run unchecked.
 #[test]
-fn a_workload_of_another_plan_is_refused() {
-    let sources = json!({"latency": {"series_count": 1, "sample_interval": 1000,
-        "metric_type": "gauge", "column_signs": {"value": "non_negative"}}});
-    let planned = workload("sum_over_time(latency[1m])", Value::Null, sources.clone());
-    let other = workload("max_over_time(latency[1m])", Value::Null, sources);
-    let plan = plan_workload(&planned, &common::inputs(false)).unwrap().0;
-    assert!(asap_ingest_engine::data_workload_of_plan(&plan, planned).is_ok());
-    let error = asap_ingest_engine::data_workload_of_plan(&plan, other).unwrap_err();
-    assert!(error.to_string().contains("max_over_time"), "{error}");
+fn the_plan_file_carries_the_signs_of_the_metrics_it_scans() {
+    let workload = workload(
+        "max_over_time(h_sum[1m]) + on() group_left increase(requests_total[1m]) \
+         + on() group_left max_over_time(temperature[1m])",
+        Value::Null,
+        json!({
+            "h": {"series_count": 1, "sample_interval": 1000, "metric_type": "histogram"},
+            "requests_total": {"series_count": 1, "sample_interval": 1000, "metric_type": "counter"},
+            "temperature": {"series_count": 1, "sample_interval": 1000, "metric_type": "gauge"},
+            "unread": {"series_count": 1, "sample_interval": 1000, "metric_type": "counter"},
+        }),
+    );
+    let plan = plan_workload(&workload, &common::inputs(false)).unwrap().0;
+    let mut file = serde_json::to_value(&plan).unwrap();
+    assert_eq!(
+        file["metric_signs"],
+        json!([
+            {"metric": "h_sum", "sign": "non_negative", "declared_by_workload": false},
+            {"metric": "requests_total", "sign": "non_negative", "declared_by_workload": true},
+        ])
+    );
+    file.as_object_mut().unwrap().remove("metric_signs");
+    let refused = InstallablePlan::from_json(&file.to_string()).unwrap_err();
+    assert!(refused.to_string().contains("metric_signs"), "{refused}");
 }
 
 const UNVERIFIED: &str = "asap_samples_total{outcome=\"sign_unverified\"}";

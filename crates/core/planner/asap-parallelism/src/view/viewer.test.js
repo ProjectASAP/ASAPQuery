@@ -113,14 +113,13 @@ assert.equal(viewer.noteKey({kind: 'merge'}), 'merge_point');
 assert.throws(() => viewer.barKeys({kind: 'teleport', data: {kind: 'none'}, lanes: 1}), /no legend key/);
 assert.throws(() => viewer.arrowKey({kind: 'wormhole'}), /no legend key/);
 assert.throws(() => viewer.noteKey({kind: 'gossip'}), /no legend key/);
-// Each tab has its own text where they differ; the Tasks tab keeps the
-// viewer's original wording.
-assert.equal(viewer.legendLabel(legend, 'edge_via_store', 'tasks'), 'via store: a query reads a stored view');
-assert.equal(viewer.legendLabel(legend, 'edge_waits', 'tasks'), 'waits: crosses threads with synchronization');
-assert.equal(viewer.legendLabel(legend, 'merge_point', 'tasks'), 'merge point (merge rule)');
+// Each tab has its own text where they differ.
+assert.equal(viewer.legendLabel(legend, 'edge_via_store', 'tasks'), 'a query reads a stored view');
+assert.equal(viewer.legendLabel(legend, 'edge_waits', 'tasks'), 'waits for another thread');
+assert.equal(viewer.legendLabel(legend, 'merge_point', 'tasks'), 'the results of the copies are combined');
 assert.match(viewer.legendLabel(legend, 'edge_via_store', 'timeline'), /reads N views/);
 assert.equal(viewer.legendLabel(legend, 'data_none', 'timeline'), legend.data_none.label);
-// The tasks tab keeps its own entries; the timeline drops the dup mark.
+// The tasks tab keeps its own entries; the timeline drops the repeated mark.
 assert.ok(viewer.legendKeysFor(legend, 'tasks').includes('duplicated'));
 assert.ok(!timelineLegend.has('duplicated'));
 

@@ -6,25 +6,20 @@
 //! for incomplete
 //! ([`asap_ingest_engine::CollectorViewOptions::previous_plan_match_keys`]).
 
-use std::io::Write;
 use std::path::Path;
 
 use anyhow::Context;
 use asap_collector_contract::view_match::ViewMatchKey;
 use asap_collector_contract::views_file::CollectorViewsFile;
+use asap_storage_engine::write_durably;
+
+use crate::planning::read_json;
 
 /// The name of the installed collector-views file in the view directory.
 const INSTALLED_FILE_NAME: &str = "collector-views.json";
 
 /// The name of the previous collector-views file in the view directory.
 pub const PREVIOUS_FILE_NAME: &str = "previous-collector-views.json";
-
-/// The collector-views file at `path`.
-pub(crate) fn read(path: &Path) -> anyhow::Result<CollectorViewsFile> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
-}
 
 /// The match keys of the collector views installed before `installed` in
 /// `view_dir`, and whether the saved file's views differ from
@@ -43,7 +38,7 @@ pub(crate) fn previous_plan_match_keys(
     let previous_path = view_dir.join(PREVIOUS_FILE_NAME);
     let saved_keys = if installed_path.try_exists()? {
         let path = installed_path.display().to_string();
-        Some(match_keys(&read(&installed_path)?, &path)?)
+        Some(match_keys(&read_json(&installed_path)?, &path)?)
     } else {
         None
     };
@@ -54,7 +49,7 @@ pub(crate) fn previous_plan_match_keys(
         Some(saved) if saved_differs => saved,
         _ if previous_path.try_exists()? => {
             let path = previous_path.display().to_string();
-            match_keys(&read(&previous_path)?, &path)?
+            match_keys(&read_json(&previous_path)?, &path)?
         }
         _ => Vec::new(),
     };
@@ -98,11 +93,8 @@ pub fn start_then_save<T>(
         std::fs::rename(&installed_path, view_dir.join(PREVIOUS_FILE_NAME))
             .with_context(|| format!("renaming {}", installed_path.display()))?;
     }
-    write_durably(
-        view_dir,
-        &installed_path,
-        &serde_json::to_vec_pretty(installed)?,
-    )?;
+    write_durably(&installed_path, &serde_json::to_vec_pretty(installed)?)
+        .with_context(|| format!("writing {}", installed_path.display()))?;
     Ok(started)
 }
 
@@ -121,33 +113,16 @@ fn same_keys(a: &[ViewMatchKey], b: &[ViewMatchKey]) -> bool {
     a.len() == b.len() && a.iter().all(|key| b.contains(key))
 }
 
-/// Writes `bytes` to `path` in `dir` through a temporary file synced
-/// before it is renamed over `path`, then syncs `dir`: after a process
-/// crash or a power loss, `path` holds the old bytes or the new ones.
-fn write_durably(dir: &Path, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    let mut temp = std::fs::File::create(&temp_path)
-        .with_context(|| format!("creating {}", temp_path.display()))?;
-    temp.write_all(bytes)
-        .and_then(|()| temp.sync_all())
-        .with_context(|| format!("writing {}", temp_path.display()))?;
-    std::fs::rename(&temp_path, path)
-        .with_context(|| format!("renaming {}", temp_path.display()))?;
-    std::fs::File::open(dir)
-        .and_then(|dir| dir.sync_all())
-        .with_context(|| format!("syncing {}", dir.display()))
-}
-
-/// `flag`'s OTLP label options with collector-views `file`: the file's
+/// `setting`'s OTLP label options with collector-views `file`: the file's
 /// promoted resource attributes, which the collector labels its states'
-/// series by, so raw samples are labelled alike. `Err` when `flag` names
+/// series by, so raw samples are labelled alike. `Err` when `setting` names
 /// other attributes (in any order); none means the file's.
 pub fn otlp_label_options(
-    flag: asap_ingest_otlp::LabelOptions,
+    setting: asap_ingest_otlp::LabelOptions,
     file: &CollectorViewsFile,
 ) -> Result<asap_ingest_otlp::LabelOptions, String> {
     let promoted = &file.promote_resource_attributes;
-    let named = &flag.promote_resource_attributes;
+    let named = &setting.promote_resource_attributes;
     let set = |names: &[String]| {
         names
             .iter()
@@ -156,8 +131,8 @@ pub fn otlp_label_options(
     };
     if !named.is_empty() && set(named) != set(promoted) {
         return Err(format!(
-            "--otlp-promote-resource-attributes {named:?} differs from the collector-views \
-             file's promote_resource_attributes {promoted:?}: leave the flag out or make it equal"
+            "the `otlp` data source's promote_resource_attributes {named:?} differs from the \
+             collector-views file's {promoted:?}: leave the setting out or make it equal"
         ));
     }
     Ok(asap_ingest_otlp::LabelOptions {

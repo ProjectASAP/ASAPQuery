@@ -25,10 +25,11 @@ docker run --rm ghcr.io/projectasap/asapdb:latest --help
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
-docker build -f deployment/Dockerfile -t ghcr.io/projectasap/asapdb:latest .
+docker build -f deployment/Dockerfile -t ghcr.io/projectasap/asapdb:latest \
+  --build-arg ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" .
 ```
 
-Your image has the same name as the downloaded one, so the quickstarts use it too. To
+Your image has the same name as the downloaded one, so the quickstart uses it too. To
 go back to the downloaded image, run `docker pull` as above.
 
 ## Compile with Cargo

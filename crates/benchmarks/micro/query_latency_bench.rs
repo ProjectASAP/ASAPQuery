@@ -123,22 +123,15 @@ async fn main() {
         },
         // The barrier must not pass the engine's wall clock.
         clock: WallClock::manual(end_ms + 2 * WINDOW_MS),
-        no_forward: true,
         result_cache: false,
         // Every window stays decoded in memory, whatever memory limit the
         // host's cgroup sets: no cold decode is timed.
-        view_cache_idle_ms: Some(0),
+        view_cache_retention_period_ms: Some(0),
         view_cache_max_bytes: Some(u64::MAX),
         ..EngineOptions::default()
     };
-    let state = Arc::new(
-        DataPlane::with_options(
-            serde_json::to_string(&plan).unwrap(),
-            "http://127.0.0.1:1".into(),
-            options,
-        )
-        .unwrap(),
-    );
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let app = router(state.clone());
     let labels = |metric: &str, series: usize| -> Vec<Vec<Label>> {
         (0..series)

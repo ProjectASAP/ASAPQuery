@@ -562,7 +562,7 @@ fn series_group(task: &TaskView, copies: u32) -> SeriesGroup {
         ];
         (split, texts)
     } else {
-        let split = format!("split by series_id % {copies}: each sample goes to one shard");
+        let split = format!("split by series_id % {copies}: each sample goes to one ingest thread");
         let id = &task.id;
         let texts = vec![
             format!("{id} {split}"),
@@ -673,7 +673,7 @@ pub(super) fn timeline(
                     );
                     bar.short = format!("{} %{copies}={copy}", task.id);
                     bar.slice = Some(format!(
-                        "owns series_id % {copies} = {copy}: each sample goes to shard series_id % {copies}"
+                        "owns series_id % {copies} = {copy}: each sample goes to ingest thread series_id % {copies}"
                     ));
                     bar.copy = Some(CopyView {
                         first: copy,
@@ -1062,7 +1062,7 @@ pub(super) fn timeline(
             run.data = DataParallelismView::None;
             run.label = if task.shared {
                 format!(
-                    "{} shared · node {} · single flight",
+                    "{} · node {} · computed once for all queries that read it",
                     task.id, task.outputs[0]
                 )
             } else {
@@ -1110,15 +1110,15 @@ pub(super) fn timeline(
             continue;
         };
         let short = match views.len() {
-            1 => format!("via store: view {}", views[0]),
-            n => format!("via store ×{n} views"),
+            1 => format!("reads view {}", views[0]),
+            n => format!("reads {n} views"),
         };
         b.arrows.push(TimelineArrow {
             kind: ArrowKind::ViaStore,
             from: commit.tick.id.clone(),
             to,
             label: format!(
-                "{} window {} via store (from {producer})",
+                "{} window {}, stored by {producer}",
                 views_text(&views),
                 commit.tick.window
             ),
@@ -1189,8 +1189,9 @@ pub(super) fn timeline(
             }
         }
         let total = 2 * steps;
-        let split =
-            format!("split by time: step k computes t = start + k·{step}, ≤{steps} in flight");
+        let split = format!(
+            "split by time: step k computes t = start + k·{step}, ≤{steps} at the same time"
+        );
         let merge = format!("steps assembled into the range result of {name}");
         b.groups
             .insert((task.id.clone(), at, 0), (split.clone(), merge.clone()));
@@ -1205,10 +1206,10 @@ pub(super) fn timeline(
             (0, at + 2 * STEP_RUN),
             NoteAnchor::End,
             vec![
-                format!("range request of {name}: [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} in flight", total - 1),
-                format!("range [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} in flight", total - 1),
-                format!("{total} steps of {step}, ≤{steps} in flight"),
-                format!("≤{steps} in flight"),
+                format!("range request of {name}: [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} at the same time", total - 1),
+                format!("range [start, start + {}·{step}], step {step} → {total} steps, ≤{steps} at the same time", total - 1),
+                format!("{total} steps of {step}, ≤{steps} at the same time"),
+                format!("≤{steps} at the same time"),
             ],
         );
         // The sub-DAG each step computes, leaves first.
@@ -1276,7 +1277,7 @@ pub(super) fn timeline(
             "1 query worker: a range request's steps run one at a time".to_string()
         } else {
             format!(
-                "{} range step in flight: a range request's steps run one at a time",
+                "{} range step at a time: a range request's steps run one at a time",
                 query.range_steps_in_flight
             )
         };
@@ -1520,10 +1521,10 @@ pub(super) fn timeline(
 
 fn thread_label(pool: ThreadPool, first: u32, last: u32) -> String {
     let (one, many) = match pool {
-        ThreadPool::IngestShards => ("shard", "shards"),
+        ThreadPool::IngestShards => ("ingest thread", "ingest threads"),
         ThreadPool::Source => ("collector", "collector"),
-        ThreadPool::CloseTimeWorkers => ("close-time worker", "close-time workers"),
-        ThreadPool::QueryWorkers => ("query worker", "query workers"),
+        ThreadPool::CloseTimeWorkers => ("precompute thread", "precompute threads"),
+        ThreadPool::QueryWorkers => ("query thread", "query threads"),
     };
     match (pool, first == last) {
         (ThreadPool::Source, _) => "collector (outside)".to_string(),
@@ -1556,13 +1557,13 @@ impl TimelineView {
         if self.windows.is_empty() {
             writeln!(
                 w,
-                "timeline: no ingest task, so no window; schematic time, 1 column = {TICKS_PER_COLUMN} ticks"
+                "timeline: no view to compute, so no window. The order is meaningful; the lengths are not measured. 1 column = {TICKS_PER_COLUMN} units"
             )
             .unwrap();
         } else {
             writeln!(
                 w,
-                "timeline: windows of {} (the shortest refresh interval), every window closing at the end of w{}; schematic time, 1 column = {TICKS_PER_COLUMN} ticks, 1 window = {} columns",
+                "timeline: windows of {} (the shortest of the plan); every window ends at the end of w{}. The order is meaningful; the lengths are not measured. 1 column = {TICKS_PER_COLUMN} units, 1 window = {} columns",
                 self.window,
                 WINDOWS - 1,
                 WINDOW / TICKS_PER_COLUMN
@@ -1585,7 +1586,7 @@ impl TimelineView {
         if !line.trim().is_empty() {
             writeln!(w, "{}", line.trim_end()).unwrap();
         }
-        let line = format!("{:head$}{}", "closes |, arrivals v", trim(&events));
+        let line = format!("{:head$}{}", "ends |, queries v", trim(&events));
         writeln!(w, "{}", line.trim_end()).unwrap();
         for (index, lane) in self.lanes.iter().enumerate() {
             for track in 0..lane.tracks {
@@ -1629,7 +1630,7 @@ impl TimelineView {
                 writeln!(w, "{}", line.trim_end()).unwrap();
             }
         }
-        writeln!(w, "\ndata split (once per task):").unwrap();
+        writeln!(w, "\nhow tasks are split into copies:").unwrap();
         let mut seen = BTreeSet::new();
         let mut any = false;
         for bracket in &self.brackets {
@@ -1645,9 +1646,9 @@ impl TimelineView {
             .unwrap();
         }
         if !any {
-            writeln!(w, "  none: every run is one copy").unwrap();
+            writeln!(w, "  none: every task runs as one copy").unwrap();
         }
-        writeln!(w, "\nruns (start-end ticks):").unwrap();
+        writeln!(w, "\nwhat runs (start-end, in units):").unwrap();
         let mut bars: Vec<&TimelineBar> = self.bars.iter().collect();
         bars.sort_by_key(|bar| (bar.start, bar.lane, bar.track));
         for bar in bars {
@@ -1685,7 +1686,7 @@ impl TimelineView {
             )
             .unwrap();
         }
-        writeln!(w, "\ncommits:").unwrap();
+        writeln!(w, "\nviews stored:").unwrap();
         if self.commits.is_empty() {
             writeln!(w, "  none").unwrap();
         }
@@ -1702,7 +1703,7 @@ impl TimelineView {
             )
             .unwrap();
         }
-        writeln!(w, "\narrivals:").unwrap();
+        writeln!(w, "\nqueries arrive:").unwrap();
         for arrival in &self.arrivals {
             writeln!(w, "  {:>3} {}", arrival.at, arrival.label).unwrap();
         }
@@ -1729,7 +1730,7 @@ impl TimelineView {
         for arrow in &self.arrows {
             let kind = match arrow.kind {
                 ArrowKind::Waits => "==waits==>",
-                ArrowKind::ViaStore => ": via store :>",
+                ArrowKind::ViaStore => ": reads stored :>",
                 ArrowKind::NextWindow => "--next window-->",
             };
             writeln!(w, "  {} {kind} {}: {}", arrow.from, arrow.to, arrow.label).unwrap();

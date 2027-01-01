@@ -442,6 +442,13 @@ pub struct InstallablePlan {
     pub dag: PhysicalASAPDAG,         // materialized-view and query-time Scan nodes carry retention_ms
     pub query_texts: Vec<String>,     // query i is answered by dag.roots[i]
     pub free_variables: Vec<InstalledFreeVariable>,    // empty (omitted) for a workload without free variables
+    pub metric_signs: Vec<MetricSign>,                 // the signs the accuracy guarantees rely on; checked at ingest
+}
+/// The one sign of a scanned metric's values, as the workload says it.
+pub struct MetricSign {
+    pub metric: String,
+    pub sign: ValueSign,
+    pub declared: bool,                       // false: the planner's default for a histogram's `_sum` and `_count`
 }
 /// A free variable the queries read: what it may hold, who binds it, and the
 /// query-time nodes reading it (its `FreeVariableRelation` leaves). A runtime binds

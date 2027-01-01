@@ -1,7 +1,7 @@
 //! Label predicate pushdown: a raw read returns only the series its
 //! `Scan`'s label predicates select, in ingestion runs (views built when a
 //! window closes) and in query runs (raw data read at query time), and
-//! `EngineOptions::label_pushdown = false` (`--no-label-pushdown`) reads
+//! `EngineOptions::label_pushdown = false` reads
 //! every series. The answers are the same either way: the executor applies
 //! every predicate. The data planes run several ingest shards, so each read
 //! takes the union of the shards' raw data.
@@ -96,10 +96,9 @@ fn data_plane(plan: String, label_pushdown: bool) -> (Router, Arc<DataPlane>) {
         view_dir: None,
         label_pushdown,
         ingest_threads: 4,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state =
-        Arc::new(DataPlane::with_options(plan, "http://127.0.0.1:1".into(), options).unwrap());
+    let state = Arc::new(DataPlane::install(plan, options, None).unwrap());
     (router(state.clone()), state)
 }
 

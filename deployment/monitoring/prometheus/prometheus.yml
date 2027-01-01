@@ -1,4 +1,4 @@
-# Monitoring Prometheus for the ASAP data plane vs VictoriaMetrics demo.
+# Monitoring Prometheus for the ASAP data plane vs VictoriaMetrics comparison.
 # Every target is on the run host's loopback (host networking). Ports:
 #   19091 node-exporter (+ textfile collector: the harness report)
 #   19092 process-exporter (per-process CPU/RSS of the arms, feeders, harness)
@@ -9,9 +9,6 @@
 global:
   scrape_interval: 5s
   scrape_timeout: 4s
-# More scrape jobs dropped in by a run (the live demo: eval/demo/monitoring/),
-# relative to this file; none by default.
-scrape_config_files: ["scrape.d/*.yml"]
 scrape_configs:
   - job_name: harness
     scrape_interval: 1s

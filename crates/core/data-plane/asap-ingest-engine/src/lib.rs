@@ -2,9 +2,9 @@
 //! closing windows, building views by push pipelines, taking in the views a
 //! collector builds, and the threads that run them ([`IngestEngine`],
 //! [`InstalledPrecompute`]). Samples are checked against the signs the
-//! data workload declares ([`data_workload_of_plan`]) before they are
-//! queued, and in forward mode accepted Remote Write bodies are delivered
-//! to a raw store too ([`RawForwarder`]).
+//! data workload declares (`InstallablePlan::metric_signs`) before they are
+//! queued, and accepted Remote Write bodies can be delivered to the
+//! existing database too ([`RawForwarder`]).
 //!
 //! This file is the crate's public API; every module is private.
 
@@ -33,9 +33,11 @@ pub use collector::{
 };
 pub use sample_builder::{InterningSampleBuilder, SampleBuilder};
 // The signs the data workload declares, checked at ingest.
-pub use declared_signs::{data_workload_of_plan, SignViolations};
-// Forward mode: delivering accepted Remote Write bodies to a raw store.
-pub use raw_forward::{RawForwardOptions, RawForwarder, Reservation};
+pub use declared_signs::SignViolations;
+// Delivering accepted Remote Write bodies to the existing database.
+pub use raw_forward::{
+    url_without_credentials, RawForwardOptions, RawForwarder, Reservation, UndeliveredWrites,
+};
 // The time bound a sample's time stays within, re-exported so an ingestion
 // adapter needs only this crate.
 pub use asap_storage_engine::MAX_TIME_MS;

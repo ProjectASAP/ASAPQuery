@@ -48,10 +48,9 @@ const RAW_QUERY: &str = "sum by (job) (rate(http_requests_total[1m]))";
 fn data_plane(plan_json: String, result_cache: bool) -> (Router, Arc<DataPlane>) {
     let options = EngineOptions {
         result_cache,
-        ..common::no_forward_options()
+        ..common::test_options()
     };
-    let state =
-        Arc::new(DataPlane::with_options(plan_json, "http://127.0.0.1:1".into(), options).unwrap());
+    let state = Arc::new(DataPlane::install(plan_json, options, None).unwrap());
     (router(state.clone()), state)
 }
 

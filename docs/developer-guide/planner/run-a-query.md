@@ -15,7 +15,7 @@ tool on first use.
 | Command (`cargo run -p asap-devtools --bin … -- …`; `asap_planner` is `-p asap-planner-cli`) | Input / options | Result |
 | --- | --- | --- |
 | `asap_planner --workload <file> --run-until <stage>` | `PlanningWorkload` JSON files | Runs the planner's stages up to `<stage>` and prints each stage's output as text, or with `--format json` as the document the [Plan Viewer](../../user-guide/plan-viewer.md) shows |
-| `convert_rqe_atomic_costs <rqe_atomic_costs.json> <out.json>` | sketch-bench's per-operation cost table | Writes a measured table to set as `measured_operation_costs` in an `asap_planner --cost-inputs` file; skipped rows are listed on stderr |
+| `convert_rqe_atomic_costs <rqe_atomic_costs.json> <out.json>` | sketch-bench's per-operation cost table | Writes a measured table, the `measured_operation_costs` field of a [cost-inputs file](#plan-with-measured-costs); skipped rows are listed on stderr |
 | `analyze_corpora --corpora --sample-interval-ms 1000 --out-dir <dir>` | Repository PromQL corpora, output directory | Writes successful/error IR dumps and summary reports |
 | `analyze_corpora --sql-corpora --out-dir <dir>` | Repository SQL corpora, output directory | Writes SQL corpus reports |
 | `variant_coverage --sample-interval-ms 1000` | Repository corpora | Reports Pre-ASAP IR variant coverage |
@@ -51,6 +51,24 @@ node's charge, each query's accepted accuracy, and the search status
 selected plan is exact for both queries. Add `--format json --out plan.json`
 and open the document in the [Plan Viewer](../../user-guide/plan-viewer.md) to see every
 stage.
+
+## Plan with measured costs
+
+`convert_rqe_atomic_costs` writes the measured cost of each operation. Put its
+output into a cost-inputs file as the field `measured_operation_costs`; the
+fields left out keep the planner's defaults:
+
+```sh
+cargo run --release -p asap-devtools --bin convert_rqe_atomic_costs -- \
+    rqe_atomic_costs.json measured.json
+jq '{measured_operation_costs: .}' measured.json > cost-inputs.json
+cargo run --release -p asap-planner-cli --bin asap_planner -- \
+    --workload tools/planner/dag-viewer/workloads/planner-layering/example1.json \
+    --cost-inputs cost-inputs.json --run-until stage3
+```
+
+`asapdb plan --cost-inputs` and the server's `planning.cost_inputs` setting read
+the same file.
 
 ## Inspect a query's logical DAG
 

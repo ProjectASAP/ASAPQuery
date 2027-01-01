@@ -13,7 +13,7 @@ Which test catches what, and how to update a snapshot after an intended change.
 | Metamorphic fuzz | `asap-devtools` `planner_fuzz` | Missed reuse and cost relations that should hold between related workloads | see `crates/core/planner/asap-devtools/src/planner_fuzz/README.md` |
 | Crate graph | `asap-integration-tests/tests/crate_graph.rs` | A dependency edge or folder name breaking the [crate graph rules](architecture/crate-graph.md) | `cargo test -p asap-integration-tests --test crate_graph` |
 | Public API | `public-api.txt` next to the `Cargo.toml` of each data-plane library crate and of three planner crates (`asap-planner`, `asap-types`, `asap-executor`) | An unintended change to a crate's public API | `scripts/public-api.sh` |
-| CLI reference | `bins/asapdb-server/src/cli_docs.rs` | The [CLI reference](../cli-reference/index.md) disagreeing with the executables' flags | `cargo test -p asapdb-server -p asapdb-cli --bins cli_reference` |
+| CLI reference | `bins/asapdb/src/cli_docs.rs`, `crates/core/asap-data-plane-server/src/settings/reference.rs` | The [CLI reference](../cli-reference/index.md) disagreeing with the executable's flags, or the [configuration file reference](../cli-reference/configuration.md) with the settings | `cargo test -p asapdb -p asap-data-plane-server cli_reference` |
 | Docs | `scripts/ci/check_docs.py` | A broken relative link, a quoted example that drifted from its file, an undocumented `asap_planner` flag | `python3 scripts/ci/check_docs.py` |
 | Tool callers | `scripts/ci/check_tool_callers.py` | A file under `tools/` or `scripts/` that no workflow, doc, code or other script names | `python3 scripts/ci/check_tool_callers.py` |
 | Library example | `asap-examples/examples/plan_a_workload.rs` | The [library guide](../library-user-guide/plan-a-workload.md) example no longer compiling or running | `cargo run -p asap-examples --example plan_a_workload` |
@@ -25,7 +25,7 @@ Which test catches what, and how to update a snapshot after an intended change.
   ([Planner snapshots](planner/planner-snapshots.md)). `STRICT_SNAPSHOTS=1`
   checks what CI checks.
 - Public API: `scripts/public-api.sh --update`.
-- CLI reference: `UPDATE_CLI_REFERENCE=1 cargo test -p asapdb-server -p asapdb-cli --bins cli_reference`.
+- CLI reference: `UPDATE_CLI_REFERENCE=1 cargo test -p asapdb -p asap-data-plane-server cli_reference`.
 - A quoted example: edit the file under `asap-examples/examples/`, then copy
   it into the page between its `<!-- include: … -->` markers.
 

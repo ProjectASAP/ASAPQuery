@@ -1,4 +1,4 @@
-# Monitoring for the ASAP data plane vs VictoriaMetrics demo: a monitoring
+# Monitoring for the ASAP data plane vs VictoriaMetrics comparison: a monitoring
 # Prometheus (127.0.0.1:19090), node-exporter (19091, with the harness
 # report's textfile), process-exporter (19092) and Grafana (GRAFANA_PORT,
 # default 13000, dashboard "asap-vs-vm"). Host networking, so every scrape
@@ -21,7 +21,6 @@ services:
       - --storage.tsdb.retention.time=30d
       - --web.listen-address=127.0.0.1:19090
     volumes:
-      # The directory, so jobs dropped into prometheus/scrape.d/ are read.
       - ./prometheus:/etc/prometheus:ro
       - monitoring-prometheus:/prometheus
   node-exporter:
@@ -44,10 +43,7 @@ services:
     restart: unless-stopped
     command:
       - --procfs=/host/proc
-      # PROCESS_EXPORTER_CONFIG (from the environment or .env, which the
-      # live demo writes): another file in process-exporter/ (its demo.yml);
-      # default config.yml.
-      - --config.path=/config/${PROCESS_EXPORTER_CONFIG:-config.yml}
+      - --config.path=/config/config.yml
       - --web.listen-address=127.0.0.1:19092
       - --threads=false
     volumes:

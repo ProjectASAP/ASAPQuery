@@ -136,7 +136,7 @@ With `--config`, `plan` uses the file's `planning` settings, so the summary
 matches the plan that `serve` would make from the same two files.
 
 `plan` keeps today's options for planning inputs and for the JSON cost report
-(`--report`). `plan` also writes the collector views file, because the file is
+(`--cost-report`). `plan` also writes the collector views file, because the file is
 part of the plan's output:
 
 ```sh
@@ -148,8 +148,10 @@ asapdb plan --from-plan plan.json \
   --collector-capabilities caps.json --collector-views views.json
 ```
 
-`plan --cost-inputs` takes a file with the cost of each executor operator, which
-the planner uses to compare plans. `plan --calibrate` generates that file:
+`plan --cost-inputs` takes a JSON file with what the planner compares plans by:
+the cost model, the speed of the machine, and the measured cost of each executor
+operator (the field `measured_operation_costs`). A field left out takes the
+planner's default. `plan --calibrate` generates a file with the measured costs:
 
 ```sh
 # Run the executor's operators, measure their costs, and write them:
@@ -197,7 +199,7 @@ script can use `status` without parsing the text:
 |---|---|---|
 | `running` | 0 | Accepts data and queries |
 | `planning` | 5 | Answers HTTP, plan not ready |
-| `not ready` | 3 | Answers HTTP, engine stopped |
+| `not ready` | 3 | Answers HTTP, still loading the plan and the stored views, or engine stopped |
 | `unreachable` | 4 | No HTTP answer |
 
 `planning` is a state because planning a workload can take a few minutes. A
@@ -222,7 +224,9 @@ asapdb query --query-string 'SELECT ...' --language sql
 
 `query` prints a table, or the server's response body with `--format json`.
 `query` also reports whether the plan answered the query, the server forwarded
-the query to another database, or the server refused the query.
+the query to another database, or the server refused the query. If the other
+database does not answer, nobody answered: `query` prints the error and exits
+with code 1.
 
 Each call takes either `--query-string` or `--query-file`. Passing both, or
 neither, is a usage error.
@@ -315,7 +319,8 @@ depends on the machine or the workload, AsapDB should choose it automatically.
 #### `data_sources`: where data comes from
 
 `data_sources` lists one or more sources. The server accepts data only from the
-listed sources. The default is `prometheus_remote_write` alone.
+listed sources, and answers 404 on the path of another one. The default is
+`prometheus_remote_write` alone. Each type may be listed once.
 
 | Type | Data arrives through |
 |---|---|
@@ -388,12 +393,15 @@ database is enough because all queries in a workload share one language.
 
 For `prometheus` and `victoriametrics`, AsapDB also passes on every request it
 does not serve itself, such as `/api/v1/labels`, which Grafana needs. The one
-exception is the path of a data source that `data_sources` does not list: the
-server refuses it, because the samples would otherwise bypass AsapDB.
+exception is a path on which the database would take samples that bypass AsapDB.
+The server answers 404 on the path of a data source that `data_sources` does not
+list, and on the other names that Prometheus and VictoriaMetrics have for it. With
+`ingest_through: asapdb`, it also does so for the write formats of VictoriaMetrics
+that AsapDB does not read, such as CSV.
 
 Each type also takes `timeout_seconds`, and `clickhouse` takes `database`. With
 `ingest_through: asapdb`, two more settings limit the samples waiting to be
-written: `write_queue_max_bytes` and `write_concurrency`. At startup, `serve` logs
+written: `write_queue_max_bytes` and `max_concurrent_writes`. At startup, `serve` logs
 a warning if the database does not answer, but still starts, because a database
 that is down may come back.
 
@@ -410,9 +418,14 @@ such as counters. The server refuses negative samples of those metrics, because
 the plan's accuracy guarantees rely on the declaration
 ([#1050](https://github.com/ProjectASAP/AsapDB/issues/1050)).
 
-The server saves the plan it makes in `data_dir`. A restart reuses the saved
-plan if the workload, the `planning` settings and the AsapDB version are
-unchanged. Otherwise, the server plans again. Reuse matters because the server
+The server saves the plan it makes in `data_dir`, by default `asapdb-data` in the
+current directory. A restart reuses the saved
+plan if the workload, the `planning` settings, `query.result_cache` and the AsapDB
+version, including its git commit, are unchanged. `query.result_cache` counts
+because the planner keeps less history when final answers are cached. Otherwise,
+the server plans again. A build with uncommitted changes, or one that does
+not know its commit, always plans again: its version does not say which code it
+contains. Reuse matters because the server
 discards its stored views when the plan changes.
 
 The server opens its port before it plans. Until the plan is ready, `status`
@@ -451,8 +464,8 @@ A maintainer has chosen each option below.
   same default. Today's default forwards to `localhost:9090`, which the user may
   not run.
 - **Chosen: `serve` can plan.** First use needs one command fewer. Requiring a
-  plan file was rejected; users who want a reviewed, fixed plan can still set
-  `plan`.
+  plan file was rejected; users who want a reviewed, fixed plan can still
+  pass `--plan`.
 - **Chosen: a restart reuses the saved plan.** Planning again on every start was
   rejected because a different plan would discard the stored views.
 - **Chosen: the configuration file does not name the workload or the plan.** One
@@ -552,7 +565,7 @@ A `--no-...` flag becomes a key with the opposite meaning, whose default is
 | `--view-read` | The system call that reads view files |
 | `--view-segment-ms` | How much time one view file covers |
 | `--push-batch-samples`, `--push-batch-max-ms` | How many samples are grouped before they are added to views |
-| `--query-time-results-retention-ms` | How long shared query results are kept; `query_time_results_max_bytes` still limits their memory |
+| `--query-time-results-retention-ms` | How long shared query results are kept; `shared_results_max_bytes` still limits their memory |
 | `--ingest-batch-size` | Rows of a file handed to the engine at once |
 | `--max-persist-backlog-bytes` | Nothing: windows waiting to be written beyond it are only counted in a metric |
 
@@ -598,15 +611,15 @@ the collector views file.
 | Flag today | Key |
 |---|---|
 | `--ingest-file` | `path` |
-| `--ingest-file-advance-watermark` | `advance_watermark` |
+| `--ingest-file-advance-watermark` | `close_windows_at_end_of_file` |
 | `--ingest-format` | `format` |
 | `--ingest-metric-name` | `metric` |
 | `--ingest-value-col` | `value_column` |
 | `--ingest-label-cols` | `label_columns` |
 | `--ingest-timestamp-col` | `timestamp_column` |
 | `--ingest-timestamp-unit` | `timestamp_unit` |
-| `--ingest-start-ts-ms` | `start_ts_ms` |
-| `--ingest-ts-step-ms` | `ts_step_ms` |
+| `--ingest-start-ts-ms` | `first_row_time_ms` |
+| `--ingest-ts-step-ms` | `time_between_rows_ms` |
 
 **`existing_database`**
 
@@ -618,7 +631,7 @@ the collector views file.
 | `--forward-timeout-seconds` | `timeout_seconds` |
 | `--raw-store-url` | `url`, with `ingest_through: asapdb` |
 | `--raw-forward-queue-bytes` | `write_queue_max_bytes` |
-| `--raw-forward-concurrency` | `write_concurrency` |
+| `--raw-forward-concurrency` | `max_concurrent_writes` |
 
 **`ingest`**
 
@@ -626,9 +639,9 @@ the collector views file.
 |---|---|
 | `--allowed-lateness-ms` | `allowed_lateness_ms` |
 | `--max-future-ms` | `max_future_ms` |
-| `--stream-start-ms` | `stream_start_ms` |
-| `--max-queued-samples` | `max_queued_samples` |
-| `--max-precompute-backlog` | `max_precompute_backlog_windows` |
+| `--stream-start-ms` | `first_sample_timestamp_ms` |
+| `--max-queued-samples` | `max_queued_samples_per_thread` |
+| `--max-precompute-backlog` | `max_queued_windows` |
 
 **`storage`**
 
@@ -636,10 +649,10 @@ the collector views file.
 |---|---|
 | `--view-dir` | `data_dir` |
 | `--no-view-persistence` | `persist_views` |
-| `--view-retention-margin-ms` | `view_retention_margin_ms` |
+| `--view-retention-margin-ms` | `extra_retention_ms` |
 | `--view-sync-interval-ms` | `view_sync_interval_ms` |
 | `--view-cache-max-bytes` | `view_cache_max_bytes` |
-| `--view-cache-idle-ms` | `view_cache_idle_ms` |
+| `--view-cache-idle-ms` | `view_cache_retention_period_ms` |
 
 `data_dir` replaces `--view-dir` with the parent directory: views move to
 `data_dir/views/`.
@@ -650,14 +663,14 @@ the collector views file.
 |---|---|
 | `--no-result-cache` | `result_cache` |
 | `--result-cache-bytes` | `result_cache_max_bytes` |
-| `--query-time-results-max-bytes` | `query_time_results_max_bytes` |
+| `--query-time-results-max-bytes` | `shared_results_max_bytes` |
 
 **`precompute`**
 
 | Flag today | Key |
 |---|---|
 | `--precompute-mode` | `mode` |
-| `--precompute-memory-budget-bytes` | `memory_budget_bytes` |
+| `--precompute-memory-budget-bytes` | `max_memory_bytes` |
 
 **`threads`** (`asapdb explain` uses the same names)
 

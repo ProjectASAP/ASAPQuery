@@ -573,7 +573,8 @@ impl Ingestion {
                 let lookback_ms = retained
                     .lookback_ms()
                     .map(|lookback| millis(lookback).saturating_add(margin_ms));
-                let metric = asap_storage_engine::stored_metric(retained.source());
+                let metric =
+                    asap_executor::planner::workload::bounds::source_name(retained.source());
                 (metric.to_string(), lookback_ms)
             })
             .collect();

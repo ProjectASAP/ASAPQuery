@@ -1,6 +1,6 @@
 //! [`QueryEngine`]: resolves each query against the installed plan's query
-//! texts, runs it on the executor engine, and says how a query the plan does
-//! not answer falls back ([`Fallback`]).
+//! texts, runs it on the executor engine, and says why a query was
+//! not answered. [`Fallback`] is what becomes of it then.
 //!
 //! The Prometheus routes run queries through [`QueryEngine::instant`] and
 //! [`QueryEngine::range`], the engine's own answers ([`Answer`]: labels
@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Why the plan did not answer a query ([`QueryEngine::answer`]'s `Err`);
-/// the query falls back ([`QueryEngine::fallback`]).
+/// the query falls back ([`Fallback::new`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotAnswered {
     /// No plan is installed, or its query texts hold no such query.
@@ -58,30 +58,31 @@ impl NotAnswered {
 /// How a query the plan does not answer is answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fallback {
-    /// Forwarded to the backend (Prometheus, or the raw store in forward
-    /// mode), with why the plan did not answer when it planned the query.
+    /// Forwarded to the existing database, with why the plan did not answer
+    /// when it planned the query.
     Forward { reason: Option<String> },
-    /// Refused (`--no-forward`), with why.
+    /// Refused, without an existing database, with why.
     Refuse { reason: String },
 }
 
 impl Fallback {
-    /// For `query`, not answered because of `reason`, when the data plane
-    /// may forward or not (`no_forward`).
-    pub(crate) fn new(reason: NotAnswered, query: &str, no_forward: bool) -> Self {
+    /// For `query`, not answered because of `reason`: forwarded when the
+    /// route has a database to forward to (`can_forward`), else refused.
+    pub fn new(reason: NotAnswered, query: &str, can_forward: bool) -> Self {
         match reason {
-            NotAnswered::Unmatched if !no_forward => Self::Forward { reason: None },
-            reason => Self::because(reason.into_message(query), no_forward),
+            NotAnswered::Unmatched if can_forward => Self::Forward { reason: None },
+            reason => Self::because(reason.into_message(query), can_forward),
         }
     }
 
-    /// Forwarded with `reason`, or refused with it when `no_forward`.
-    fn because(reason: String, no_forward: bool) -> Self {
-        match no_forward {
-            true => Self::Refuse { reason },
-            false => Self::Forward {
+    /// [`Self::new`] for a reason a route found itself (a format it cannot
+    /// write the plan's answers in), with its message.
+    pub fn because(reason: String, can_forward: bool) -> Self {
+        match can_forward {
+            true => Self::Forward {
                 reason: Some(reason),
             },
+            false => Self::Refuse { reason },
         }
     }
 }
@@ -96,25 +97,19 @@ struct Planned {
     sql_queries: Vec<(WindowedSql, PhysicalASAPNodeId)>,
 }
 
-/// The query engine: matches each query to the installed plan's roots, runs
-/// it on the executor engine, and decides how a query the plan does not
-/// answer falls back. v1 installs one plan.
+/// The query engine: matches each query to the installed plan's roots and
+/// runs it on the executor engine. v1 installs one plan.
 pub struct QueryEngine {
     engine: ExecutorQueryEngine,
     plan: OnceLock<Planned>,
-    /// Every answer must come from the plan (`--no-forward`).
-    no_forward: bool,
 }
 
 impl QueryEngine {
-    /// An engine with `options` over the store's `snapshots` (staged: the
-    /// fallback client comes with a later step).
+    /// An engine with `options` over the store's `snapshots`.
     pub fn new(options: QueryOptions, snapshots: Snapshots) -> Self {
-        let no_forward = options.no_forward;
         Self {
             engine: ExecutorQueryEngine::new(options, snapshots),
             plan: OnceLock::new(),
-            no_forward,
         }
     }
 
@@ -138,24 +133,6 @@ impl QueryEngine {
     /// installed.
     pub fn installed(&self) -> Option<&InstalledQueries> {
         self.engine.installed()
-    }
-
-    /// How a query the plan did not answer (`reason`) is answered: forwarded
-    /// when the route can forward (`can_forward`, it has a server to
-    /// forward to) and `--no-forward` is off, else refused.
-    pub fn fallback(&self, reason: NotAnswered, query: &str, can_forward: bool) -> Fallback {
-        Fallback::new(reason, query, self.no_forward || !can_forward)
-    }
-
-    /// [`Self::fallback`] for a reason a route found itself (a format it
-    /// cannot write the plan's answers in), with its message.
-    pub fn fallback_because(&self, reason: String, can_forward: bool) -> Fallback {
-        Fallback::because(reason, self.no_forward || !can_forward)
-    }
-
-    /// Whether every answer must come from the plan (`--no-forward`).
-    pub fn no_forward(&self) -> bool {
-        self.no_forward
     }
 
     /// Matches queries against `plan` from now on (v1: the first plan).
@@ -236,7 +213,7 @@ impl QueryEngine {
 
     /// `request` answered from the plan, through
     /// [`ExecutorQueryEngine::execute`]; `Err` says why it was not, for
-    /// [`Self::fallback`]. A PromQL query is the plan's when its text is a
+    /// [`Fallback::new`]. A PromQL query is the plan's when its text is a
     /// planned one; an instant ClickHouse SQL query when it is a planned SQL
     /// query but for its window's time, and runs at its window's end
     /// ([`Self::resolve_sql`]). Any other query is unmatched, even when its
@@ -277,61 +254,37 @@ impl QueryEngine {
 mod tests {
     use super::*;
 
-    /// An unmatched query is forwarded without a reason; under
-    /// `--no-forward` it is refused, naming it.
+    /// Without a database to forward to, a query is refused with why; with
+    /// one it is forwarded, with why unless the plan has no such query.
     #[test]
-    fn an_unmatched_query_is_forwarded_or_refused() {
-        assert_eq!(
-            Fallback::new(NotAnswered::Unmatched, "up", false),
-            Fallback::Forward { reason: None }
-        );
-        assert_eq!(
-            Fallback::new(NotAnswered::Unmatched, " up ", true),
-            Fallback::Refuse {
-                reason: "the installed plan has no query \"up\"".into()
-            }
-        );
-    }
-
-    /// A query is refused under `--no-forward`, and also when the route has
-    /// no server to forward to; forwarded only when neither holds.
-    #[test]
-    fn the_engine_refuses_under_no_forward_or_without_a_server() {
-        let engine = |no_forward| {
-            let options = QueryOptions {
-                run_memory_limit_bytes: 1 << 20,
-                query_time_results_retention_ms: 60_000,
-                query_time_results_max_bytes: 1 << 20,
-                result_cache: false,
-                result_cache_max_bytes: 0,
-                view_retention_margin_ms: 0,
-                no_forward,
-                label_pushdown: true,
-            };
-            QueryEngine::new(
-                options,
-                asap_storage_engine::open(asap_storage_engine::StorageConfig::default()).2,
-            )
+    fn a_query_not_answered_is_forwarded_or_refused() {
+        let not_ready = || NotAnswered::NotReady("not yet".into());
+        let refused = |reason: &str| Fallback::Refuse {
+            reason: reason.into(),
         };
-        let reason = || NotAnswered::NotReady("not yet".into());
-        for (no_forward, can_forward, forwarded) in [
-            (false, true, true),
-            (false, false, false),
-            (true, true, false),
-            (true, false, false),
+        let forwarded = |reason: Option<&str>| Fallback::Forward {
+            reason: reason.map(str::to_owned),
+        };
+        for (fallback, expected) in [
+            (
+                Fallback::new(NotAnswered::Unmatched, "up", true),
+                forwarded(None),
+            ),
+            (
+                Fallback::new(NotAnswered::Unmatched, " up ", false),
+                refused("the installed plan has no query \"up\""),
+            ),
+            (
+                Fallback::new(not_ready(), "q", true),
+                forwarded(Some("not yet")),
+            ),
+            (Fallback::new(not_ready(), "q", false), refused("not yet")),
+            (
+                Fallback::because("TabSeparated only".into(), true),
+                forwarded(Some("TabSeparated only")),
+            ),
         ] {
-            let fallback = engine(no_forward).fallback(reason(), "q", can_forward);
-            assert_eq!(
-                matches!(fallback, Fallback::Forward { .. }),
-                forwarded,
-                "no_forward {no_forward}, can_forward {can_forward}: {fallback:?}"
-            );
+            assert_eq!(fallback, expected);
         }
-        assert_eq!(
-            engine(false).fallback_because("TabSeparated only".into(), true),
-            Fallback::Forward {
-                reason: Some("TabSeparated only".into())
-            }
-        );
     }
 }

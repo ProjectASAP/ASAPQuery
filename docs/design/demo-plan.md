@@ -70,7 +70,7 @@ read views (and, for query-time scans, the raw panes), never the raw stream.
 
 - Views with the same window width and phase form a refresh group; each
   closed window runs one `execute_ingestion`, reading shared scans once.
-- A task pool (`--precompute-threads`) runs windows of different groups,
+- A task pool (`threads.precompute`) runs windows of different groups,
   and consecutive windows of one group, in parallel. A per-group reorder
   buffer commits windows in order; a group that reads another group's
   views waits for those windows; groups that carry state across windows
@@ -84,12 +84,12 @@ read views (and, for query-time scans, the raw panes), never the raw stream.
   narrower level's committed windows when it closes
   (`SummaryMergeWindows`); each level has its own retention, and a
   narrower level keeps the windows a wider level has yet to read.
-- The demo runs push precompute (`--precompute-mode push`, the default):
+- The demo runs push precompute (`precompute.mode: push`, the default):
   each ingest shard folds its series' samples, batched (32k samples or
   1 s), into the open windows' pipelines as they arrive, and at close the
   shards' partials are concatenated and committed. Groups that cannot be
   pushed, such as the wider levels of a window chain, keep the window path
-  above; `--precompute-mode window` runs every group that way. On the demo
+  above; `precompute.mode: window` runs every group that way. On the demo
   workload push used 2% less CPU, 10–20% less working set and no raw
   samples, with the same window latency, query latency and answers; under
   catch-up load it accepted 1.6× the samples at 41% of the CPU
@@ -115,7 +115,7 @@ read views (and, for query-time scans, the raw panes), never the raw stream.
   in place with width-specialised loops.
 - A shared hot cache (CLOCK eviction, byte budget, 60 s idle eviction).
   The budget defaults to the cgroup's `memory.max` less the other pools;
-  the demo runs with `--view-cache-max-bytes 0`.
+  the demo runs with `storage.view_cache_max_bytes: 0`.
 - Persistence runs in the background: `sync_file_range` after each write,
   batched fsync every 5 s, and the persist queue never blocks ingest or
   precompute.
@@ -184,8 +184,6 @@ This is the starting point of the scale sweep.
 | `cache_hits_total` / `cache_lookups_total` | counter | 10k / 10k | 200k |
 | `queue_depth` / `capacity_rps` / `request_latency_seconds` | gauge | 10k each | 300k |
 | `http_request_duration_seconds_bucket` | histogram | 10k × 8 `le` | 800k |
-| `power` | gauge | 10k | 100k |
-| `delivery_latency_bucket`, `calc_duration_bucket`, `data_latency_bucket` | histogram | 10k × 8 `le` each | 800k each |
 
 The data is semantically valid: errors ≤ requests, hits ≤ lookups,
 histogram buckets cumulative in `le`; 5% of counters reset every
@@ -210,19 +208,10 @@ histogram buckets cumulative in `le`; 5% of counters reset every
 | I | `sum by (region) (max by (region, service) (max_over_time(queue_depth[1h])))` | 15 s |
 | J | `max by (job) (max_over_time(queue_depth[1h])) > max by (job) (max_over_time(queue_depth[1h] offset 1h))` | 15 s |
 | K | `sum(increase(http_errors_total[1h])) / sum(increase(http_requests_total[1h]))` | 15 s |
-| L1 | `stddev_over_time(power{host=~".*"}[6h])` | 15 s |
-| L2 | `quantile_over_time(1., power{host=~"<pattern>"}[6h])` | 15 s |
-| L3 | `quantile_over_time(0.99, power{host=~".*"}[6h])` | 15 s |
-| L4 | `sum by (le) (rate(delivery_latency_bucket{region=~"<pattern>", host=~"<200+ hosts>", kind="written"}[40s]))` | 15 s |
-| L5 | `histogram_quantile(0.95, sum by (le, svc) (rate(label_replace(calc_duration_bucket{env="prod"}, "svc", "$1", "service", "<regex>")[1m]))) > 2` | 15 s |
-| L6 | `histogram_quantile(0.95, sum by (le, app, instance) (rate(data_latency_bucket{app=~"<pattern>", instance=~"<pattern>", env="prod"}[30s]))) offset 30s` | 15 s |
 
-L1–L6 are common slow-query shapes (long lookbacks, quantiles over long
-windows, high-cardinality series with broad regex matchers, histogram
-quantiles with `label_replace` and `offset`) with their windows capped at
-6 h. Queries that read each series' latest sample (instant selectors joined
+Queries that read each series' latest sample (instant selectors joined
 with `and on`, `unless on`, several `group_left` levels) cannot be planned
-without raw data; they are shown only in forward mode (section 10), answered
+without raw data; they are shown only with VictoriaMetrics as the existing database (section 10.1), answered
 by VictoriaMetrics and labelled as such.
 
 Users: 1 → 4 → 8; every user sends every query, spread over its interval.
@@ -301,7 +290,7 @@ Results at 10k series and 10 Hz, 12 cores, each engine alone:
 
 Next, after the 48-core demo:
 
-1. Forward mode: designed and implemented, see §10.1.
+1. VictoriaMetrics behind AsapDB: designed and implemented, see §10.1.
 2. A compressed raw store, so the data plane answers any query itself:
    compressed blocks written by the ingest shards, a label inverted index
    and time-range reads. Existing options (Parquet/Arrow with DataFusion,
@@ -310,22 +299,21 @@ Next, after the 48-core demo:
 3. Multi-level windows under cost model 3: start from the plan solved
    without levels and cap the search by a node limit, reporting the gap.
 
-### 10.1 Forward mode
+### 10.1 Samples go through AsapDB to VictoriaMetrics
 
-Forward mode is an optional switch, off by default. With it on, the data plane
-also sends every raw sample to a VictoriaMetrics single-node used as the raw
-store. That lets the demo answer any query: planned queries are answered by
+AsapDB can run in front of an existing database, here a VictoriaMetrics
+single-node, and also write every raw sample it accepts to it. That lets the demo answer any query: planned queries are answered by
 ASAP, and everything else by VictoriaMetrics.
 
-**Switch.** `--raw-store-url URL`, the base URL of the VictoriaMetrics instance.
+**Setting.** `existing_database` with `type: victoriametrics`, its base `url`, and
+`ingest_through: asapdb`.
 
-- Off (no flag), the data plane behaves exactly as before. The forwarder does
-  not exist, no extra route is served, and no metric is added.
-- It cannot be combined with `--no-forward`, which refuses unplanned queries.
-- Two settings tune it:
-  - `--raw-forward-queue-bytes` (default 256 MiB): the byte bound described under
+- Without it, the forwarder does not exist, no extra route is served, and no
+  metric is added.
+- Two keys tune it:
+  - `write_queue_max_bytes` (default 256 MiB): the byte bound described under
     Write path.
-  - `--raw-forward-concurrency` (default 4): how many deliveries run at once.
+  - `max_concurrent_writes` (default 4): how many deliveries run at once.
 
 **Write path.** For each Remote Write request:
 
@@ -339,7 +327,7 @@ ASAP, and everything else by VictoriaMetrics.
 4. It puts the body, unchanged, in the forward queue and answers 204.
 
 So a 204 means both stores have the request: the engine has admitted the
-samples, and the raw store's copy is queued. A 503 means neither has it, so a
+samples, and the existing database's copy is queued. A 503 means neither has it, so a
 sender's retry never duplicates samples in either store.
 
 All samples go to VictoriaMetrics, including metrics no plan reads, because it
@@ -356,11 +344,11 @@ is the store for every query the plan does not cover.
 - The order between concurrent deliveries is not kept. VictoriaMetrics accepts
   samples out of order.
 - The queue is in memory, and there is no disk spool, by decision. This is a
-  known limit: a crash of the data plane loses up to `--raw-forward-queue-bytes`
-  of samples it has already acknowledged, on the raw-store side only. ASAP
+  known limit: a crash of the data plane loses up to `write_queue_max_bytes`
+  of samples it has already acknowledged, on the VictoriaMetrics side only. ASAP
   still holds those samples; VictoriaMetrics, which answers the unplanned
   queries, does not. A smaller bound limits the loss, at the cost of more 503s
-  when the raw store slows down.
+  when VictoriaMetrics slows down.
 
 **Queries.** Each query is answered by whichever store can answer it:
 
@@ -370,10 +358,8 @@ is the store for every query the plan does not cover.
   values, metadata and the VictoriaMetrics UI.
 - These forwarded answers get `x-asap-execution: forwarded`. A planned query that
   falls back also carries `x-asap-forward-reason`.
-- This reuses the existing query forwarding: forward mode points it at the raw
-  store instead of `--prometheus-url`.
 
-**Resources.** The forward-mode arm runs the data plane and VictoriaMetrics in
+**Resources.** The `asap_forward` arm runs the data plane and VictoriaMetrics in
 one cgroup, under the same limits as the VictoriaMetrics-alone arm. The
 cgroup's memory, disk and network are therefore their sum, ASAP +
 VictoriaMetrics. CPU and RSS are also reported per process. All of this is
@@ -389,20 +375,21 @@ The data plane also exports these metrics:
 
 The same numbers appear under `raw_forward` in `/api/v1/status/asap`.
 
-**Test plan** (`data_plane/tests/forward_mode.rs`). The raw store is a
+**Test plan** (`asap-integration-tests/tests/existing_database_writes.rs`).
+VictoriaMetrics is a
 recording mock that can accept, fail N times or hold requests.
 
 | # | Behaviour | Expected |
 | --- | --- | --- |
-| F1 | Forward mode off | Unknown paths answer 404. Writes and planned queries behave as before. No `asap_raw_forward` metric exists. |
-| F2 | Accepted writes | They reach the raw store byte for byte, snappy-encoded. ASAP's answers equal those with forwarding off. |
+| F1 | No existing database | Unknown paths answer 404. Writes and planned queries behave as before. No `asap_raw_forward` metric exists. |
+| F2 | Accepted writes | They reach VictoriaMetrics byte for byte, snappy-encoded. ASAP's answers equal those with forwarding off. |
 | F3 | Planned query | Answered by ASAP, marked `plan`. |
 | F3 | Unplanned `query` and `query_range`, `labels`, `series`, label values | Proxied with their query string, marked `forwarded`. |
-| F4 | Raw store answers 503 or 429 twice | The body is retried and delivered once, with 2 retries counted. |
-| F5 | Raw store down, then up | Queued bodies wait, and are delivered once it is up. |
-| F6 | Queue full (raw store holds requests) | The write gets 503 and the engine never sees it. After the store recovers, the retried write is accepted, and each store has every sample exactly once. |
-| F7 | Raw store answers 400 | The body is dropped and counted. Later bodies are still delivered. |
-| F8 | Forward mode with `--no-forward` | Refused at start. |
+| F4 | VictoriaMetrics answers 503 or 429 twice | The body is retried and delivered once, with 2 retries counted. |
+| F5 | VictoriaMetrics down, then up | Queued bodies wait, and are delivered once it is up. |
+| F6 | Queue full (VictoriaMetrics holds requests) | The write gets 503 and the engine never sees it. After the store recovers, the retried write is accepted, and each store has every sample exactly once. |
+| F7 | VictoriaMetrics answers 400 | The body is dropped and counted. Later bodies are still delivered. |
+| F8 | `ingest_through: asapdb` with a data source other than Remote Write | Refused at start. |
 
-All existing data plane tests run with forward mode off and must pass
+All existing data plane tests run without an existing database and must pass
 unchanged.
