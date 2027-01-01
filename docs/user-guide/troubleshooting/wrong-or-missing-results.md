@@ -15,6 +15,8 @@ Answers are empty, partial or wrong, or data does not seem to arrive.
   workload declares for the metric ([Load data](../load-data.md#sign-checks)).
 - The first window after start is not computed unless `ingest.first_sample_timestamp_ms`
   is set ([The first window](../operate/configuration.md#the-first-window)), so the first answers come one window later.
+  A query that reads raw samples is also not answered by the plan until all the
+  samples that it reads arrived after the start.
 - Only the listed `data_sources` are accepted, by default Prometheus Remote
   Write; another source's route answers 404. OTLP over gRPC also needs the
   `otlp` source's `grpc_listen`.

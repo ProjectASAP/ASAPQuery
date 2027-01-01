@@ -87,7 +87,8 @@ size limit is `ResourceExhausted`.
   beyond it, it is dropped.
 - The first window of each view may have started before the server did, so it is
   not computed, unless `ingest.first_sample_timestamp_ms` says when the first sample of
-  the data was taken.
+  the data was taken. The plan does not answer a query that reads raw samples
+  from before the server received all of them either.
 - A stale marker (Remote Write) is kept, and an OTLP point flagged "no
   recorded value" becomes one.
 

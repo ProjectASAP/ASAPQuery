@@ -76,12 +76,20 @@ seconds. The settings use these two words.
 #### The first window
 
 A server usually starts in the middle of a window. It cannot know whether it
-missed samples of that window, so it does not compute it. If AsapDB receives your
-data from its very first sample on, set `ingest.first_sample_timestamp_ms` to the
-time of that sample (Unix time in milliseconds). The server then also computes
-the window that contains it. Do not set it when your senders already sent samples
-before the server started: the first answers are then wrong, and nothing tells
-you.
+missed samples of that window, so it does not compute it. Some queries read raw
+samples instead of a view. For these, the samples count as complete from
+`ingest.allowed_lateness_ms` after the time of the first sample that arrives, of
+any metric. A query that reads further back than that is not answered by the plan:
+AsapDB forwards it to your existing database, or, without one, refuses it and gives
+the reason. For example, after a restart whose first sample is from 12:00:00,
+`rate(x[1m])` is answered for times from 12:01:15 on.
+
+If AsapDB receives your data from its very first sample on, set
+`ingest.first_sample_timestamp_ms` to the time of that sample (Unix time in
+milliseconds). The server then also computes the window that contains it, and
+answers queries that read raw samples from the first one on. Do not set it when
+your senders already sent samples before the server started: the first answers are
+then wrong, and nothing tells you.
 
 For example, a test writes data that begins at 12:00:00, and asks for the sum of
 the first 10 seconds. Without the setting, the plan does not answer that query.
@@ -92,7 +100,8 @@ and nothing tells you.
 Choose the value before the first start, and keep it. When you add, change or
 remove the setting later, AsapDB stops using the views that it has stored, as
 if the data directory were empty. With the same value, a restart continues with
-the stored views. With `storage.persist_views: false` there are no stored views,
+the stored views; raw samples are not stored, so queries that read them wait for
+complete samples again. With `storage.persist_views: false` there are no stored views,
 and the samples that arrived while the server was down are missing, so remove
 the setting before you restart the server.
 

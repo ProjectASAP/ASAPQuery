@@ -16,6 +16,11 @@
 //! answered, unless the producer declares where its stream starts
 //! (`stream_start_ms`): nothing arrives before it, so the window holding it
 //! is complete and is the group's first.
+//!
+//! The raw samples a query scans have the same rule: after a start, a
+//! query that reads back before the time they are complete from
+//! ([`Ingestion::raw_complete_after_ms`]) is not answered.
+//!
 //! When the watermark jumps past a view's retention, the windows that would
 //! already be dropped are skipped.
 //!
@@ -82,7 +87,9 @@ pub struct IngestionOptions {
     /// Where the producer's stream starts: every raw sample at or after it
     /// reaches the data plane, so a group's first window that starts at or
     /// after it is complete and is refreshed. `None`: the first window may
-    /// have started before the data plane did, so it is never refreshed.
+    /// have started before the data plane did, so it is never refreshed, and
+    /// a query that reads raw samples is answered only once all of them
+    /// were taken more than the allowed lateness after the first received.
     pub stream_start_ms: Option<i64>,
     /// How much longer than its `retention_ms` a view's rows, and a
     /// metric's raw samples (its raw-data retention), are kept. The plan's retention
@@ -657,6 +664,23 @@ impl Ingestion {
     /// without one.
     pub(crate) fn restarted(&mut self) {
         self.options.stream_start_ms = None;
+    }
+
+    /// Every raw sample later than this was received, when the first
+    /// sample received since the start, of any metric, was taken at
+    /// `first_received_ms`; `None` while that is not known.
+    ///
+    /// A sample arrives at most the allowed lateness after it was taken.
+    /// So the server began to receive samples at most that long after
+    /// `first_received_ms`, and only samples taken before then can have
+    /// been sent, and lost, before the start. With a declared stream start
+    /// there are none of these.
+    pub(crate) fn raw_complete_after_ms(&self, first_received_ms: Option<i64>) -> Option<i64> {
+        if self.options.stream_start_ms.is_some() {
+            return Some(i64::MIN);
+        }
+        let lateness = millis(self.options.allowed_lateness_ms);
+        Some(first_received_ms?.saturating_add(lateness))
     }
 
     /// An empty raw store for the metrics the plan scans, in this

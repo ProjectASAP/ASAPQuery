@@ -290,6 +290,11 @@ struct Shared {
     /// Held (shared) while a request is sent to its shards, and
     /// exclusively while a flush is sent, so no flush splits a request.
     admission: RwLock<()>,
+    /// When the first sample admitted since the start was taken, whether
+    /// or not the plan reads its metric, so a metric that appears later is
+    /// answered at once. At most the wall clock then: a sender whose clock
+    /// runs ahead does not delay the first answers.
+    first_received_ms: OnceLock<i64>,
     /// Windows closed and not yet refreshed.
     precompute_backlog: AtomicU64,
     /// Refreshed windows queued for the persist threads and not yet
@@ -627,12 +632,17 @@ impl InstalledPrecompute {
                 })?;
         }
         let running = Arc::new(AtomicBool::new(true));
-        raw_writer.publish(Arc::new(raw_shards.clone()), None);
+        raw_writer.publish(
+            Arc::new(raw_shards.clone()),
+            ingestion.raw_complete_after_ms(None),
+            None,
+        );
         let shared = Arc::new(Shared {
             queued_samples: AtomicU64::new(0),
             shard_queued: (0..shard_count).map(|_| AtomicU64::new(0)).collect(),
             routing: RwLock::new(Arc::new(ingestion.routing())),
             admission: RwLock::new(()),
+            first_received_ms: OnceLock::new(),
             precompute_backlog: AtomicU64::new(0),
             persist_backlog: Arc::default(),
             running: running.clone(),
@@ -868,6 +878,7 @@ impl InstalledPrecompute {
     /// [`Self::try_ingest`] for the errors.
     fn queue(&self, samples: Vec<RawSample>) -> Result<(), IngestError> {
         self.check_takes_writes()?;
+        let first_ms = samples.first().map(|sample| sample.timestamp_ms);
         // Each series' samples go to one shard, in order.
         let mut by_shard: Vec<Vec<RawSample>> = Vec::new();
         if self.shards.len() == 1 {
@@ -894,6 +905,11 @@ impl InstalledPrecompute {
         self.check_takes_writes()?;
         admit_shards(&self.shared.shard_queued, &counts, self.max_queued_samples)?;
         let shared = &self.shared;
+        if let Some(first_ms) = first_ms {
+            shared
+                .first_received_ms
+                .get_or_init(|| first_ms.min(shared.clock.now_ms()));
+        }
         for (shard, samples) in by_shard.into_iter().enumerate() {
             let count = samples.len() as u64;
             if count == 0 {
@@ -1327,6 +1343,7 @@ fn serve_ingest(
     const TICK: std::time::Duration = std::time::Duration::from_millis(100);
     let mut newest: Vec<Option<i64>> = vec![None; shards.len()];
     let mut sealed_through: Option<i64> = None;
+    let mut raw_complete_after_ms = ingestion.raw_complete_after_ms(None);
     // Late samples taken in this pass, by window: queued as one merge per
     // window at its end.
     let mut late: BTreeMap<ClosedWindow, Vec<RawSample>> = BTreeMap::new();
@@ -1429,6 +1446,10 @@ fn serve_ingest(
         // and the raw data they read is every shard's as of then.
         let mut flushed_at = None;
         if moved {
+            // Read before the flush, so the raw data published with it holds
+            // that first sample.
+            raw_complete_after_ms =
+                ingestion.raw_complete_after_ms(shared.first_received_ms.get().copied());
             let flush_sent = flush(&shards, shared);
             let mut flushed = vec![false; shards.len()];
             while !flushed.iter().all(|&f| f) {
@@ -1637,14 +1658,18 @@ fn serve_ingest(
                 .store(sum(RawData::panes), Ordering::Relaxed);
         }
         if queries_read_raw_data {
-            shared.raw_writer.publish(snapshot.clone(), watermark_ms);
+            shared
+                .raw_writer
+                .publish(snapshot.clone(), raw_complete_after_ms, watermark_ms);
         } else {
             // No query reads the raw data, and the next windows to close
             // read it as of their own flush: let the shards' raw data go,
             // so their next appends own it again instead of copying the
             // pane lists this snapshot shares (only the queued refreshes
             // still hold it, until they run).
-            shared.raw_writer.publish(no_raw_data.clone(), watermark_ms);
+            shared
+                .raw_writer
+                .publish(no_raw_data.clone(), raw_complete_after_ms, watermark_ms);
             drop(snapshot);
             for raw_data in raw_shards.iter_mut() {
                 *raw_data = no_raw_data[0].clone();

@@ -110,6 +110,8 @@ file's newest sample. This needs the file to be the only data source.
 - The first window of each view may have started before the server did, so it is
   not computed, unless `ingest.first_sample_timestamp_ms` says when the first sample of
   the data was taken ([The first window](operate/configuration.md#the-first-window)).
+  The plan does not answer a query that reads raw samples from before the
+  server received all of them either.
 - Stale markers are kept.
 
 ### Sign checks

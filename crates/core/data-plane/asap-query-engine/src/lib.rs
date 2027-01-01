@@ -119,7 +119,7 @@ pub enum QueryRunError {
     Unsupported(String),
     /// Rows the run reads are not stored: a view's window (e.g. the first
     /// window after startup, or one before its retention) or raw samples
-    /// already evicted.
+    /// already evicted or sent before the server received any.
     #[error("{0}")]
     MissingRows(String),
     #[error("execution failed: {0}")]

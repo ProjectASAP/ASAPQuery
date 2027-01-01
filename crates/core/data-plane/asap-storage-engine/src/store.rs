@@ -1206,9 +1206,9 @@ pub type RawShards = Arc<Vec<Arc<RawData>>>;
 /// What one run reads: the store as it was when the run started
 /// ([`crate::Snapshots::current`]), and the watermark it was published
 /// with. It records the first view or raw read that found its rows
-/// missing (a view window not stored, raw samples evicted), which says the
-/// query cannot be answered from what is stored (rather than that it
-/// failed).
+/// missing (a view window not stored, raw samples evicted, or sent before
+/// the server received any), which says the query cannot be answered from
+/// what is stored (rather than that it failed).
 pub struct Snapshot {
     raw_data: RawShards,
     views: Arc<ViewStore>,
@@ -1216,6 +1216,10 @@ pub struct Snapshot {
     /// expected any more. `None` before the first, and for a snapshot the
     /// ingest engine reads while it builds the views.
     watermark_ms: Option<i64>,
+    /// Every raw sample later than this was received, so only a range that
+    /// starts at or after it can be read whole. `None`: no sample was
+    /// received yet, so no range can.
+    raw_complete_after_ms: Option<i64>,
     /// Chunks converted by the other evaluations of the same range request.
     raw_reads: Option<Arc<RawReads>>,
     /// The series the run reads raw samples of; `None`: every series.
@@ -1234,23 +1238,25 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// A snapshot of `raw_data` and `views` with no watermark, every
-    /// series read. For tests.
+    /// series and any range read. For tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn new(raw_data: RawShards, views: Arc<ViewStore>) -> Self {
-        Self::published(raw_data, views, None)
+        Self::published(raw_data, views, None, Some(i64::MIN))
     }
 
     /// The snapshot of `raw_data` and `views`, published complete through
-    /// `watermark_ms`.
+    /// `watermark_ms` and after `raw_complete_after_ms`.
     pub(crate) fn published(
         raw_data: RawShards,
         views: Arc<ViewStore>,
         watermark_ms: Option<i64>,
+        raw_complete_after_ms: Option<i64>,
     ) -> Self {
         Self {
             raw_data,
             views,
             watermark_ms,
+            raw_complete_after_ms,
             raw_reads: None,
             partition: None,
             query_time_results: HashMap::new(),
@@ -1275,7 +1281,8 @@ impl Snapshot {
     }
 
     /// A run of the ingest engine reading the raw samples of `partition`'s
-    /// series only.
+    /// series only. It reads any range: the ingest engine itself skips the
+    /// windows that started before the first sample.
     pub fn for_partition(
         raw_data: RawShards,
         views: Arc<ViewStore>,
@@ -1283,7 +1290,7 @@ impl Snapshot {
     ) -> Self {
         Self {
             partition: partition.map(PartitionReads::new),
-            ..Self::published(raw_data, views, None)
+            ..Self::published(raw_data, views, None, Some(i64::MIN))
         }
     }
 
@@ -1298,7 +1305,12 @@ impl Snapshot {
         Self {
             raw_reads,
             query_time_results,
-            ..Self::published(self.raw_data.clone(), self.views.clone(), self.watermark_ms)
+            ..Self::published(
+                self.raw_data.clone(),
+                self.views.clone(),
+                self.watermark_ms,
+                self.raw_complete_after_ms,
+            )
         }
     }
 
@@ -1333,6 +1345,27 @@ impl Snapshot {
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(|| error.to_string());
     }
+
+    /// Fails when samples of `metric` in `(start, end]` may have been sent
+    /// before the server received any: the read would return only a part of
+    /// them. This does not depend on the samples stored: a metric with none
+    /// reads as empty once the range is covered.
+    fn check_raw_range_received(
+        &self,
+        metric: &str,
+        (start, end): (i64, i64),
+    ) -> Result<(), Error> {
+        let reason = match self.raw_complete_after_ms {
+            Some(complete_after) if start >= complete_after => return Ok(()),
+            Some(complete_after) => format!(
+                "the raw samples are complete only after {complete_after}, soon after the first sample since the start of the server"
+            ),
+            None => "no sample was received since the start of the server".to_string(),
+        };
+        Err(Error::Invalid(format!(
+            "{reason}, so the samples of {metric} in ({start}, {end}] cannot be read whole"
+        )))
+    }
 }
 
 impl DataStore for Snapshot {
@@ -1343,6 +1376,12 @@ impl DataStore for Snapshot {
         context: RunContext,
     ) -> Result<OutputStream<'_, Batch>, Error> {
         let metric = source_name(source);
+        // A read of every sample returns the kept ones, as after an
+        // eviction.
+        if let Some(range) = request.time_range_ms {
+            self.check_raw_range_received(metric, range)
+                .inspect_err(|error| self.record_missing(error))?;
+        }
         // Without pushdown the store reads by the time range only; the
         // executor applies every predicate either way.
         let unselected = RawDataRequest {
@@ -2723,7 +2762,9 @@ fn window_batch_bytes(batch: &Batch, is_shared: impl Fn(&ArrayRef) -> bool) -> u
 
 /// The newest published snapshot of the store, which every query run reads.
 pub(crate) struct PublishedStore {
-    snapshot: RwLock<(RawShards, Arc<ViewStore>)>,
+    /// The raw data, the views, and after which time the raw data is
+    /// complete (`None` before the first sample).
+    snapshot: RwLock<(RawShards, Arc<ViewStore>, Option<i64>)>,
     /// The watermark as of the raw data published, `i64::MIN` before the
     /// first: no sample at or before it is expected any more.
     watermark_ms: std::sync::atomic::AtomicI64,
@@ -2738,10 +2779,19 @@ impl PublishedStore {
         }
     }
 
-    /// Makes `raw_data`, complete through `watermark_ms`, what new runs
-    /// read.
-    pub(crate) fn publish_raw_data(&self, raw_data: RawShards, watermark_ms: Option<i64>) {
-        self.snapshot.write().unwrap_or_else(|e| e.into_inner()).0 = raw_data;
+    /// Makes `raw_data`, complete after `complete_after_ms` and through
+    /// `watermark_ms`, what new runs read.
+    pub(crate) fn publish_raw_data(
+        &self,
+        raw_data: RawShards,
+        complete_after_ms: Option<i64>,
+        watermark_ms: Option<i64>,
+    ) {
+        {
+            let mut snapshot = self.snapshot.write().unwrap_or_else(|e| e.into_inner());
+            snapshot.0 = raw_data;
+            snapshot.2 = complete_after_ms;
+        }
         if let Some(watermark_ms) = watermark_ms {
             self.watermark_ms.fetch_max(watermark_ms, Ordering::SeqCst);
         }
@@ -2764,12 +2814,12 @@ impl PublishedStore {
     /// sample at or before this watermark.
     pub(crate) fn snapshot(&self) -> Snapshot {
         let watermark_ms = self.watermark_ms();
-        let (raw_data, views) = self
+        let (raw_data, views, raw_complete_after_ms) = self
             .snapshot
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        Snapshot::published(raw_data, views, watermark_ms)
+        Snapshot::published(raw_data, views, watermark_ms, raw_complete_after_ms)
     }
 
     /// The views last published.
