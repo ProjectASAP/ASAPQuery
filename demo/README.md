@@ -56,8 +56,8 @@ Settings are environment variables:
 
 Use the same values every time you run `up`.
 
-**Disk usage:** Prometheus writes about 7 GB per hour with the default workload. It
-deletes old data at about 20 GB, and VictoriaMetrics after one day. The demo does not
+**Disk usage:** Prometheus writes about 20 GB per hour with the default workload (estimate).
+It deletes old data at about 20 GB, and VictoriaMetrics after one day. The demo does not
 restart after a reboot.
 
 ## Components
@@ -101,7 +101,7 @@ the result graph, because it refuses times between two evaluations
 
 ### Default workload
 
-Four quantile queries over 100,000 series, each sent every second. Results vary with
+Four quantile queries over 300,000 series, each sent every second. Results vary with
 your hardware and your workload.
 
 - **AsapDB's plan:** one DDSketch per region, a compact summary from which AsapDB computes
