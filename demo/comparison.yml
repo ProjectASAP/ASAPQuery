@@ -2,7 +2,7 @@
 # workload's queries to both systems and measures them, and Grafana shows it.
 services:
   comparison:
-    build: https://github.com/ProjectASAP/ASAPBench.git#67583157353a8a8af0e361907fab5ad284462e80:tools/live-comparison
+    build: https://github.com/ProjectASAP/ASAPBench.git#ccba318749923a42a630e6d1eb55c68d744a91bf:tools/live-comparison
     restart: unless-stopped
     environment:
       ASAPDB_URL: http://asapdb:8088

@@ -37,8 +37,8 @@ sample data ──> compared <─┘
 - **The comparison** (`comparison.yml`) sends the queries, measures both
   systems, and adds the dashboard `comparison.json`. The program is
   [live-comparison](https://github.com/ProjectASAP/ASAPBench/tree/main/tools/live-comparison)
-  in ASAPBench. It reads each container's CPU and memory from Docker, so it
-  gets the Docker socket. Do not run the demo where that is a problem.
+  in ASAPBench. It reads each container's CPU, memory and volume sizes from
+  Docker, the same way for both systems, so it gets the Docker socket. Do not run the demo where that is a problem.
 
 ## Reading the dashboard
 
@@ -52,6 +52,9 @@ sample data ──> compared <─┘
   computes a window, so the comparison asks both systems for a time 20 s ago. It
   asks at multiples of the query's interval, the only times that the plan answers
   ([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
+- **Only answers from AsapDB's plan count** as AsapDB's, in latency and in
+  error. In drop-in mode, the database answers what the plan cannot; the
+  dashboard counts those as not answered by AsapDB.
 - **The error** is measured against the compared system, which is a reference
   and not always the truth. VictoriaMetrics computes `rate()` and
   `increase()` differently from Prometheus, so they differ even when AsapDB is

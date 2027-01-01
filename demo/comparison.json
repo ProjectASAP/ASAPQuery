@@ -46,7 +46,7 @@
     {
       "type": "timeseries",
       "title": "CPU",
-      "description": "CPU cores in use by each system's containers. In drop-in mode, AsapDB includes the database behind it.",
+      "description": "CPU cores in use by each system's containers, measured by Docker. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -130,7 +130,7 @@
     {
       "type": "timeseries",
       "title": "Memory",
-      "description": "Memory of each system's containers, without the file cache that the kernel can drop.",
+      "description": "Memory of each system's containers, measured by Docker, without the file cache that the kernel can drop. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -214,7 +214,7 @@
     {
       "type": "timeseries",
       "title": "Disk",
-      "description": "The data files, as each system reports them.",
+      "description": "Size of each system's data volumes, measured by Docker in the same way for both. In drop-in mode, AsapDB includes the database behind it.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -452,7 +452,7 @@
         "x": 0,
         "y": 9,
         "w": 24,
-        "h": 5
+        "h": 6
       }
     },
     {
@@ -463,7 +463,7 @@
       "id": 6,
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 15,
         "w": 24,
         "h": 1
       }
@@ -471,7 +471,7 @@
     {
       "type": "timeseries",
       "title": "Query latency, p50",
-      "description": "Over the requests both systems answered in the last 5 minutes. One client sends each query to both systems at the same moment and measures both.",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan. One client sends each query to both systems at the same moment and measures both.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -547,7 +547,7 @@
       "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 16,
         "w": 8,
         "h": 8
       }
@@ -555,7 +555,7 @@
     {
       "type": "timeseries",
       "title": "Query latency, p99",
-      "description": "Over the requests both systems answered in the last 5 minutes.",
+      "description": "Over the requests that both systems answered in the last 5 minutes, AsapDB from its plan.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -631,15 +631,15 @@
       "id": 8,
       "gridPos": {
         "x": 8,
-        "y": 15,
+        "y": 16,
         "w": 8,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "Queries not answered",
-      "description": "Refused (HTTP 4xx), failed or empty answers per minute. AsapDB refuses a query until it has the data of the query's whole window.",
+      "title": "Queries not answered by the system",
+      "description": "Refused (HTTP 4xx), failed or empty answers per minute, and for AsapDB also those that it forwarded to the database behind it. AsapDB does not answer a query until it has the data of the query's whole window.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -713,7 +713,7 @@
       "id": 9,
       "gridPos": {
         "x": 16,
-        "y": 15,
+        "y": 16,
         "w": 8,
         "h": 8
       }
@@ -721,7 +721,7 @@
     {
       "type": "table",
       "title": "By query",
-      "description": "Latencies over the last 5 minutes. 'By the plan' is the share of AsapDB's answers from its plan; refused queries and, in drop-in mode, answers of the database are the rest. The error is of the latest answer.",
+      "description": "Latencies over the last 5 minutes. 'By the plan' is the share of the requests that AsapDB answered from its plan; the rest it refused or, in drop-in mode, forwarded to the database. The error is of the latest answer.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"
@@ -783,7 +783,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum by (query) (increase(comparison_answered_by_total{by=\"plan\"}[5m])) / sum by (query) (increase(comparison_requests_total{system=\"AsapDB\"}[5m]))",
+          "expr": "sum by (query) (increase(comparison_requests_total{system=\"AsapDB\", outcome=\"answered\"}[5m])) / sum by (query) (increase(comparison_requests_total{system=\"AsapDB\"}[5m]))",
           "format": "table",
           "instant": true
         },
@@ -947,7 +947,7 @@
       "id": 10,
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 24,
         "w": 24,
         "h": 6
       }
@@ -960,7 +960,7 @@
       "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 30,
         "w": 24,
         "h": 1
       }
@@ -1013,7 +1013,7 @@
       "id": 12,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 31,
         "w": 12,
         "h": 8
       }
@@ -1066,7 +1066,7 @@
       "id": 13,
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 31,
         "w": 12,
         "h": 8
       }
@@ -1079,7 +1079,7 @@
       "id": 14,
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 39,
         "w": 24,
         "h": 1
       }
@@ -1182,7 +1182,7 @@
       "id": 15,
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 40,
         "w": 24,
         "h": 9
       }
