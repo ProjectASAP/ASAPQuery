@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AsapDB nightly benchmark</title>
+<style>
+:root { color-scheme: light dark; --surface: #ffffff; --page: #f9f9f9; --ink: #191919; --ink-2: #666666; --grid: #e7e7e7;
+  --axis: #c2c2c2; --series-1: #257de0; --series-2: #f47230; }
+@media (prefers-color-scheme: dark) { :root { --surface: #191919; --page: #0b0b0b; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --series-1: #338ced; --series-2: #e76624; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1160px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 26px; margin: 0 0 4px; }
+h2 { font-size: 18px; margin: 36px 0 0; }
+h3 { font-size: 15px; margin: 20px 0 0; }
+p { margin: 0; color: var(--ink-2); max-width: 75ch; }
+a { color: inherit; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin: 24px 0 0; }
+.filters label { display: flex; gap: 8px; align-items: center; }
+select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 4px 8px; }
+.legend { display: flex; gap: 16px; color: var(--ink-2); }
+.key { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: 6px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin-top: 12px; }
+figure { margin: 0; background: var(--surface); border-radius: 8px; padding: 12px 14px 8px; position: relative; }
+figcaption { font-weight: 600; font-size: 14px; }
+figcaption span { font-weight: 400; color: var(--ink-2); }
+svg { display: block; width: 100%; height: auto; outline-offset: 2px; }
+svg text { fill: var(--ink-2); font-size: 11px; }
+.tip { position: absolute; top: 34px; pointer-events: none; background: var(--surface); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 6px 10px; font-size: 12px; white-space: nowrap; z-index: 1; }
+.tip strong { margin-right: 6px; }
+.tip div:last-child { color: var(--ink-2); }
+details { margin-top: 36px; }
+.scroll { overflow-x: auto; margin-top: 12px; }
+table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:nth-child(-n+4), td:nth-child(-n+4) { text-align: left; }
+</style>
+</head>
+<body>
+<main>
+<h1>AsapDB nightly benchmark</h1>
+<p id="about">Every night, main runs against a fixed version of VictoriaMetrics on generated data. Each point is the median of the night's trials. The accuracy of an answer is measured against the exact one. A line breaks where the benchmark itself changed.</p>
+<div class="filters">
+  <label>Machine <select id="machine"></select></label>
+  <label>Nights <select id="nights"><option value="30">last 30</option><option value="90">last 90</option><option value="0">all</option></select></label>
+  <label><input type="checkbox" id="both"> Show VictoriaMetrics</label>
+  <span class="legend" id="legend" hidden></span>
+</div>
+<div id="use-cases"></div>
+<details><summary>All numbers</summary><div class="scroll"><table id="table"></table></div></details>
+</main>
+<script>
+"use strict";
+const METRICS = [
+  ["insert samples per second", "Write throughput", "samples/s, higher is better"],
+  ["cpu seconds", "CPU time", "seconds, lower is better"],
+  ["peak resident bytes", "Peak memory", "bytes, lower is better"],
+  ["disk bytes", "Disk", "bytes, lower is better"],
+  ["median query ms", "Median query", "ms, lower is better"],
+  ["p99 query ms", "99th percentile query", "ms, lower is better"]];
+const USE_CASES = {
+  ddos_syn_flood: ["SYN flood detection", "distinct counts"],
+  k8s_autoscaling: ["Autoscaling", "quantiles over up to an hour"],
+  video_experience: ["Video experience", "distinct counts, quantiles and sums"],
+  canary_release: ["Canary release", "quantiles"],
+  top_clients: ["Top clients", "top 10"]};
+const EXACT = 1e-9; // two exact answers differ by rounding only
+const SYSTEMS = [["candidate", "AsapDB", "var(--series-1)"], ["reference", "VictoriaMetrics", "var(--series-2)"]];
+const WIDTH = 340, HEIGHT = 170, LEFT = 44, RIGHT = 12, TOP = 14, BOTTOM = 24;
+const $ = id => document.getElementById(id);
+
+function html(name, attributes = {}, ...children) {
+  const node = document.createElement(name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  node.append(...children);
+  return node;
+}
+
+function svg(name, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function number(value) {
+  for (const [size, unit] of [[1e9, "G"], [1e6, "M"], [1e3, "K"]])
+    if (value >= size) return +(value / size).toPrecision(3) + unit;
+  return String(+value.toPrecision(3));
+}
+
+function ticks(top) {
+  const rough = top / 3, power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map(m => m * power).find(s => s >= rough);
+  return [0, 1, 2, 3].map(i => i * step);
+}
+
+const setup = (night, useCase) => [night.asapbench_commit, night.trials, night.use_cases[useCase]?.arm].join();
+
+const errorOf = (night, useCase, query) => night.use_cases[useCase]?.answers?.[query]?.error;
+
+function percent(error) {
+  return !Number.isFinite(error) ? "" : error <= EXACT ? "exact" : +(100 * error).toPrecision(3) + "%";
+}
+
+function measured([metric, title, unit]) {
+  return {title, unit, show: number, value: (night, useCase, role) => night.use_cases[useCase]?.[role]?.[metric]};
+}
+
+function accuracy(nights, useCase) {
+  const measures = {};
+  for (const night of nights)
+    for (const [query, answer] of Object.entries(night.use_cases[useCase]?.answers ?? {})) measures[query] = answer.measure;
+  const off = Object.keys(measures).filter(query => nights.some(night => errorOf(night, useCase, query) > EXACT)).sort();
+  return {
+    exact: Object.keys(measures).filter(query => !off.includes(query)).sort(),
+    charts: off.map(query => ({title: query, unit: `mean ${measures[query]}, lower is better`, show: percent,
+      value: (night, name) => errorOf(night, name, query)}))};
+}
+
+function chart(nights, useCase, {title, unit, show: text, value: read}, systems) {
+  const value = (night, role) => read(night, useCase, role);
+  const values = nights.flatMap(night => systems.map(([role]) => value(night, role))).filter(Number.isFinite);
+  const figure = html("figure", {}, html("figcaption", {}, title + " ", html("span", {}, unit)));
+  if (!values.length) { figure.append(html("p", {}, "Not measured")); return figure; }
+  const marks = ticks(Math.max(...values) || 1), top = marks.at(-1);
+  const x = i => nights.length === 1 ? (LEFT + WIDTH - RIGHT) / 2 : LEFT + 6 + i * (WIDTH - LEFT - RIGHT - 12) / (nights.length - 1);
+  const y = v => HEIGHT - BOTTOM - v / top * (HEIGHT - TOP - BOTTOM);
+  const plot = svg("svg", {viewBox: `0 0 ${WIDTH} ${HEIGHT}`, tabindex: 0, role: "img", "aria-label":
+    `${title} of ${systems.map(s => s[1]).join(" and ")}, ${nights.length} nights; arrow keys move between nights`});
+  for (const mark of marks) {
+    plot.append(svg("line", {x1: LEFT, x2: WIDTH - RIGHT, y1: y(mark), y2: y(mark), stroke: mark ? "var(--grid)" : "var(--axis)"}));
+    plot.append(svg("text", {x: LEFT - 6, y: y(mark) + 4, "text-anchor": "end"}, mark ? text(mark) : "0"));
+  }
+  plot.append(svg("text", {x: LEFT, y: HEIGHT - 6}, nights[0].date));
+  if (nights.length > 1) plot.append(svg("text", {x: WIDTH - RIGHT, y: HEIGHT - 6, "text-anchor": "end"}, nights.at(-1).date));
+  const cross = svg("line", {y1: TOP, y2: HEIGHT - BOTTOM, stroke: "var(--axis)", visibility: "hidden"});
+  plot.append(cross);
+  for (const [role, , color] of systems) {
+    let path = "", last = null, before = null;
+    nights.forEach((night, i) => {
+      const v = value(night, role);
+      if (!Number.isFinite(v)) { before = null; return; }
+      path += `${before === setup(night, useCase) ? "L" : "M"}${x(i)} ${y(v)}`;
+      before = setup(night, useCase); last = [x(i), y(v)];
+      if (nights.length <= 30) plot.append(svg("circle", {cx: x(i), cy: y(v), r: 2, fill: color}));
+    });
+    plot.append(svg("path", {d: path, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round"}));
+    if (last) plot.append(svg("circle", {cx: last[0], cy: last[1], r: 4, fill: color, stroke: "var(--surface)", "stroke-width": 2}));
+  }
+  const tip = html("div", {class: "tip", hidden: ""});
+  let at = nights.length - 1;
+  const show = i => {
+    at = Math.max(0, Math.min(nights.length - 1, i));
+    const night = nights[at];
+    tip.replaceChildren(...systems.map(([role, name, color]) => {
+      const v = value(night, role);
+      return html("div", {}, html("span", {class: "key", style: `background:${color}`}),
+        html("strong", {}, Number.isFinite(v) ? text(v) : "not measured"), name);
+    }), html("div", {}, `${night.date}, ${night.commit.slice(0, 8)}`));
+    tip.hidden = false;
+    const share = x(at) / WIDTH;
+    tip.style.left = share < .5 ? `calc(${share * 100}% + 16px)` : "";
+    tip.style.right = share < .5 ? "" : `calc(${100 - share * 100}% + 16px)`;
+    cross.setAttribute("x1", x(at)); cross.setAttribute("x2", x(at)); cross.setAttribute("visibility", "visible");
+  };
+  const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+  plot.addEventListener("pointermove", event => {
+    const box = plot.getBoundingClientRect(), px = (event.clientX - box.left) / box.width * WIDTH;
+    show(nights.length === 1 ? 0 : Math.round((px - x(0)) / (x(1) - x(0))));
+  });
+  plot.addEventListener("pointerleave", hide);
+  plot.addEventListener("focus", () => show(at));
+  plot.addEventListener("blur", hide);
+  plot.addEventListener("keydown", event => {
+    const move = {ArrowLeft: -1, ArrowRight: 1}[event.key];
+    if (move) { event.preventDefault(); show(at + move); }
+  });
+  figure.append(plot, tip);
+  return figure;
+}
+
+function draw(history) {
+  const count = Number($("nights").value), systems = $("both").checked ? SYSTEMS : SYSTEMS.slice(0, 1);
+  const nights = history.filter(night => night.machine === $("machine").value).slice(-count);
+  $("legend").hidden = systems.length < 2;
+  const names = [...new Set(nights.flatMap(night => Object.keys(night.use_cases)))].sort();
+  $("use-cases").replaceChildren(...names.map(name => {
+    const [title, what] = USE_CASES[name] ?? [name, ""];
+    const {charts, exact} = accuracy(nights, name);
+    const section = html("section", {}, html("h2", {}, title), html("p", {}, what),
+      html("div", {class: "charts"}, ...METRICS.map(metric => chart(nights, name, measured(metric), systems))));
+    if (charts.length || exact.length) section.append(html("h3", {}, "Accuracy of AsapDB's answers"));
+    if (exact.length) section.append(html("p", {}, `Exact every night: ${exact.join(", ")}`));
+    if (charts.length) section.append(html("div", {class: "charts"}, ...charts.map(c => chart(nights, name, c, SYSTEMS.slice(0, 1)))));
+    return section;
+  }));
+  const row = (tag, cells) => html("tr", {}, ...cells.map(cell => html(tag, {}, cell)));
+  $("table").replaceChildren(row("th", ["Night", "AsapDB", "Use case", "System", ...METRICS.map(m => m[1]), "Answer errors"]),
+    ...[...nights].reverse().flatMap(night => Object.entries(night.use_cases).flatMap(([name, result]) =>
+      systems.map(([role, system]) => row("td", [
+        night.run_url.startsWith("https://github.com/") ? html("a", {href: night.run_url}, night.date) : night.date,
+        night.commit.slice(0, 8), USE_CASES[name]?.[0] ?? name, system,
+        ...METRICS.map(([metric]) => Number.isFinite(result[role]?.[metric]) ? number(result[role][metric]) : ""),
+        role === "candidate" ? Object.entries(result.answers ?? {}).map(([query, answer]) => `${query} ${percent(answer.error)}`).join(", ") : ""])))));
+}
+
+fetch("history.json").then(response => {
+  if (!response.ok) throw new Error(`history.json: ${response.status}`);
+  return response.json();
+}).then(history => {
+  const machines = [...new Set(history.map(night => night.machine))].sort();
+  $("machine").append(...machines.map(name => html("option", {value: name}, name)));
+  $("machine").value = history.at(-1)?.machine;
+  $("legend").append(...SYSTEMS.map(([, name, color]) => html("span", {}, html("span", {class: "key", style: `background:${color}`}), name)));
+  for (const id of ["machine", "nights", "both"]) $(id).addEventListener("change", () => draw(history));
+  draw(history);
+}).catch(error => { $("about").textContent = `The results could not be loaded: ${error.message}`; });
+</script>
+</body>
+</html>
