@@ -1,7 +1,8 @@
 # Quickstart: compare AsapDB with Prometheus
 
-AsapDB is designed for recurring queries, such as those behind dashboards. You define
-these queries in advance, and AsapDB answers them with lower latency and CPU usage.
+AsapDB is designed to share computation across queries, and answers queries with low
+latency and resource usage. You define the queries in advance, such as those behind a
+dashboard.
 
 This quickstart runs AsapDB and Prometheus side by side. Both receive the same live data
 and the same queries, and a Grafana dashboard compares their results, resource usage,
