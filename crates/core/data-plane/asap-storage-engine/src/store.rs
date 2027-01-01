@@ -2765,11 +2765,18 @@ fn window_batch_bytes(batch: &Batch, is_shared: impl Fn(&ArrayRef) -> bool) -> u
     batch.stored_bytes().saturating_sub(shared)
 }
 
+/// What [`PublishedStore`] holds now.
+#[derive(Default, Clone)]
+struct Published {
+    raw_data: RawShards,
+    /// See [`Snapshot::raw_complete_after_ms`].
+    raw_complete_after_ms: Option<i64>,
+    views: Arc<ViewStore>,
+}
+
 /// The newest published snapshot of the store, which every query run reads.
 pub(crate) struct PublishedStore {
-    /// The raw data, the views, and after which time the raw data is
-    /// complete (`None` before the first sample).
-    snapshot: RwLock<(RawShards, Arc<ViewStore>, Option<i64>)>,
+    published: RwLock<Published>,
     /// The watermark as of the raw data published, `i64::MIN` before the
     /// first: no sample at or before it is expected any more.
     watermark_ms: std::sync::atomic::AtomicI64,
@@ -2779,7 +2786,7 @@ impl PublishedStore {
     /// Nothing published yet: no raw data, no views.
     pub(crate) fn new() -> Self {
         Self {
-            snapshot: RwLock::default(),
+            published: RwLock::default(),
             watermark_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
         }
     }
@@ -2793,9 +2800,9 @@ impl PublishedStore {
         watermark_ms: Option<i64>,
     ) {
         {
-            let mut snapshot = self.snapshot.write().unwrap_or_else(|e| e.into_inner());
-            snapshot.0 = raw_data;
-            snapshot.2 = complete_after_ms;
+            let mut published = self.published.write().unwrap_or_else(|e| e.into_inner());
+            published.raw_data = raw_data;
+            published.raw_complete_after_ms = complete_after_ms;
         }
         if let Some(watermark_ms) = watermark_ms {
             self.watermark_ms.fetch_max(watermark_ms, Ordering::SeqCst);
@@ -2810,7 +2817,8 @@ impl PublishedStore {
 
     /// Makes `views` what new runs read.
     pub(crate) fn publish_views(&self, views: Arc<ViewStore>) {
-        self.snapshot.write().unwrap_or_else(|e| e.into_inner()).1 = views;
+        let mut published = self.published.write().unwrap_or_else(|e| e.into_inner());
+        published.views = views;
     }
 
     /// What runs starting now read: the newest published raw data and
@@ -2819,8 +2827,12 @@ impl PublishedStore {
     /// sample at or before this watermark.
     pub(crate) fn snapshot(&self) -> Snapshot {
         let watermark_ms = self.watermark_ms();
-        let (raw_data, views, raw_complete_after_ms) = self
-            .snapshot
+        let Published {
+            raw_data,
+            raw_complete_after_ms,
+            views,
+        } = self
+            .published
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
@@ -2829,11 +2841,8 @@ impl PublishedStore {
 
     /// The views last published.
     pub(crate) fn views(&self) -> Arc<ViewStore> {
-        self.snapshot
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .1
-            .clone()
+        let published = self.published.read().unwrap_or_else(|e| e.into_inner());
+        published.views.clone()
     }
 }
 

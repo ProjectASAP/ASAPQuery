@@ -76,7 +76,7 @@ pub asap_storage_engine::RawSample::timestamp_ms: i64
 pub asap_storage_engine::RawSample::value: f64
 pub struct asap_storage_engine::RawWriter
 impl asap_storage_engine::RawWriter
-pub fn asap_storage_engine::RawWriter::publish(&self, asap_storage_engine::RawShards, core::option::Option<i64>)
+pub fn asap_storage_engine::RawWriter::publish(&self, asap_storage_engine::RawShards, core::option::Option<i64>, core::option::Option<i64>)
 pub struct asap_storage_engine::Series
 pub asap_storage_engine::Series::id: u32
 pub asap_storage_engine::Series::identity: alloc::rcs::arc::Arc<str>
