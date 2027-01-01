@@ -1036,7 +1036,7 @@
             "uid": "monitoring"
           },
           "legendFormat": "AsapDB",
-          "expr": "clamp(1 - sum(deriv(asap_samples_total{outcome=~\"accepted|unrouted\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum(asap_samples_total{outcome=~\"accepted|unrouted\"} offset 3m) > 0)"
+          "expr": "clamp(1 - sum(deriv(asap_samples_total{outcome=~\"accepted|unrouted\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum(asap_samples_total{outcome=~\"accepted|unrouted\"} offset 3m) > 0) and on() (sum(resets(asap_samples_total{outcome=~\"accepted|unrouted\"}[3m])) == 0)"
         },
         {
           "refId": "B",
@@ -1045,7 +1045,7 @@
             "uid": "monitoring"
           },
           "legendFormat": "$compared",
-          "expr": "clamp(1 - sum(deriv({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"} offset 3m) > 0)"
+          "expr": "clamp(1 - sum(deriv({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"} offset 3m) > 0) and on() (sum(resets({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[3m])) == 0)"
         }
       ],
       "fieldConfig": {

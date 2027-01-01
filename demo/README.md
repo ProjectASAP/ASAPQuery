@@ -76,8 +76,7 @@ The workload is four quantile queries over 100,000 series, each asked every 1 s.
   series.
 - **A query is not sent again while the last one is still running.** When a system needs
   longer than 1 s for a query, results are missing or late: see "Queries not finished
-  within the refresh interval". With a query every 10 s instead of every second,
-  Prometheus finished all of them in time in our measurement, in about 3 s each.
+  within the refresh interval".
 - **Stop the demo when you are done.** Prometheus writes about 6 GB of samples
   per hour to disk at this size (preliminary value). It deletes old data at about 20 GB,
   and VictoriaMetrics after a day. The demo does not start again by itself after
@@ -92,7 +91,7 @@ The workload is four quantile queries over 100,000 series, each asked every 1 s.
 | Disk | The size of each system's data folder. AsapDB keeps the raw samples that the queries need in memory. Prometheus and VictoriaMetrics keep all raw data, so they can also answer other queries and past times. |
 | Latency | The time until the whole result has arrived, for all queries of the last 5 minutes. With few queries, p99 is nearly the slowest one. |
 | Queries not finished within the refresh interval | The refresh interval is the interval of the query in the workload file. In drop-in mode, a result that came from the database behind AsapDB, and not from AsapDB's plan, counts as finished, but not in latency and accuracy. |
-| Samples not ingested | The samples that arrived in the last 2 minutes, compared with those that the workload file promises. It starts after 3 minutes, and reads too high for 2 minutes after a restart of the system. It stays empty when the workload has a histogram, or a metric without a number of series. |
+| Samples not ingested | The samples that arrived in the last 2 minutes, compared with those that the workload file promises. It starts 3 minutes after the system has started or restarted. It stays empty when the workload has a histogram, or a metric without a number of series. |
 | Accuracy | Compares the results of both systems for the same time. A series that AsapDB did not return counts as 0 %. The other system is the reference, and not always the truth: VictoriaMetrics computes `rate()` and `increase()` in a different way from Prometheus and AsapDB, which makes up to 1 % on the sample data. |
 
 To see failed queries alone, and those that the database behind AsapDB answered
