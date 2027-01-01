@@ -1,5 +1,0 @@
-# For drop-in.yml: the sample data goes to AsapDB, which writes it to VictoriaMetrics.
-services:
-  sample-data:
-    depends_on:
-      database: {condition: service_healthy}

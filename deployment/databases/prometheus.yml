@@ -8,6 +8,8 @@ services:
   database:
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     restart: unless-stopped
+    # Stopped first, so that it can still send AsapDB its last samples.
+    depends_on: [asapdb]
     # Keeps 15 days of data; change it with --storage.tsdb.retention.time.
     command:
       - --config.file=/etc/prometheus/prometheus.yml
