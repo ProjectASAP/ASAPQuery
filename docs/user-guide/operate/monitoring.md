@@ -51,6 +51,9 @@ lists them all.
 
 ## Example Grafana dashboard
 
+The [Docker Compose files](configuration.md#docker) start Grafana with a dashboard of
+AsapDB's CPU, memory, disk, samples and query latency. It works for any workload.
+
 `deployment/monitoring/` holds a Prometheus configuration and Grafana
 provisioning, including a dashboard over these metrics
 (`deployment/monitoring/grafana/make_dashboard.py` generates it).

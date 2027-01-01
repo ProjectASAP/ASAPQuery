@@ -196,7 +196,7 @@ Two Docker Compose files run AsapDB with Grafana, one for each of the
 
 | File | What it starts |
 |---|---|
-| `deployment/standalone.yml` | AsapDB, Grafana and sample data |
+| `deployment/standalone.yml` | AsapDB, Grafana (port 3000), sample data, and a small Prometheus that records only the metrics of AsapDB itself |
 | `deployment/drop-in.yml` | The same, and Prometheus or VictoriaMetrics behind AsapDB |
 
 As they are, they show an example. For your own deployment, set these environment
@@ -204,7 +204,7 @@ variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WORKLOAD` | `docs/examples/user-guide/quickstart-workload.json` | The absolute path of the workload file. The ready-made Grafana dashboard shows the queries of the default one only |
+| `WORKLOAD` | `docs/examples/user-guide/quickstart-workload.json` | The absolute path of the workload file. Every user must be able to read it. Grafana's query results dashboard shows the queries of the default workload only; the resources dashboard works for any |
 | `SAMPLE_DATA` | `1` | `0` sends no sample data, so that you can send your own |
 | `DATABASE` | `prometheus` | `drop-in.yml` only: `prometheus` or `victoriametrics`. Set it for `docker compose down` too |
 | `EXISTING_DATABASE` | none | `standalone.yml` only: the `existing_database` setting on one line, for a database that you already run |
