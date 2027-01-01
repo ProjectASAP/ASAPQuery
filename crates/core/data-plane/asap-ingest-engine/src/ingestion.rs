@@ -51,6 +51,7 @@
 //! are those a serial engine would read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
@@ -1373,15 +1374,15 @@ pub(crate) struct Routed {
 }
 
 impl Routing {
-    /// The newest sample time taken at `now_ms`; a later one is dropped.
-    fn newest_taken_ms(&self, now_ms: i64) -> i64 {
-        now_ms.saturating_add(self.max_future_ms).min(MAX_TIME_MS)
+    /// The sample times taken at `now_ms`; a sample outside is dropped.
+    fn taken_times_ms(&self, now_ms: i64) -> RangeInclusive<i64> {
+        -MAX_TIME_MS..=now_ms.saturating_add(self.max_future_ms).min(MAX_TIME_MS)
     }
 
     /// The time of the first of `samples` that [`Self::route`] does not drop
     /// for its time.
     pub(crate) fn first_taken_ms(&self, samples: &[RawSample], now_ms: i64) -> Option<i64> {
-        let taken = -MAX_TIME_MS..=self.newest_taken_ms(now_ms);
+        let taken = self.taken_times_ms(now_ms);
         samples
             .iter()
             .map(|sample| sample.timestamp_ms)
@@ -1395,7 +1396,7 @@ impl Routing {
     /// before its metric's `late_through` is not stored as raw data, and
     /// is dropped when no window takes it either.
     pub(crate) fn route(&self, samples: Vec<RawSample>, now_ms: i64) -> Routed {
-        let newest_taken_ms = self.newest_taken_ms(now_ms);
+        let taken = self.taken_times_ms(now_ms);
         let mut routed = Routed {
             accepted: Vec::with_capacity(samples.len()),
             ..Routed::default()
@@ -1440,11 +1441,11 @@ impl Routing {
             }
             // Beyond the times the data plane evaluates, window arithmetic
             // could overflow.
-            if sample.timestamp_ms > newest_taken_ms {
+            if sample.timestamp_ms > *taken.end() {
                 routed.stats.samples_dropped_future += 1;
                 continue;
             }
-            if sample.timestamp_ms < -MAX_TIME_MS {
+            if sample.timestamp_ms < *taken.start() {
                 routed.stats.samples_dropped_late += 1;
                 continue;
             }
