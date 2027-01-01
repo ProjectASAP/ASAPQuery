@@ -86,4 +86,6 @@ eval harness's Python unit tests, the docs check
 (`python3 scripts/ci/check_tool_callers.py`) and the library guide's example
 (`cargo run -p asap-examples --example plan_a_workload`). Which test
 catches what is in [Testing](testing.md). The Public API workflow checks the
-`public-api.txt` snapshots on every non-draft pull request.
+`public-api.txt` snapshots on every non-draft pull request. The Docker images
+workflow builds the images when a pull request changes how they are built
+([Releases](releases.md#docker-images)).

@@ -1,8 +1,8 @@
 # AsapDB in front of a database: everything of standalone.yml, and one database.
 #
 #   export WORKLOAD=/path/to/workload.json
-#   docker compose -f deployment/drop-in.yml up -d --build                            # Prometheus
-#   DATABASE=victoriametrics docker compose -f deployment/drop-in.yml up -d --build   # VictoriaMetrics
+#   docker compose -f deployment/drop-in.yml up -d                            # Prometheus
+#   DATABASE=victoriametrics docker compose -f deployment/drop-in.yml up -d   # VictoriaMetrics
 #   docker compose -p asapdb down     # with -v, also deletes the data
 #
 # Send your samples to Prometheus, which sends AsapDB a copy

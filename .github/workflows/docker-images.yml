@@ -1,0 +1,123 @@
+name: Docker images
+
+# Builds the images of AsapDB and of the demo's two tools, and publishes them at
+# ghcr.io/projectasap. docs/developer-guide/releases.md lists the tags.
+#
+# The demo's Compose files say how to build each image, so the ASAPBench commits of
+# the demo's tools stand only in demo/comparison.yml.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    # What the images are built from. GitHub ignores this list for tags.
+    paths:
+      - "bins/**"
+      - "crates/**"
+      - ".cargo/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deployment/Dockerfile*"
+      - "deployment/standalone.yml"
+      - "demo/comparison.yml"
+      - ".github/workflows/docker-images.yml"
+  # A pull request that changes how the images are built: builds them for both
+  # architectures, and publishes nothing.
+  pull_request:
+    paths:
+      - "deployment/Dockerfile*"
+      - "deployment/standalone.yml"
+      - "demo/comparison.yml"
+      - ".github/workflows/docker-images.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# On main, a running build finishes and only the newest waiting commit follows. A
+# build takes longer than the time between two merges on a busy day, so canceling the
+# running one could leave `main` without a new image for hours.
+concurrency:
+  group: docker-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGES: asapdb asapdb-demo-sample-data asapdb-demo-comparison
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    # Not for pull requests from forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      ASAPDB_TAG: ${{ github.sha }}-${{ matrix.arch }}
+      ASAPDB_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the images
+        run: docker compose -f demo/standalone.yml build
+
+      - name: Run each image
+        run: |
+          docker run --rm "ghcr.io/projectasap/asapdb:$ASAPDB_TAG" --version
+          docker run --rm "ghcr.io/projectasap/asapdb:$ASAPDB_TAG" --help
+          docker run --rm "ghcr.io/projectasap/asapdb-demo-sample-data:$ASAPDB_TAG" --help
+          docker run --rm --entrypoint python3 "ghcr.io/projectasap/asapdb-demo-comparison:$ASAPDB_TAG" \
+            -m py_compile /comparison.py
+
+      - name: Save the images
+        run: |
+          names=()
+          for image in $IMAGES; do names+=("ghcr.io/projectasap/$image:$ASAPDB_TAG"); done
+          docker save "${names[@]}" | gzip > "images-${{ matrix.arch }}.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: images-${{ matrix.arch }}
+          path: images-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  # A job of its own, so that no code of a dependency runs in the job that may write
+  # packages.
+  publish:
+    name: Publish
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Push the images
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker load --input images-amd64.tar.gz
+          docker load --input images-arm64.tar.gz
+
+          tags=("$GITHUB_SHA" "$GITHUB_REF_NAME")
+          # Not for a pre-release such as v1.0.0-rc.1.
+          if [[ $GITHUB_REF_NAME == v* && $GITHUB_REF_NAME != *-* ]]; then tags+=(latest); fi
+
+          for image in $IMAGES; do
+            name=ghcr.io/projectasap/$image
+            docker push "$name:$GITHUB_SHA-amd64"
+            docker push "$name:$GITHUB_SHA-arm64"
+            # One tag for both architectures.
+            docker buildx imagetools create "${tags[@]/#/--tag=$name:}" \
+              "$name:$GITHUB_SHA-amd64" "$name:$GITHUB_SHA-arm64"
+          done

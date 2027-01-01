@@ -6,9 +6,13 @@ A page in Grafana shows both systems' query results, resource usage, query laten
 query accuracy. For your own data, use [`deployment/`](../deployment/).
 
 ```sh
-docker compose -f demo/standalone.yml up -d --build   # AsapDB alone, compared with Prometheus
-docker compose -f demo/drop-in.yml up -d --build      # AsapDB in front of a database, compared with Prometheus
+docker compose -f demo/standalone.yml up -d   # AsapDB alone, compared with Prometheus
+docker compose -f demo/drop-in.yml up -d      # AsapDB in front of a database, compared with Prometheus
 ```
+
+The command downloads the newest images of AsapDB's `main` branch. To build them from your
+checkout instead, for example after you changed the code, add `--build` every time you run
+`up`.
 
 When the command returns, both systems have their first data. Then open <http://localhost:3000>.
 To stop the demo and delete the data, run `docker compose
@@ -22,7 +26,7 @@ and the container name `asapdb`.
 | `BACKFILL_SECONDS` | `10` | How many seconds of past samples both systems get before the comparison starts. With your own workload, set more than the longest window of its queries, e.g. 660 for `[10m]` |
 | `CPUS`, `MEMORY` | no limit | The same limit for AsapDB, for the compared system and for the database behind AsapDB, e.g. `CPUS=2 MEMORY=4g` |
 
-`DATABASE` (for `drop-in.yml`), `LISTEN_ADDRESS` and `GRAFANA_PASSWORD` of
+`DATABASE` (for `drop-in.yml`), `LISTEN_ADDRESS`, `ASAPDB_TAG` and `GRAFANA_PASSWORD` of
 [`deployment/`](../deployment/) work too. Two things to know:
 
 - Set the same values every time you run `up`.

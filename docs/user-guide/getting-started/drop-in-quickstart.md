@@ -68,7 +68,7 @@ instead of VictoriaMetrics.
 
 ```sh
 WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" ASAPDB_CONFIG="$PWD/asapdb.yaml" \
-  docker compose -f deployment/standalone.yml up --build
+  docker compose -f deployment/standalone.yml up
 ```
 
 The container must be able to reach the URL. For a database on the Docker host,
