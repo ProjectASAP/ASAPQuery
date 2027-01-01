@@ -15,9 +15,11 @@
 #                     After you edit it: docker restart asapdb
 #   ASAPDB_CONFIG     absolute path of your own copy of asapdb.yaml, AsapDB's settings.
 #                     After you edit it: docker restart asapdb
-#   LISTEN_ADDRESS    default 127.0.0.1: only programs on this host can connect. Senders in
-#                     containers or on other machines need 0.0.0.0. AsapDB asks for no
-#                     password: use it only on a network you trust
+#   LISTEN_ADDRESS    default 127.0.0.1: only programs on this host can connect. A sender in a
+#                     container on this host does not need more: let it join the network
+#                     asapdb_default and send to http://asapdb:8088/api/v1/write. Senders on
+#                     other machines need 0.0.0.0. AsapDB asks for no password: use that
+#                     only on a network you trust
 #   GRAFANA_PASSWORD  password of Grafana's `admin`; set it before the first start
 #   ASAPDB_COMMIT     "$(git describe --always --dirty --exclude '*' --abbrev=40)" when building:
 #                     without it, AsapDB plans the workload again at every start
