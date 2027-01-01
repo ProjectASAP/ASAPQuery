@@ -28,8 +28,8 @@ cd AsapDB
 docker compose -f demo/standalone.yml up -d --build
 ```
 
-The first run compiles AsapDB, which takes about 2 minutes on a large server and longer on
-a laptop. Subsequent runs start in less than a minute.
+The first run compiles AsapDB and the demo's tools, which takes about 10 minutes on a large
+server and longer on a laptop. Subsequent runs start in less than a minute.
 
 ## View the dashboard
 
