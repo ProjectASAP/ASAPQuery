@@ -34,8 +34,11 @@ AsapDB prepares each query of the workload at the multiples of its `interval`, a
 waits 15 s for late samples (`ingest.allowed_lateness_ms`). You can ask for any time:
 you get the answer of the last prepared time that is ready. For a query sent "now"
 with an interval of 10 s, that is 15 to 25 s ago, plus the time until the next
-sample arrives. When the newest samples are too old, for example because they stopped
-arriving, the query is not answered from them.
+sample arrives.
+
+When samples stop arriving, or arrive less often than about every 90 s, AsapDB may
+refuse a query or forward it to the existing database, because its newest data is too
+old. The [HTTP API](../api-reference/index.md#the-time-of-an-answer) has the exact limit.
 
 Each value in the response carries its time. If it is not the time you asked for, the
 response has the header `x-asap-evaluation-time`. A range query's start and end move

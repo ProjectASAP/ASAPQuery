@@ -750,7 +750,7 @@ mod query_engine_tests {
             unreachable!();
         };
         assert!(
-            why.contains("every 10 s") && why.ends_with("Try a later time, up to 30"),
+            why.contains("every 10 s") && why.contains("newest time with all samples is 30; "),
             "{why}"
         );
         assert_eq!(

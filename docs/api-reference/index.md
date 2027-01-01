@@ -199,12 +199,16 @@ Example: an interval of 10 s, and samples complete up to 12:00:31.
 - AsapDB does not answer from data that is too old. The time used is at most one
   interval, plus `ingest.allowed_lateness_ms`, plus 90 s, before the time asked for
   (or before now, when that is earlier). With the default settings and an interval of
-  10 s, that is 115 s.
+  10 s, that is 115 s. Without an `existing_database`, a range query still gets its
+  older steps, through the last ready time.
+- A plan that scans raw samples gets a new ready time only when a sample arrives. If
+  its samples arrive less often than about every 90 s, its queries are refused or
+  forwarded part of the time.
 - A query is forwarded, or refused without an `existing_database`, when no time is
   ready (for example right after the first start), when the newest data is too old
   (for example after the samples stopped), when the data is missing, or when the step
-  does not fit. The reason names the interval, and a later time to try when there is
-  one.
+  does not fit. The reason names the interval. When data is missing, it also names
+  the newest time with all samples.
 
 A query that the workload lists without a fixed interval (`scheduled`,
 `estimated_rate`, or in `query_batch`) is evaluated at exactly the time asked for.

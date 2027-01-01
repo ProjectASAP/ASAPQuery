@@ -241,7 +241,7 @@ async fn a_refusal_names_a_time_that_works() {
         let reason = refused.refusal();
         assert!(
             reason.contains("prepares this query every 10 s")
-                && reason.ends_with("Try a later time, up to 300"),
+                && reason.contains("The newest time with all samples is 300; "),
             "{reason}"
         );
         assert_eq!(instant(&app, 300.0).await.values(), &sum_at(300));
@@ -271,6 +271,50 @@ async fn old_data_does_not_answer_a_later_time() {
                     let reason = answer.refusal();
                     assert!(reason.contains("for, 60, is too long before"), "{reason}");
                 }
+            }
+        }
+    }
+}
+
+/// A dashboard's range query, refreshed every minute, goes on answering its
+/// older steps when all samples stop, through the last ready time. Once that
+/// is before the range, the query is refused. In front of an existing database
+/// it is forwarded as soon as the data is too old, since the database may have
+/// newer samples.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_keeps_its_older_steps_after_the_samples_stop() {
+    const MEDIAN: &str = "quantile_over_time(0.5, data[1h])";
+    const STOP_S: i64 = 9_000;
+    let database = ExistingDatabase::new(DatabaseType::Prometheus, "http://127.0.0.1:1");
+    for existing_database in [None, Some(&database)] {
+        let mut panel = every(MEDIAN, 60_000);
+        panel["range_evaluation"] = json!({"step_ms": 60_000, "span_ms": 600_000});
+        let (_, app) = install(plan(vec![panel], true), existing_database);
+        for end in (60..=STOP_S + 660).step_by(60) {
+            if end <= STOP_S {
+                write(&app, end - 59..=end).await;
+                common::barrier(&app, end * 1000).await;
+            }
+            // The first hour has no whole window yet.
+            if end < 3_600 {
+                continue;
+            }
+            let start = (end - 600).max(3_600);
+            let parameters = format!("&start={start}&end={end}&step=60");
+            let answer = ask(&app, "query_range", MEDIAN, &parameters).await;
+            // The limit here: one interval of 60 s and 90 s.
+            if existing_database.is_some() && end > STOP_S + 150 {
+                assert_eq!(answer.status, StatusCode::BAD_GATEWAY, "at {end}");
+            } else if start > STOP_S {
+                let reason = answer.refusal();
+                assert!(reason.contains("too long before"), "{reason}");
+            } else {
+                let last = end.min(STOP_S);
+                let steps = answer.values().as_array().unwrap();
+                assert_eq!(steps.len() as i64, (last - start) / 60 + 1, "at {end}");
+                // The median of the last hour's samples, one a second.
+                let median = (last as f64 - 1799.5).to_string();
+                assert_eq!(steps.last().unwrap(), &json!([last as f64, median]));
             }
         }
     }

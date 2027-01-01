@@ -193,7 +193,8 @@ impl QueryEngine {
     }
 
     /// Where `query` is evaluated when asked for `time_ms`. A range query
-    /// passes its step, an instant query 0.
+    /// passes its start, its end as `time_ms` and its step; an instant query
+    /// passes `time_ms` as the start and the step 0.
     ///
     /// The workload may list one text with several intervals. An instant query
     /// uses the one with the latest ready time (the first of them on a tie). A
@@ -204,6 +205,7 @@ impl QueryEngine {
     fn evaluation(
         &self,
         query: &str,
+        start_ms: i64,
         time_ms: i64,
         step_ms: i64,
     ) -> Result<Evaluation<'_>, NotAnswered> {
@@ -271,7 +273,10 @@ impl QueryEngine {
             .min(crate::wall_clock_ms())
             .saturating_sub(interval_ms)
             .saturating_sub(self.engine.max_answer_delay_ms());
-        if latest.time_ms < oldest_ms {
+        // A range that the samples stopped in still has its older steps. An
+        // existing database may have the newer ones too, so it answers.
+        let has_older_steps = latest.time_ms >= start_ms && !self.engine.has_existing_database();
+        if latest.time_ms < oldest_ms && !has_older_steps {
             return Err(NotAnswered::NotReady(format!(
                 "AsapDB prepares this query every {} s, and the last time it has all the samples \
                  for, {}, is too long before the time asked for",
@@ -283,9 +288,9 @@ impl QueryEngine {
     }
 
     /// `error`, why `evaluation` has no answer, as the client is told it: for
-    /// missing data, with the interval and the last time that is ready, when
-    /// that is later. The first time that works is not searched for: that
-    /// would run the query many times.
+    /// missing data, with the interval and the last time that is ready. The
+    /// first time that works is not searched for: that would run the query
+    /// many times.
     fn why_not_answered(evaluation: &Evaluation<'_>, error: QueryRunError) -> NotAnswered {
         let (QueryRunError::MissingRows(missing), Some(interval_ms)) =
             (&error, evaluation.interval_ms)
@@ -300,11 +305,12 @@ impl QueryEngine {
         let ready = evaluation
             .engine
             .last_ready_time_ms(&evaluation.source, interval_ms, i64::MAX);
-        match ready {
-            Ok(Some(ready_ms)) if ready_ms > evaluation.time_ms => {
-                message += &format!(". Try a later time, up to {}", seconds(ready_ms));
-            }
-            _ => {}
+        if let Ok(Some(ready_ms)) = ready {
+            message += &format!(
+                ". The newest time with all samples is {}; a time whose whole window is after the \
+                 start of the data can be answered",
+                seconds(ready_ms)
+            );
         }
         NotAnswered::NotReady(message)
     }
@@ -329,7 +335,7 @@ impl QueryEngine {
     /// The PromQL `query` at the last ready evaluation time at or before
     /// `time_ms`: that time and the answer.
     pub async fn instant(&self, query: &str, time_ms: i64) -> Result<(i64, Answer), NotAnswered> {
-        let evaluation = self.evaluation(query, time_ms, 0)?;
+        let evaluation = self.evaluation(query, time_ms, time_ms, 0)?;
         let time_ms = evaluation.time_ms;
         let answer = evaluation
             .engine
@@ -351,7 +357,7 @@ impl QueryEngine {
         end_ms: i64,
         step_ms: i64,
     ) -> Result<Vec<(i64, Answer)>, NotAnswered> {
-        let evaluation = self.evaluation(query, end_ms, step_ms)?;
+        let evaluation = self.evaluation(query, start_ms, end_ms, step_ms)?;
         let end_ms = evaluation.time_ms;
         // A range that starts after the last ready time has that one step,
         // like an instant query: a panel over the last few seconds shows the

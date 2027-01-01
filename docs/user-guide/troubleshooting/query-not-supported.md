@@ -14,7 +14,7 @@ A query is refused, always forwarded, or the workload does not plan.
 - **A query is refused.** Without an `existing_database`, the server answers
   only the workload's queries and says why it refused this one. When the time is
   the problem, the message starts with "AsapDB prepares this query every …" and
-  says which step works, or which later time to try
+  says which step works, or the newest time with all samples
   ([Which time an answer is for](../query.md#which-time-an-answer-is-for)).
 
 ## Change the configuration
