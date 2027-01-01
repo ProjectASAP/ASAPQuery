@@ -64,8 +64,8 @@ gives one as soon as it has two samples.
   send old samples again; see [Related cases](#related-cases).
 - When an existing database can give the right answer, the user gets that answer.
 - At the first start of AsapDB alone, a query over raw samples gets its first answer as
-  early as in Prometheus. The limit is a long query range; see
-  [Open questions](#open-questions).
+  early as in Prometheus. The limit is a range query that reaches far
+  back; see [Open questions](#open-questions).
 
 Not a goal: keeping raw samples on disk. See [Alternatives](#alternatives).
 
@@ -126,7 +126,8 @@ first sample on. The samples are then complete from the start, so the plan answe
 once, also in front of an existing database.
 
 After a restart that AsapDB recognizes, the setting has no effect, because samples were
-lost. Today that holds only when views are kept on disk.
+lost. Today that holds only when views are kept on disk. When AsapDB cannot recognize the
+restart, the user must remove the setting before it.
 
 ### First answers may stay in the result cache
 
@@ -168,9 +169,10 @@ was asked every 10 s for 140 s. Every point and every value was the same.
 
    Recommendation: yes, as a separate change. Leave out the steps that miss samples, and
    say so in the `warnings` field of the response, which Prometheus' API has.
-2. **At the first start, should AsapDB answer a query range that is longer than the time
+2. **At the first start, should AsapDB answer a range query that reaches back further than
    it keeps raw samples?** AsapDB keeps raw samples only as long as the plan needs them.
-   It refuses a request that reaches back further, even when no older sample ever existed.
+   It refuses a request that reaches back further, unless the result cache has the older
+   steps, even when no older sample ever existed.
    A graph of the last hour can therefore be refused right after the first start, where
    Prometheus shows the points that exist.
 
