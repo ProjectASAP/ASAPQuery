@@ -25,10 +25,10 @@ and the container name `asapdb`.
 `DATABASE` (for `drop-in.yml`), `LISTEN_ADDRESS` and `GRAFANA_PASSWORD` of
 [`deployment/`](../deployment/) work too. Two things to know:
 
-- Set the same values every time you run `up`. When you change from one file or
-  system to another, add `--remove-orphans`.
-- After you edit the workload file, restart what reads it: `docker compose
-  -p asapdb-demo restart asapdb sample-data compared-data comparison`.
+- Set the same values every time you run `up`.
+- Before you change the file, `DATABASE`, `COMPARED_SYSTEM` or the workload, run
+  `docker compose -p asapdb-demo down -v`. Otherwise the page mixes the old and the
+  new run, and can show one system's numbers under the other's name.
 
 ## What runs
 
@@ -76,7 +76,8 @@ The workload is four quantile queries over 100,000 series, each asked every 1 s.
   series.
 - **A query is not sent again while the last one is still running.** When a system needs
   longer than 1 s for a query, results are missing or late: see "Queries not finished
-  within the refresh interval".
+  within the refresh interval". With a query every 10 s instead of every second,
+  Prometheus finished all of them in time in our measurement, in about 3 s each.
 - **Stop the demo when you are done.** Prometheus writes about 6 GB of samples
   per hour to disk at this size (preliminary value). It deletes old data at about 20 GB,
   and VictoriaMetrics after a day. The demo does not start again by itself after

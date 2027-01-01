@@ -65,7 +65,7 @@ services:
       compared: {condition: service_healthy}
 
   comparison:
-    build: https://github.com/ProjectASAP/ASAPBench.git#6accf2101fe6a7b20e4552189152d19d3813202e:tools/live-comparison
+    build: https://github.com/ProjectASAP/ASAPBench.git#22daa1d35e6171990989355c35bb5e088789497e:tools/live-comparison
     restart: on-failure
     init: true  # without it, the program ignores the signal to stop
     environment:
