@@ -307,8 +307,8 @@ impl QueryEngine {
             .last_ready_time_ms(&evaluation.source, interval_ms, i64::MAX);
         if let Ok(Some(ready_ms)) = ready {
             message += &format!(
-                ". The newest time with all samples is {}; a time whose whole window is after the \
-                 start of the data can be answered",
+                ". The newest time with all samples is {}; a time whose whole window is in the \
+                 data that is kept can be answered",
                 seconds(ready_ms)
             );
         }

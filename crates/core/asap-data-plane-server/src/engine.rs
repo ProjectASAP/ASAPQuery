@@ -750,7 +750,10 @@ mod query_engine_tests {
             unreachable!();
         };
         assert!(
-            why.contains("every 10 s") && why.contains("newest time with all samples is 30; "),
+            why.contains("every 10 s")
+                && why.ends_with(
+                    "is 30; a time whose whole window is in the data that is kept can be answered"
+                ),
             "{why}"
         );
         assert_eq!(

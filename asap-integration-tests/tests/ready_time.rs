@@ -241,7 +241,10 @@ async fn a_refusal_names_a_time_that_works() {
         let reason = refused.refusal();
         assert!(
             reason.contains("prepares this query every 10 s")
-                && reason.contains("The newest time with all samples is 300; "),
+                && reason.ends_with(
+                    "The newest time with all samples is 300; a time whose whole window is in \
+                     the data that is kept can be answered"
+                ),
             "{reason}"
         );
         assert_eq!(instant(&app, 300.0).await.values(), &sum_at(300));
