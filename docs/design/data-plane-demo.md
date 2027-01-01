@@ -159,7 +159,13 @@ HTTP queries ─► query workers: one query run per worker thread over
   their chunk's series.
 - Raw samples are held per pane, whose width is the gcd of the refresh
   groups' window widths and phases and of 60 s (so eviction frees memory at
-  least every minute). Each Remote Write request's samples of a pane become
+  least every minute). In a plan with no refresh groups, whose queries all
+  read raw samples, the width is a quarter of the shortest time a metric's
+  samples are kept (its retention plus `storage.extra_retention_ms`), from
+  1 s to 60 s: samples kept 11 s are in panes of 2.75 s. It is at least
+  1/16 of the longest such time, because each pane also costs a list of its
+  series and, once a query reads it whole, a copy of their identity texts.
+  Each Remote Write request's samples of a pane become
   one immutable chunk, shared by `Arc`; once the watermark passes the pane,
   its chunks are compacted into one (a late sample adds a chunk, compacted
   again). Eviction drops whole panes once no window still to be closed and
@@ -799,7 +805,8 @@ deleted once every window in it is past its views' retention.
     (`asap_view_windows_not_persisted_total`) or loaded at startup
     (`asap_view_windows_loaded_total`).
   - `asap_thread_cpu_seconds_total` by thread name (trailing digits
-    removed), from `/proc`, for the threads the phases do not cover.
+    removed), from `/proc`, for the threads the phases do not cover. Only
+    live threads count; `process_cpu_seconds_total` is the whole process.
 - `scripts/profile.sh` records a CPU profile (`perf record`) of a running
   data plane and writes a flame graph.
 
