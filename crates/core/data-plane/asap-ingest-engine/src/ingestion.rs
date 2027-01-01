@@ -16,6 +16,11 @@
 //! answered, unless the producer declares where its stream starts
 //! (`stream_start_ms`): nothing arrives before it, so the window holding it
 //! is complete and is the group's first.
+//!
+//! After a restart, or with an existing database, a query that scans raw
+//! samples from before the time they are complete from
+//! ([`Ingestion::raw_complete_after_ms`]) is not answered either.
+//!
 //! When the watermark jumps past a view's retention, the windows that would
 //! already be dropped are skipped.
 //!
@@ -46,6 +51,7 @@
 //! are those a serial engine would read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
@@ -84,6 +90,14 @@ pub struct IngestionOptions {
     /// after it is complete and is refreshed. `None`: the first window may
     /// have started before the data plane did, so it is never refreshed.
     pub stream_start_ms: Option<i64>,
+    /// An earlier server ran here, and the raw samples it had are lost. A
+    /// start on a view directory that was used before is a restart also
+    /// without this.
+    pub restarted: bool,
+    /// A query that the plan does not answer is forwarded to an existing
+    /// database, which may have the samples from before the start. The
+    /// server's `EngineHandle::spawn` sets this from its own argument.
+    pub has_existing_database: bool,
     /// How much longer than its `retention_ms` a view's rows, and a
     /// metric's raw samples (its raw-data retention), are kept. The plan's retention
     /// counts back from the newest evaluation, but ingestion runs ahead of
@@ -128,6 +142,8 @@ impl Default for IngestionOptions {
             allowed_lateness_ms: 15_000,
             max_future_ms: 5 * 60_000,
             stream_start_ms: None,
+            restarted: false,
+            has_existing_database: false,
             view_retention_margin_ms: 60_000,
             raw_metrics: RawMetrics::AllScanned,
         }
@@ -650,13 +666,36 @@ impl Ingestion {
         ))
     }
 
-    /// After a restart (any start on a view directory that ever held view
-    /// data, [`asap_storage_engine::ViewPersistence::restarted`]): the raw
+    /// After a restart ([`IngestionOptions::restarted`], or any start on a
+    /// view directory that ever held view data,
+    /// [`asap_storage_engine::ViewPersistence::restarted`]): the raw
     /// samples before the restart are gone, so a declared stream start no
     /// longer makes a group's first window complete; it is skipped, as
-    /// without one.
+    /// without one, and a query that reads them is not answered.
     pub(crate) fn restarted(&mut self) {
         self.options.stream_start_ms = None;
+        self.options.restarted = true;
+    }
+
+    /// Every raw sample later than this was received, when the first
+    /// sample received since the start, of any metric, was taken at
+    /// `first_received_ms`; `None` while that is not known.
+    ///
+    /// A sample arrives at most the allowed lateness after it was taken.
+    /// So the server began to receive samples at most that long after
+    /// `first_received_ms`, and only samples taken before then can have
+    /// been sent, and lost, before the start. With a declared stream start
+    /// there are none of these. A first start without an existing database
+    /// lost none either, and nothing else has a better answer: queries are
+    /// answered from the samples received so far.
+    pub(crate) fn raw_complete_after_ms(&self, first_received_ms: Option<i64>) -> Option<i64> {
+        let options = &self.options;
+        let lost_or_elsewhere = options.restarted || options.has_existing_database;
+        if options.stream_start_ms.is_some() || !lost_or_elsewhere {
+            return Some(i64::MIN);
+        }
+        let lateness = millis(options.allowed_lateness_ms);
+        Some(first_received_ms?.saturating_add(lateness))
     }
 
     /// An empty raw store for the metrics the plan scans, in this
@@ -1349,6 +1388,21 @@ pub(crate) struct Routed {
 }
 
 impl Routing {
+    /// The sample times taken at `now_ms`; a sample outside is dropped.
+    fn taken_times_ms(&self, now_ms: i64) -> RangeInclusive<i64> {
+        -MAX_TIME_MS..=now_ms.saturating_add(self.max_future_ms).min(MAX_TIME_MS)
+    }
+
+    /// The time of the first of `samples` that [`Self::route`] does not drop
+    /// for its time.
+    pub(crate) fn first_taken_ms(&self, samples: &[RawSample], now_ms: i64) -> Option<i64> {
+        let taken = self.taken_times_ms(now_ms);
+        samples
+            .iter()
+            .map(|sample| sample.timestamp_ms)
+            .find(|timestamp_ms| taken.contains(timestamp_ms))
+    }
+
     /// Routes `samples` at `now_ms`: drops samples of metrics no `Scan`
     /// reads, and samples more than `max_future_ms` ahead of `now_ms` or
     /// further from the epoch than [`MAX_TIME_MS`]. A sample in a closed
@@ -1356,7 +1410,7 @@ impl Routing {
     /// before its metric's `late_through` is not stored as raw data, and
     /// is dropped when no window takes it either.
     pub(crate) fn route(&self, samples: Vec<RawSample>, now_ms: i64) -> Routed {
-        let latest_allowed_ms = now_ms.saturating_add(self.max_future_ms);
+        let taken = self.taken_times_ms(now_ms);
         let mut routed = Routed {
             accepted: Vec::with_capacity(samples.len()),
             ..Routed::default()
@@ -1401,11 +1455,11 @@ impl Routing {
             }
             // Beyond the times the data plane evaluates, window arithmetic
             // could overflow.
-            if sample.timestamp_ms > latest_allowed_ms.min(MAX_TIME_MS) {
+            if sample.timestamp_ms > *taken.end() {
                 routed.stats.samples_dropped_future += 1;
                 continue;
             }
-            if sample.timestamp_ms < -MAX_TIME_MS {
+            if sample.timestamp_ms < *taken.start() {
                 routed.stats.samples_dropped_late += 1;
                 continue;
             }

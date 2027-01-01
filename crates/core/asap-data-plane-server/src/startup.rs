@@ -179,6 +179,7 @@ impl ServerInputs {
             let directory = data_directory.context("storing the views needs a data directory")?;
             options.view_dir = Some(directory.views_dir());
         }
+        options.ingestion.restarted = data_directory.is_some_and(DataDirectory::used_before);
         #[cfg(feature = "test-support")]
         {
             options.persist_delay_ms = crate::test_delays::delay_ms("ASAP_TEST_PERSIST_DELAY_MS");

@@ -242,9 +242,7 @@ impl QueryEngine {
         };
         match self.engine.execute(&source, &request).await {
             Ok(EngineQueryResult::Ready { result }) => Ok(result),
-            Ok(EngineQueryResult::NotReady) => Err(NotAnswered::NotReady(
-                "the stored data does not cover the query, or the plan changed".into(),
-            )),
+            Ok(EngineQueryResult::NotReady(reason)) => Err(NotAnswered::NotReady(reason)),
             Err(error) => Err(NotAnswered::EngineError(error)),
         }
     }

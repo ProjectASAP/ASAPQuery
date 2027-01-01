@@ -24,8 +24,8 @@ pub(crate) enum EngineQueryResult {
     /// The answer.
     Ready { result: QueryResult },
     /// The stored data does not cover the whole query, or the plan changed
-    /// since the query was resolved; the query falls back.
-    NotReady,
+    /// since the query was resolved: why; the query falls back.
+    NotReady(String),
 }
 
 /// A query the engine failed to run; the query falls back, with `message`

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use asap_storage_engine::create_dir_durably;
 
+use crate::saved_plan::INPUTS_FILE_NAME;
+
 /// The file one server holds the lock of.
 const LOCK_FILE_NAME: &str = "lock";
 
@@ -14,12 +16,20 @@ const LOCK_FILE_NAME: &str = "lock";
 #[derive(Debug)]
 pub struct DataDirectory {
     path: PathBuf,
+    used_before: bool,
     _lock: File,
 }
 
 impl DataDirectory {
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether an earlier server left view data here, or what it made its
+    /// plan from: this start is a restart. As of when this process took the
+    /// directory, because planning and opening the views write such files.
+    pub(crate) fn used_before(&self) -> bool {
+        self.used_before
     }
 
     /// Where the views are written.
@@ -63,11 +73,26 @@ impl DataDirectory {
         // earlier server may have left the lock file, and opening it does not
         // say that the directory takes new files.
         write_test_file(dir).with_context(|| format!("{} cannot be written", context()))?;
-        Ok(Self {
+        let mut directory = Self {
             path: dir.to_owned(),
+            used_before: false,
             _lock: lock,
-        })
+        };
+        let views = directory.views_dir();
+        let has_views =
+            has_entries(&views).with_context(|| format!("{} cannot be read", views.display()))?;
+        let has_plan_inputs = dir
+            .join(INPUTS_FILE_NAME)
+            .try_exists()
+            .with_context(context)?;
+        directory.used_before = has_views || has_plan_inputs;
+        Ok(directory)
     }
+}
+
+/// Whether `dir` is a directory with anything in it.
+fn has_entries(dir: &Path) -> std::io::Result<bool> {
+    Ok(dir.is_dir() && std::fs::read_dir(dir)?.next().is_some())
 }
 
 /// Creates a file in `dir` and removes it.

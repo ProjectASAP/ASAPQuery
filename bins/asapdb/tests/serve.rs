@@ -2,6 +2,7 @@
 //! states `asapdb status` reports, the data sources and the existing
 //! database its configuration names, and what stops its start.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -567,6 +568,131 @@ fn a_restart_answers_from_the_stored_views() {
     let url = server.url();
     assert_eq!(running_plan(&url), plan);
     wait_for_answer_of(query, &url, start_s + 10, "30");
+}
+
+/// Starts a server and asks it for [`QUERY`] at `time_s` before any sample
+/// has arrived: the status, and the body.
+fn first_answer(dir: &Path, args: &[&str], time_s: i64) -> (u16, String) {
+    let mut server = Server::start(dir, args);
+    server.wait_ready();
+    let query: String = form_urlencoded::byte_serialize(QUERY.as_bytes()).collect();
+    get(&format!(
+        "{}/api/v1/query?query={query}&time={time_s}",
+        server.url()
+    ))
+}
+
+fn assert_refused_as_restarted((status, body): (u16, String)) {
+    assert_eq!(status, 422, "{body}");
+    assert!(body.contains("no sample was received"), "{body}");
+}
+
+/// A first start answers a query over raw samples from those received so
+/// far. A later start on the same data directory knows that the ones from
+/// before it are lost, and refuses the query: after a kill, with another
+/// workload, when no views are persisted, and whatever first sample is
+/// declared.
+#[test]
+fn a_restart_refuses_raw_samples_from_before_it() {
+    let time_s = recent_s();
+    let declared = format!("ingest.first_sample_timestamp_ms={}", (time_s - 4) * 1000);
+    for persist_views in ["storage.persist_views=true", "storage.persist_views=false"] {
+        for other_workload in [false, true] {
+            for declares_first_sample in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let workload = workload_file(dir.path());
+                let mut args = vec!["--workload", arg(&workload), "--set", persist_views];
+                if declares_first_sample {
+                    args.extend(["--set", &declared]);
+                }
+                let mut server = Server::start(dir.path(), &args);
+                server.wait_ready();
+                let url = server.url();
+                assert_eq!(write(&url, 3.0, time_s - 5, time_s), 204);
+                wait_for_answer(&url, time_s, "15");
+                // SIGKILL.
+                drop(server);
+
+                if other_workload {
+                    edit_json(&workload, |workload| {
+                        workload["data_workload"]["sources"]["data"]["series_count"] = 3.into();
+                    });
+                }
+                assert_refused_as_restarted(first_answer(dir.path(), &args, time_s));
+            }
+        }
+    }
+}
+
+/// A server given a plan file recognizes a restart by its view directory,
+/// also when the earlier server received no sample. Without persisted views
+/// it uses no data directory, so every start looks like the first.
+#[test]
+fn a_restart_on_a_plan_file_is_recognized_by_its_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = plan_file(dir.path(), &workload_file(dir.path()));
+    let time_s = recent_s();
+    let in_memory = ["--plan", arg(&plan), "--set", "storage.persist_views=false"];
+    let persisted = ["--plan", arg(&plan)];
+    for args in [&in_memory[..], &in_memory, &persisted] {
+        let (status, body) = first_answer(dir.path(), args, time_s);
+        assert_eq!(status, 200, "{body}");
+    }
+    assert_refused_as_restarted(first_answer(dir.path(), &persisted, time_s));
+}
+
+/// A server that keeps its views in memory recognizes a restart also by the
+/// views that an earlier server, given a plan file, left on disk. It refuses
+/// a query over samples of which it received only the second half.
+#[test]
+fn a_restart_without_persisted_views_is_recognized_by_earlier_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    let plan = plan_file(dir.path(), &workload);
+    let mut first = Server::start(dir.path(), &["--plan", arg(&plan)]);
+    first.wait_ready();
+    drop(first);
+
+    let in_memory = ["--set", "storage.persist_views=false"];
+    let args = [&["--workload", arg(&workload)], &in_memory[..]].concat();
+    let mut server = Server::start(dir.path(), &args);
+    server.wait_ready();
+    let time_s = recent_s();
+    assert_eq!(write(&server.url(), 3.0, time_s - 5, time_s), 204);
+    let query: String = form_urlencoded::byte_serialize(QUERY.as_bytes()).collect();
+    for times in [
+        format!("query?query={query}&time={time_s}"),
+        format!("query_range?query={query}&start={time_s}&end={time_s}&step=10"),
+    ] {
+        let url = format!("{}/api/v1/{times}", server.url());
+        let started = Instant::now();
+        loop {
+            let (status, body) = get(&url);
+            if status == 422 && body.contains("the raw samples are complete only after") {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{times}: {status} {body}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// A start that ended while it planned received nothing, so the next start
+/// is the first.
+#[test]
+fn a_start_after_one_that_ended_while_planning_is_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    let args = ["--workload", arg(&workload)];
+    let mut killed = Server::start_with_env(dir.path(), &args, &SLOW_PLANNING);
+    killed.wait_for_log("planning the workload");
+    drop(killed);
+    assert!(dir.path().join("data").exists());
+    let (status, body) = first_answer(dir.path(), &args, recent_s());
+    assert_eq!(status, 200, "{body}");
 }
 
 /// A server killed after it wrote a new plan and before it wrote what the

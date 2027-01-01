@@ -299,9 +299,10 @@ impl EngineHandle {
     /// database would answer it.
     pub fn spawn(
         plan_json: String,
-        options: EngineOptions,
+        mut options: EngineOptions,
         has_existing_database: bool,
     ) -> anyhow::Result<(Self, Vec<String>)> {
+        options.ingestion.has_existing_database = has_existing_database;
         let plan = InstallablePlan::from_json(&plan_json)?;
         let query_texts = plan.query_texts.clone();
         let plan_id = plan.dag.plan_id().to_string();

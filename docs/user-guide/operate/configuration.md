@@ -76,12 +76,57 @@ seconds. The settings use these two words.
 #### The first window
 
 A server usually starts in the middle of a window. It cannot know whether it
-missed samples of that window, so it does not compute it. If AsapDB receives your
-data from its very first sample on, set `ingest.first_sample_timestamp_ms` to the
-time of that sample (Unix time in milliseconds). The server then also computes
-the window that contains it. Do not set it when your senders already sent samples
-before the server started: the first answers are then wrong, and nothing tells
-you.
+missed samples of that window, so it does not compute it.
+
+Some queries read raw samples instead of a view. AsapDB does not store raw samples
+on disk. They count as complete from `ingest.allowed_lateness_ms` after the time of
+the first sample that arrives, of any metric. What happens to a query that reads
+further back depends on the start:
+
+| Start | The query is |
+|---|---|
+| First start, AsapDB alone | answered from the samples received so far, as Prometheus does after its own first start |
+| Restart, AsapDB alone | refused with the reason, because the samples from before the restart are lost |
+| Any start, in front of an existing database | forwarded, because the database may have the older samples |
+
+For example, after a restart whose first sample is from 12:00:00, `rate(x[1m])` is
+answered for times from 12:01:15 on. After a first start it is answered at once,
+but until a whole minute of samples has arrived, only from a part of the minute.
+The first values can therefore be too low, also when your senders have run for a
+long time. A range query is refused, or forwarded, as a whole when one of its steps
+misses samples. AsapDB keeps raw samples only for a short time, so a graph that
+reaches further back can be refused after a first start too. A query that reads a
+view waits for its first whole window in every case, so two queries of one
+workload can start to answer at different times.
+
+A start is a restart when an earlier server used `storage.data_dir`, even if that
+server received no samples. AsapDB cannot recognize a restart, and answers from a
+part of the samples without a warning, when:
+
+- the directory is gone, as in a new container without a volume for it. Keep the
+  directory on a volume;
+- the server is given a plan file (`--plan`) and `storage.persist_views` is `false`,
+  because it then uses no data directory.
+
+Other missing samples also go unnoticed:
+
+- The network to a sender fails while the server runs, and the sender does not send
+  the samples later.
+- The first sample after a restart is an old one. For example, a sender gives its
+  times in seconds instead of milliseconds, or, after an outage, one sender sends
+  its old samples again while another has lost its own. AsapDB then takes all
+  samples since that old time as complete.
+
+A metric that appears while the server runs is answered from its first samples on,
+as in Prometheus.
+
+If AsapDB receives your data from its very first sample on, set
+`ingest.first_sample_timestamp_ms` to the time of that sample (Unix time in
+milliseconds). The server then also computes the window that contains it, and
+answers queries that read raw samples from the first one on, also in front of an
+existing database. Do not set it when
+your senders already sent samples before the server started: the first answers are
+then wrong, and nothing tells you.
 
 For example, a test writes data that begins at 12:00:00, and asks for the sum of
 the first 10 seconds. Without the setting, the plan does not answer that query.
@@ -90,11 +135,10 @@ but the samples start to arrive only at 12:00:04, the first answer is too small,
 and nothing tells you.
 
 Choose the value before the first start, and keep it. When you add, change or
-remove the setting later, AsapDB stops using the views that it has stored, as
-if the data directory were empty. With the same value, a restart continues with
-the stored views. With `storage.persist_views: false` there are no stored views,
-and the samples that arrived while the server was down are missing, so remove
-the setting before you restart the server.
+remove the setting later, AsapDB stops using the views that it has stored.
+With the same value, a restart continues with the stored views. After a restart, AsapDB skips the first window and waits for
+complete raw samples also with the setting, because samples were lost. When AsapDB
+cannot recognize the restart (see above), remove the setting before it.
 
 ### Memory and CPU
 

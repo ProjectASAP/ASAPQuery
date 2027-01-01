@@ -65,10 +65,18 @@ pub struct RawWriter {
 }
 
 impl RawWriter {
-    /// Makes `raw_data`, complete through `watermark_ms`, what new runs
-    /// read.
-    pub fn publish(&self, raw_data: RawShards, watermark_ms: Option<i64>) {
-        self.published.publish_raw_data(raw_data, watermark_ms);
+    /// Makes `raw_data` what new runs read. It holds every sample later
+    /// than `complete_after_ms` and at or before `watermark_ms`; a run that
+    /// reads back before `complete_after_ms` fails, as does any run while
+    /// that is `None` (no sample received yet).
+    pub fn publish(
+        &self,
+        raw_data: RawShards,
+        complete_after_ms: Option<i64>,
+        watermark_ms: Option<i64>,
+    ) {
+        self.published
+            .publish_raw_data(raw_data, complete_after_ms, watermark_ms);
     }
 }
 
