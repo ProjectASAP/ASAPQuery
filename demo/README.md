@@ -59,10 +59,15 @@ sample data ──> compared system <──┘
 
 ## Reading the dashboard
 
-At the top, choose a query and how many series of its result to show. The page shows
-both systems' results for it, and below them the values of each system for all queries
-together. Each system's results show when they arrive, so those of a slow system come
-later. At most 20 series of a result are recorded.
+At the top, choose a query. The page shows both systems' current results for it, at most
+20 series, and below them the values of each system for all queries together.
+
+**Grafana asks for the query results itself.** Each time the page refreshes, it sends the query to
+both systems, so you see how long each one takes. This adds a little load while the page
+is open. All other values come from the comparison program, which also runs when nobody
+looks at the page. For a query that reads precomputed results, AsapDB can show an error
+here, because it refuses times between two evaluations
+([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
 
 ### What to expect from the default workload
 

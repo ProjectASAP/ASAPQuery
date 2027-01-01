@@ -93,6 +93,8 @@ services:
     restart: on-failure
     environment:
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/demo/comparison.json
+    configs:
+      - {source: compared-datasource, target: /etc/grafana/provisioning/datasources/compared.yml}
     volumes:
       # Grafana's own database in memory: creating it on a slow disk takes half a minute.
       - {type: tmpfs, target: /var/lib/grafana}
@@ -114,6 +116,12 @@ configs:
           static_configs: [{targets: ["comparison:9100"]}]
         - job_name: compared
           static_configs: [{targets: ["compared:9090"]}]
+  # For the page's query results, which Grafana asks both systems for.
+  compared-datasource:
+    content: |
+      apiVersion: 1
+      datasources:
+        - {name: "Compared system (${COMPARED_SYSTEM:-prometheus})", uid: compared, type: prometheus, url: "http://compared:9090"}
   # Only the page of the comparison, not that of deployment/, which shows AsapDB alone.
   grafana-dashboards:
     content: |
