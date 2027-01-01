@@ -31,9 +31,7 @@ pub asap_query_engine::QueryResult::Table(asap_query_engine::Table)
 pub asap_query_engine::QueryResult::Vector(asap_query_engine::InstantVector)
 pub enum asap_query_engine::QueryRunError
 pub asap_query_engine::QueryRunError::Execution(alloc::string::String)
-pub asap_query_engine::QueryRunError::MissingRows
-pub asap_query_engine::QueryRunError::MissingRows::evaluation_time_ms: i64
-pub asap_query_engine::QueryRunError::MissingRows::reason: alloc::string::String
+pub asap_query_engine::QueryRunError::MissingRows(alloc::string::String)
 pub asap_query_engine::QueryRunError::PlanChanged
 pub asap_query_engine::QueryRunError::Unsupported(alloc::string::String)
 pub enum asap_query_engine::TableValue
@@ -75,6 +73,7 @@ pub struct asap_query_engine::QueryEngineError
 pub struct asap_query_engine::QueryOptions
 pub asap_query_engine::QueryOptions::has_existing_database: bool
 pub asap_query_engine::QueryOptions::label_pushdown: bool
+pub asap_query_engine::QueryOptions::max_answer_delay_ms: u64
 pub asap_query_engine::QueryOptions::query_time_results_max_bytes: usize
 pub asap_query_engine::QueryOptions::result_cache: bool
 pub asap_query_engine::QueryOptions::result_cache_max_bytes: usize

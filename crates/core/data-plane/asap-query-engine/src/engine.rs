@@ -46,6 +46,11 @@ pub struct QueryOptions {
     /// select; `false` reads every series in the time range (for
     /// comparison).
     pub label_pushdown: bool,
+    /// How much older than one interval of the query the answer to a PromQL
+    /// query may be, compared with the time asked for. Past it the newest
+    /// data is too old, for example after the samples stopped or right after
+    /// a restart, and the query is not answered from it.
+    pub max_answer_delay_ms: u64,
 }
 
 /// The query engine: answers the installed plan's queries on the `query-N`
@@ -75,9 +80,9 @@ impl ExecutorQueryEngine {
         self.installed.get()
     }
 
-    /// Whether another database answers what this engine does not.
-    pub(crate) fn has_existing_database(&self) -> bool {
-        self.options.has_existing_database
+    /// [`QueryOptions::max_answer_delay_ms`].
+    pub(crate) fn max_answer_delay_ms(&self) -> i64 {
+        i64::try_from(self.options.max_answer_delay_ms).unwrap_or(i64::MAX)
     }
 
     /// `plan`'s queries compiled, one run per task of its parallelism
@@ -289,6 +294,7 @@ mod tests {
             view_retention_margin_ms: 60_000,
             has_existing_database: true,
             label_pushdown: true,
+            max_answer_delay_ms: 60_000,
         };
         let engine = ExecutorQueryEngine::new(
             options,
@@ -373,6 +379,7 @@ mod tests {
             view_retention_margin_ms: 0,
             has_existing_database: true,
             label_pushdown: true,
+            max_answer_delay_ms: 60_000,
         };
         ExecutorQueryEngine::new(
             options,

@@ -193,14 +193,18 @@ Example: an interval of 10 s, and samples complete up to 12:00:31.
   for, the response also has the header `x-asap-evaluation-time`, in Unix seconds:
   `1798750700` for an instant query, or the first and the last step of a range
   query, `1798750540/1798750830`.
-- When the workload lists one query with several intervals, the latest ready time of
-  any of them is used.
-- While no samples arrive, the ready time follows the clock, so the answer becomes
-  empty, as in Prometheus.
+- When the workload lists one query with several intervals, an instant query uses the
+  latest ready time of any of them. A range query uses the first one that divides its
+  step.
+- AsapDB does not answer from data that is too old. The time used is at most one
+  interval, plus `ingest.allowed_lateness_ms`, plus 90 s, before the time asked for
+  (or before now, when that is earlier). With the default settings and an interval of
+  10 s, that is 115 s.
 - A query is forwarded, or refused without an `existing_database`, when no time is
-  ready (for example right after the first start), when the data is missing, or when
-  the step does not fit. The reason names the interval. A refusal for missing data
-  also names the nearest time that AsapDB can answer, when there is one.
+  ready (for example right after the first start), when the newest data is too old
+  (for example after the samples stopped), when the data is missing, or when the step
+  does not fit. The reason names the interval, and a later time to try when there is
+  one.
 
 A query that the workload lists without a fixed interval (`scheduled`,
 `estimated_rate`, or in `query_batch`) is evaluated at exactly the time asked for.

@@ -203,19 +203,20 @@ async fn a_step_is_left_out_until_its_samples_arrived() {
 /// answered from the samples left (a partial window), and not kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_reaching_evicted_samples_is_refused() {
-    let (app, _) = data_plane(common::plan_json("example1", true), true);
+    let (app, state) = data_plane(common::plan_json("example1", true), true);
     let times: Vec<i64> = (1..=40).map(|s| s * 15_000).collect();
     write(&app, "http_requests_total", &times, 600_000).await;
     // The barrier evicts the samples the 1m lookback no longer reaches;
     // a later write runs after that eviction on every shard.
     write(&app, "http_requests_total", &[600_000], 600_000).await;
-    // Twice: the refused time itself is not kept (the cache may hold the later
-    // times tried for the nearest one that works).
-    for _ in 0..2 {
-        let uri = common::instant_uri(RAW_QUERY, 120);
-        let (status, _, body) = common::get(&app, &uri).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    }
+    let uri = common::instant_uri(RAW_QUERY, 120);
+    let (status, _, body) = common::get(&app, &uri).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        common::metric(&state, "asap_result_cache_entries") as u64,
+        0,
+        "nothing cached"
+    );
 }
 
 /// A late sample merged into a committed window makes the cached answers

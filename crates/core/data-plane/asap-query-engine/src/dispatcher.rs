@@ -193,13 +193,14 @@ impl QueryEngine {
     }
 
     /// Where `query` is evaluated when asked for `time_ms`. A range query
-    /// passes its step, which must be a multiple of the query's interval; an
-    /// instant query passes 0.
+    /// passes its step, an instant query 0.
     ///
-    /// The workload may list one text with several intervals: the one with
-    /// the latest ready time answers (the first of them on a tie), so a
-    /// request at any of their times is answered at exactly that time. An
-    /// entry without an interval answers only when no entry has one.
+    /// The workload may list one text with several intervals. An instant query
+    /// uses the one with the latest ready time (the first of them on a tie). A
+    /// range query always uses the first one that divides its step: each entry
+    /// keeps the older steps of its own range requests only, in its views and
+    /// in the result cache, so switching between them would leave gaps in
+    /// both. An entry without an interval answers only when no entry has one.
     fn evaluation(
         &self,
         query: &str,
@@ -210,101 +211,100 @@ impl QueryEngine {
             return Err(NotAnswered::Unmatched);
         };
         let text = query.trim();
-        let mut latest: Option<Evaluation<'_>> = None;
-        let mut not_ready = None;
-        for planned in plan.queries.iter().filter(|planned| planned.text == text) {
-            let source = AnswerSource::Planned {
-                plan: plan.id,
-                root: planned.root,
-            };
-            let Some(interval_ms) = planned.interval_ms else {
-                continue;
-            };
-            if step_ms % interval_ms != 0 {
-                not_ready.get_or_insert_with(|| {
-                    format!(
-                        "AsapDB prepares this query every {} s, so the step of a range query \
-                         must be a multiple of that, and {} s is not",
-                        seconds(interval_ms),
-                        seconds(step_ms)
-                    )
-                });
-                continue;
+        let mut entries: Vec<(AnswerSource, i64)> = plan
+            .queries
+            .iter()
+            .filter(|planned| planned.text == text)
+            .filter_map(|planned| {
+                let source = AnswerSource::Planned {
+                    plan: plan.id,
+                    root: planned.root,
+                };
+                Some((source, planned.interval_ms?))
+            })
+            .collect();
+        let Some(&(_, first_interval_ms)) = entries.first() else {
+            return Ok(Evaluation {
+                engine,
+                source: self.resolve(query).ok_or(NotAnswered::Unmatched)?,
+                interval_ms: None,
+                time_ms,
+            });
+        };
+        if step_ms != 0 {
+            entries.retain(|(_, interval_ms)| step_ms % interval_ms == 0);
+            entries.truncate(1);
+            if entries.is_empty() {
+                return Err(NotAnswered::NotReady(format!(
+                    "AsapDB prepares this query every {} s, so the step of a range query must be \
+                     a multiple of that, and {} s is not",
+                    seconds(first_interval_ms),
+                    seconds(step_ms)
+                )));
             }
+        }
+        let mut latest: Option<Evaluation<'_>> = None;
+        for (source, interval_ms) in entries {
             let ready_ms = engine
                 .last_ready_time_ms(&source, interval_ms, time_ms)
                 .map_err(NotAnswered::new)?;
-            match ready_ms {
-                Some(time_ms) if latest.as_ref().is_none_or(|l| l.time_ms < time_ms) => {
+            if let Some(ready_ms) = ready_ms {
+                if latest.as_ref().is_none_or(|l| l.time_ms < ready_ms) {
                     latest = Some(Evaluation {
                         engine,
                         source,
                         interval_ms: Some(interval_ms),
-                        time_ms,
-                    });
-                }
-                Some(_) => {}
-                None => {
-                    not_ready.get_or_insert_with(|| {
-                        format!(
-                            "AsapDB prepares this query every {} s, and does not have all the \
-                             samples for any of these times yet",
-                            seconds(interval_ms)
-                        )
+                        time_ms: ready_ms,
                     });
                 }
             }
         }
-        if let Some(latest) = latest {
-            return Ok(latest);
+        let Some(latest) = latest else {
+            return Err(NotAnswered::NotReady(format!(
+                "AsapDB prepares this query every {} s, and does not have all the samples for any \
+                 of these times yet",
+                seconds(first_interval_ms)
+            )));
+        };
+        let interval_ms = latest.interval_ms.unwrap_or(first_interval_ms);
+        let oldest_ms = time_ms
+            .min(crate::wall_clock_ms())
+            .saturating_sub(interval_ms)
+            .saturating_sub(self.engine.max_answer_delay_ms());
+        if latest.time_ms < oldest_ms {
+            return Err(NotAnswered::NotReady(format!(
+                "AsapDB prepares this query every {} s, and the last time it has all the samples \
+                 for, {}, is too long before the time asked for",
+                seconds(interval_ms),
+                seconds(latest.time_ms)
+            )));
         }
-        if let Some(reason) = not_ready {
-            return Err(NotAnswered::NotReady(reason));
-        }
-        Ok(Evaluation {
-            engine,
-            source: self.resolve(query).ok_or(NotAnswered::Unmatched)?,
-            interval_ms: None,
-            time_ms,
-        })
+        Ok(latest)
     }
 
-    /// `error`, why `evaluation` has no answer, as the client is told it.
-    /// When data is missing at an evaluation time, this names the interval
-    /// and the nearest time that works. With an existing database the query is
-    /// forwarded, so that time is not searched for.
-    async fn why_not_answered(
-        &self,
-        evaluation: &Evaluation<'_>,
-        error: QueryRunError,
-    ) -> NotAnswered {
-        let (
-            QueryRunError::MissingRows {
-                evaluation_time_ms,
-                reason,
-            },
-            Some(interval_ms),
-        ) = (&error, evaluation.interval_ms)
+    /// `error`, why `evaluation` has no answer, as the client is told it: for
+    /// missing data, with the interval and the last time that is ready, when
+    /// that is later. The first time that works is not searched for: that
+    /// would run the query many times.
+    fn why_not_answered(evaluation: &Evaluation<'_>, error: QueryRunError) -> NotAnswered {
+        let (QueryRunError::MissingRows(missing), Some(interval_ms)) =
+            (&error, evaluation.interval_ms)
         else {
             return NotAnswered::new(error);
         };
         let mut message = format!(
-            "AsapDB prepares this query every {} s, and cannot answer it for the time {}: {reason}",
-            seconds(interval_ms),
-            seconds(*evaluation_time_ms)
+            "AsapDB prepares this query every {} s, and does not have all the data for the time \
+             asked for: {missing}",
+            seconds(interval_ms)
         );
-        if !self.engine.has_existing_database() {
-            let nearest_ms = evaluation
-                .engine
-                .first_answerable_after_ms(&evaluation.source, interval_ms, *evaluation_time_ms)
-                .await;
-            message += &match nearest_ms {
-                Some(nearest_ms) => format!(
-                    ". The nearest time it can answer is {}",
-                    seconds(nearest_ms)
-                ),
-                None => ". It cannot answer a later time yet".to_string(),
-            };
+        let ready = evaluation
+            .engine
+            .last_ready_time_ms(&evaluation.source, interval_ms, i64::MAX);
+        match ready {
+            Ok(Some(ready_ms)) if ready_ms > evaluation.time_ms => {
+                message += &format!(". Try a later time, up to {}", seconds(ready_ms));
+            }
+            _ => {}
         }
         NotAnswered::NotReady(message)
     }
@@ -336,7 +336,7 @@ impl QueryEngine {
             .instant(&evaluation.source, query, time_ms);
         match answer.await {
             Ok(answer) => Ok((time_ms, answer)),
-            Err(error) => Err(self.why_not_answered(&evaluation, error).await),
+            Err(error) => Err(Self::why_not_answered(&evaluation, error)),
         }
     }
 
@@ -365,7 +365,7 @@ impl QueryEngine {
         let steps = evaluation.engine.range(&evaluation.source, query, times_ms);
         match steps.await {
             Ok(steps) => Ok(steps),
-            Err(error) => Err(self.why_not_answered(&evaluation, error).await),
+            Err(error) => Err(Self::why_not_answered(&evaluation, error)),
         }
     }
 

@@ -170,8 +170,9 @@ describes the ingest side in detail.
    the last multiple of the query's interval (`evaluation_intervals_ms` of the
    plan) that is ready: at or before the watermark when the root scans raw
    samples, and before the end of the next window of each view it reads
-   (`CompiledQueries::complete_through_ms`). Unmatched, without a ready time
-   or a stored window, or failed, it returns `NotAnswered`, and
+   (`CompiledQueries::complete_through_ms`). Unmatched, without a ready time,
+   with one that is too old (`QueryOptions::max_answer_delay_ms`), without a
+   stored window, or failed, it returns `NotAnswered`, and
    `QueryEngine::fallback` turns that into `Fallback::Forward` or
    `Fallback::Refuse`.
 3. A matched query runs on a query worker over the newest snapshot. A

@@ -431,6 +431,17 @@ async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it
     let plan = InstallablePlan::of_dag(output.plan.clone(), &entries, &[], &Default::default())
         .expect("validated without the executor's compile check");
     plan.validate().unwrap();
+    // A plan file holds one evaluation interval, or null, per query.
+    for intervals in [vec![], vec![Some(0)], vec![Some(u64::MAX)]] {
+        let plan = InstallablePlan {
+            evaluation_intervals_ms: intervals,
+            ..plan.clone()
+        };
+        assert!(matches!(
+            plan.validate(),
+            Err(InstallablePlanError::InvalidEvaluationIntervals)
+        ));
+    }
     // Precondition: an executor-only gap. Once the executor runs
     // `absent_over_time`, pick another query it plans but cannot compile.
     assert!(check_plan_compiles(&plan).is_err());

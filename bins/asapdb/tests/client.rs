@@ -157,7 +157,7 @@ async fn query_and_status_read_a_running_server() {
 
     // A later time is answered at the last one that is ready, and the command
     // says which.
-    let (code, later, stderr) = outcome(&[&query[..], &[QUERY, "--time", "100000"]].concat()).await;
+    let (code, later, stderr) = outcome(&[&query[..], &[QUERY, "--time", "150"]].concat()).await;
     assert_eq!(code, Some(0));
     assert_eq!(
         stderr,
@@ -169,7 +169,7 @@ async fn query_and_status_read_a_running_server() {
     let mut later: Vec<&str> = later.lines().collect();
     later[1..].sort();
     assert_eq!(later, lines);
-    let times = ["--start", "95", "--end", "1000", "--step", "10"];
+    let times = ["--start", "95", "--end", "200", "--step", "10"];
     let (code, _, stderr) = outcome(&[&query[..], &[QUERY], &times[..]].concat()).await;
     assert_eq!(code, Some(0));
     assert!(stderr.contains("for the times 90 to 120, "), "{stderr}");

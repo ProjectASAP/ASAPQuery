@@ -122,11 +122,8 @@ pub enum QueryRunError {
     /// Rows the run reads are not stored: a view's window (e.g. the first
     /// window after startup, or one before its retention) or raw samples
     /// already evicted.
-    #[error("{reason}")]
-    MissingRows {
-        evaluation_time_ms: i64,
-        reason: String,
-    },
+    #[error("{0}")]
+    MissingRows(String),
     #[error("execution failed: {0}")]
     Execution(String),
 }
@@ -135,7 +132,7 @@ impl QueryRunError {
     /// Whether the query only lacks data, or was resolved against another
     /// plan (the boundary's `NotReady`), rather than failing to run.
     pub(crate) fn is_not_ready(&self) -> bool {
-        matches!(self, Self::MissingRows { .. } | Self::PlanChanged)
+        matches!(self, Self::MissingRows(_) | Self::PlanChanged)
     }
 }
 
@@ -515,10 +512,7 @@ impl CompiledQueries {
         let run_store = Arc::new(run_store);
         run_compiled(&run.compiled, run_store.clone(), time_ms, &self.limits).map_err(|error| {
             match run_store.missing_rows() {
-                Some(reason) => QueryRunError::MissingRows {
-                    evaluation_time_ms: time_ms,
-                    reason,
-                },
+                Some(missing) => QueryRunError::MissingRows(missing),
                 None => QueryRunError::Execution(error.to_string()),
             }
         })

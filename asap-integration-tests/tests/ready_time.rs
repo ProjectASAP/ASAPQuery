@@ -11,7 +11,7 @@ use asap_data_plane_server::engine::EngineOptions;
 use asap_data_plane_server::planning::plan_workload;
 use asap_data_plane_server::settings::{DatabaseType, ExistingDatabase};
 use asap_data_plane_server::{router, DataPlane};
-use asap_ingest_engine::IngestionOptions;
+use asap_ingest_engine::{IngestionOptions, WallClock};
 use asap_ingest_prometheus_remote_write::{Label, Sample, TimeSeries};
 use asap_query_engine::wall_clock_ms;
 use axum::body::Body;
@@ -152,7 +152,7 @@ async fn an_instant_query_is_answered_at_the_last_ready_time() {
         let (_, app) = install(plan(vec![every(QUERY, 10_000)], raw), None);
         write(&app, 1..=60).await;
         common::barrier(&app, 60_000).await;
-        for (asked, used) in [(50.5, 50), (59.999, 50), (62.0, 60), (100_000.0, 60)] {
+        for (asked, used) in [(50.5, 50), (59.999, 50), (62.0, 60), (150.0, 60)] {
             let answer = instant(&app, asked).await;
             assert_eq!(answer.values(), &sum_at(used), "raw {raw}, at {asked}");
             assert_eq!(answer.moved_to, Some(used.to_string()), "at {asked}");
@@ -162,9 +162,6 @@ async fn an_instant_query_is_answered_at_the_last_ready_time() {
             assert_eq!(answer.values(), &sum_at(exact), "raw {raw}");
             assert_eq!(answer.moved_to, None);
         }
-        // Without a time: now, long after the last sample.
-        let now = ask(&app, "query", QUERY, "").await;
-        assert_eq!(now.values(), &sum_at(60));
     }
 }
 
@@ -231,35 +228,84 @@ async fn a_range_query_is_answered_at_evaluation_times() {
 }
 
 /// A query refused because its data is no longer kept names the interval and
-/// the nearest time that works: that time is answered and the one before it
-/// is not.
+/// a later time, which is answered.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refusal_names_the_nearest_time_that_works() {
+async fn a_refusal_names_a_time_that_works() {
     for raw in [false, true] {
         let (_, app) = install(plan(vec![every(QUERY, 10_000)], raw), None);
         for end in (10..=300).step_by(10) {
             write(&app, end - 9..=end).await;
             common::barrier(&app, end * 1000).await;
         }
-        for refused in [instant(&app, 42.0).await, range(&app, 42, 300, 10).await] {
-            let reason = refused.refusal();
-            assert!(
-                reason.contains("prepares this query every 10 s"),
-                "{reason}"
-            );
-            let nearest: i64 = reason
-                .rsplit(' ')
-                .next()
-                .unwrap()
-                .parse()
-                .unwrap_or_else(|_| panic!("no time at the end of {reason:?}"));
-            assert_eq!(
-                instant(&app, nearest as f64).await.values(),
-                &sum_at(nearest)
-            );
-            instant(&app, (nearest - 10) as f64).await.refusal();
-            range(&app, nearest, 300, 10).await.values();
+        let refused = instant(&app, 42.0).await;
+        let reason = refused.refusal();
+        assert!(
+            reason.contains("prepares this query every 10 s")
+                && reason.ends_with("Try a later time, up to 300"),
+            "{reason}"
+        );
+        assert_eq!(instant(&app, 300.0).await.values(), &sum_at(300));
+        // A range with such a step is refused as a whole.
+        let refused = range(&app, 42, 300, 10).await;
+        assert!(refused.refusal().contains("every 10 s"));
+    }
+}
+
+/// When the newest data is too old for the time asked for, for example after
+/// the samples stopped, AsapDB does not answer from it: the query is refused,
+/// or forwarded to the existing database, which may have newer data.
+#[tokio::test(flavor = "multi_thread")]
+async fn old_data_does_not_answer_a_later_time() {
+    let database = ExistingDatabase::new(DatabaseType::Prometheus, "http://127.0.0.1:1");
+    for raw in [false, true] {
+        for existing_database in [None, Some(&database)] {
+            let (_, app) = install(plan(vec![every(QUERY, 10_000)], raw), existing_database);
+            write(&app, 1..=60).await;
+            common::barrier(&app, 60_000).await;
+            let now = ask(&app, "query", QUERY, "").await;
+            let later = range(&app, 3_000, 3_300, 10).await;
+            for answer in [instant(&app, 1_000.0).await, now, later] {
+                if existing_database.is_some() {
+                    assert_eq!(answer.status, StatusCode::BAD_GATEWAY, "{}", answer.body);
+                } else {
+                    let reason = answer.refusal();
+                    assert!(reason.contains("for, 60, is too long before"), "{reason}");
+                }
+            }
         }
+    }
+}
+
+/// Samples that arrive together, after a pause, are all kept: a raw scan is
+/// never answered from some of them. Between two arrivals the last ready time
+/// answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn samples_that_arrive_after_a_pause_are_kept() {
+    for (lateness_s, pause_s) in [(0, 5), (15, 45)] {
+        let clock = WallClock::manual(0);
+        let mut options = EngineOptions {
+            clock: clock.clone(),
+            ..common::test_options()
+        };
+        options.ingestion.allowed_lateness_ms = lateness_s as u64 * 1000;
+        let plan = plan(vec![every(QUERY, 10_000)], true);
+        let state = Arc::new(DataPlane::install(plan, options, None).unwrap());
+        let app = router(state.clone());
+        let mut sent_s = 0;
+        for now_s in (pause_s..=180).step_by(pause_s as usize) {
+            clock.set(now_s * 1000);
+            // The coordinator looks at the clock every 100 ms: it sees the
+            // new time before the samples come.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if let Some(ready) = Some((sent_s - lateness_s - 1) / 10 * 10).filter(|&t| t > 0) {
+                let answer = instant(&app, now_s as f64).await;
+                assert_eq!(answer.values(), &sum_at(ready), "at {now_s} s");
+            }
+            write(&app, sent_s + 1..=now_s).await;
+            common::barrier(&app, 0).await;
+            sent_s = now_s;
+        }
+        assert_eq!(state.engine.stats().samples_dropped_late, 0);
     }
 }
 
@@ -292,8 +338,8 @@ async fn a_long_range_is_answered_before_its_longest_windows_end() {
     assert_eq!(answer.moved_to.as_deref(), Some("30"));
 }
 
-/// A query listed with two intervals is answered at the latest ready time of
-/// either.
+/// An instant query listed with two intervals is answered at the latest ready
+/// time of either.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_query_listed_twice_uses_the_latest_time_of_either_interval() {
     let queries = vec![every(QUERY, 20_000), every(QUERY, 30_000)];
@@ -307,6 +353,35 @@ async fn a_query_listed_twice_uses_the_latest_time_of_either_interval() {
     // A step of 30 s is a multiple of the second interval only.
     let answer = range(&app, 95, 121, 30).await;
     assert_eq!(answer.values(), &json!([sum_at(90), sum_at(120)]));
+}
+
+/// A dashboard shows one query as a range, with a step of a minute, and as its
+/// current value, every 10 s. Every refresh of the range uses the same entry
+/// of the workload, so the older steps, which only the result cache still has,
+/// stay complete, also when some refreshes come before their last step is ready.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_query_listed_twice_always_uses_the_same_entry() {
+    const OVER_A_MINUTE: &str = "sum_over_time(data[1m])";
+    let mut panel = every(OVER_A_MINUTE, 60_000);
+    panel["range_evaluation"] = json!({"step_ms": 60_000, "span_ms": 1_200_000});
+    let queries = vec![panel, every(OVER_A_MINUTE, 10_000)];
+    let (_, app) = install(plan(queries, false), None);
+    for minute in 1..=60 {
+        for end in (minute * 60 - 50..=minute * 60).step_by(10) {
+            write(&app, end - 9..=end).await;
+            common::barrier(&app, end * 1000).await;
+            // For three minutes each: when the step at the minute is ready,
+            // then 10 s too early for it.
+            let refresh = minute * 60 - if minute / 3 % 2 == 0 { 0 } else { 10 };
+            if end == refresh && minute > 1 {
+                let (first, last) = ((minute * 60 - 1200).max(60), minute * 60);
+                let parameters = format!("&start={first}&end={last}&step=60");
+                let answer = ask(&app, "query_range", OVER_A_MINUTE, &parameters).await;
+                let steps = answer.values().as_array().unwrap().len() as i64;
+                assert_eq!(steps, (end - first) / 60 + 1, "at {end} s");
+            }
+        }
+    }
 }
 
 /// A query at times the workload lists has no interval: it is evaluated at
@@ -339,7 +414,7 @@ async fn moved_requests_share_the_result_cache() {
     write(&app, 1..=60).await;
     common::barrier(&app, 60_000).await;
     instant(&app, 60.0).await.values();
-    for asked in [61.0, 62.5, 1_000.0] {
+    for asked in [61.0, 62.5, 69.0] {
         instant(&app, asked).await.values();
     }
     range(&app, 63, 70, 10).await.values();
@@ -368,32 +443,30 @@ async fn with_an_existing_database_only_a_query_without_a_ready_time_is_forwarde
     }
 }
 
-/// When the samples stop, the last ready time still follows the clock, so a
+/// When the samples stop, the windows of views still close by the clock, so a
 /// query sent now stops returning the last values, as in Prometheus.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_query_sent_now_goes_empty_after_the_samples_stop() {
     const EVERY_SECOND: &str = "sum_over_time(data[1s])";
-    for raw in [false, true] {
-        let options = EngineOptions {
-            ingestion: IngestionOptions {
-                allowed_lateness_ms: 0,
-                ..IngestionOptions::default()
-            },
-            ..EngineOptions::default()
-        };
-        let plan = plan(vec![every(EVERY_SECOND, 1_000)], raw);
-        let app = router(Arc::new(DataPlane::install(plan, options, None).unwrap()));
-        let now_s = wall_clock_ms() / 1000;
-        write(&app, now_s - 5..=now_s).await;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let answer = ask(&app, "query", EVERY_SECOND, "").await;
-            let result = &answer.body["data"]["result"];
-            if answer.status == StatusCode::OK && result == &json!([]) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "raw {raw}: {}", answer.body);
-            tokio::time::sleep(Duration::from_millis(200)).await;
+    let options = EngineOptions {
+        ingestion: IngestionOptions {
+            allowed_lateness_ms: 0,
+            ..IngestionOptions::default()
+        },
+        ..EngineOptions::default()
+    };
+    let plan = plan(vec![every(EVERY_SECOND, 1_000)], false);
+    let app = router(Arc::new(DataPlane::install(plan, options, None).unwrap()));
+    let now_s = wall_clock_ms() / 1000;
+    write(&app, now_s - 5..=now_s).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let answer = ask(&app, "query", EVERY_SECOND, "").await;
+        let result = &answer.body["data"]["result"];
+        if answer.status == StatusCode::OK && result == &json!([]) {
+            break;
         }
+        assert!(Instant::now() < deadline, "{}", answer.body);
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }

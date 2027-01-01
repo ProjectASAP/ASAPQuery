@@ -587,6 +587,12 @@ impl EngineOptions {
     /// The options of the query engine, with an existing database beside it
     /// or not.
     pub(crate) fn query(&self, has_existing_database: bool) -> QueryOptions {
+        // A window that a collector builds waits for its state instead.
+        let collector_wait_ms = if self.collector.views.is_empty() {
+            0
+        } else {
+            self.collector.close_wait_ms
+        };
         QueryOptions {
             run_memory_limit_bytes: self.run_memory_limit_bytes,
             query_time_results_max_bytes: self.query_time_results_max_bytes,
@@ -595,9 +601,21 @@ impl EngineOptions {
             view_retention_margin_ms: self.ingestion.view_retention_margin_ms,
             has_existing_database,
             label_pushdown: self.label_pushdown,
+            max_answer_delay_ms: self
+                .ingestion
+                .allowed_lateness_ms
+                .max(collector_wait_ms)
+                .saturating_add(SAMPLE_DELAY_ALLOWANCE_MS),
         }
     }
 }
+
+/// How long the newest sample may be behind the clock before the queries
+/// count the data as too old ([`QueryOptions::max_answer_delay_ms`]): the
+/// minute between two scrapes at Prometheus' default interval, and half a
+/// minute to deliver them. Only plans that scan raw samples need it, since the
+/// windows of views also close by the clock.
+const SAMPLE_DELAY_ALLOWANCE_MS: u64 = 90_000;
 
 /// The cold tier of a data plane persisting its views: the window cache
 /// with its budget (the option, else from the cgroup's `memory.max`, else
@@ -717,8 +735,7 @@ mod query_engine_tests {
 
     /// A planned query at a time whose window is not stored, here from before
     /// the first sample with no stream start declared, is not ready; a range
-    /// with such a step is not ready either. With an existing database to
-    /// forward to, no nearest time is searched for.
+    /// with such a step is not ready either.
     #[tokio::test]
     async fn a_window_that_is_not_stored_is_not_ready() {
         let mut options = test_support::options();
@@ -733,7 +750,7 @@ mod query_engine_tests {
             unreachable!();
         };
         assert!(
-            why.contains("for the time -60") && !why.contains("nearest"),
+            why.contains("every 10 s") && why.ends_with("Try a later time, up to 30"),
             "{why}"
         );
         assert_eq!(

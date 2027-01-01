@@ -194,11 +194,6 @@ const MAX_PANE_WIDTH_MS: i64 = 60_000;
 /// samples sent before the stream went idle that are still in flight.
 const IN_FLIGHT_SAMPLES_WAIT_MS: i64 = 1_000;
 
-/// While no sample arrives, how far the idle watermark moves at a time when
-/// no window closes, for the queries that scan raw samples
-/// ([`Ingestion::idle_closes_at`]): each move flushes every shard.
-const IDLE_RAW_SCAN_STEP_MS: i64 = 1_000;
-
 /// A refresh group's window `(end_ms - W, end_ms]` that the watermark has
 /// passed, to refresh; `group` indexes the plan's ingestion refresh groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -780,30 +775,21 @@ impl Ingestion {
     }
 
     /// Whether the idle watermark at monotonic `now_monotonic_ms` would
-    /// close a window, or move by [`IDLE_RAW_SCAN_STEP_MS`] when queries scan
-    /// raw samples: such a query is answered at times up to the watermark, so
-    /// without this it would repeat its last answer for as long as no sample
-    /// arrives. The coordinator then flushes every shard and moves the
-    /// watermark at that flush ([`Self::advance_idle`]), so samples still
-    /// queued count first.
+    /// close a window: the coordinator then flushes every shard and moves it
+    /// at that flush ([`Self::advance_idle`]), so samples still queued
+    /// count first.
     pub(crate) fn idle_closes_at(&self, now_monotonic_ms: i64) -> bool {
         let idle = self.idle_watermark_at(now_monotonic_ms);
-        let moves_by = |from: Option<i64>, step_ms: i64, idle: Option<i64>| match (from, idle) {
-            (Some(from), Some(idle)) => from.saturating_add(step_ms) <= idle,
-            _ => false,
-        };
-        if self.queries_read_raw_data()
-            && moves_by(self.watermark_ms(), IDLE_RAW_SCAN_STEP_MS, idle)
-        {
-            return true;
-        }
         self.groups.iter().any(|group| {
             let idle = if group.collector {
                 self.collector_idle_at(group, now_monotonic_ms)
             } else {
                 idle
             };
-            moves_by(group.refreshed_through, group.width_ms, idle)
+            match (group.refreshed_through, idle) {
+                (Some(through), Some(idle)) => through.saturating_add(group.width_ms) <= idle,
+                _ => false,
+            }
         })
     }
 
