@@ -14,7 +14,8 @@ The metrics AsapDB exposes about itself.
   threads have exited.
 - `GET /api/v1/status/asap` returns JSON: `state`
   (`running`, `planning` or `not ready`) and, once the plan is installed, `plan_id` and `queries` (the
-  installed plan's id and queries), `watermark_ms` (ingestion's watermark,
+  installed plan's id and queries), `query_sources` (for each query, the raw
+  samples, summaries or views that its answer comes from), `watermark_ms` (ingestion's watermark,
   `null` before it has one), `samples_queued`,
   `precompute_backlog` (`windows waiting` in `asapdb status`), `ingestion` (samples accepted, duplicate, dropped
   late, dropped future, unrouted, merged late; windows refreshed, failed,

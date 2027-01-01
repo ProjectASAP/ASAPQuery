@@ -20,6 +20,7 @@ pub fn asap_data_plane_server::engine::EngineHandle::persist_backlog_windows(&se
 pub fn asap_data_plane_server::engine::EngineHandle::plan_id(&self) -> &str
 pub fn asap_data_plane_server::engine::EngineHandle::precompute_backlog(&self) -> u64
 pub fn asap_data_plane_server::engine::EngineHandle::query_engine(&self) -> &alloc::rcs::arc::Arc<asap_query_engine::dispatcher::QueryEngine>
+pub fn asap_data_plane_server::engine::EngineHandle::query_sources(&self) -> &[alloc::string::String]
 pub fn asap_data_plane_server::engine::EngineHandle::query_time_results(&self) -> &asap_query_engine::query_time_results::QueryTimeResults<asap_query_engine::QueryRunError>
 pub fn asap_data_plane_server::engine::EngineHandle::queued_samples(&self) -> u64
 pub fn asap_data_plane_server::engine::EngineHandle::render_metrics(&self) -> alloc::string::String

@@ -195,6 +195,8 @@ served.
 engine has stopped). A server that has not installed its plan returns nothing
 else. The other fields are `plan_id` (the installed
 plan's id, its DAG's hash), `queries` (the plan's queries, in root order),
+`query_sources` (where the answer of each query comes from, in the order of
+`queries`, see below),
 `watermark_ms` (ingestion's watermark in milliseconds, the one
 `asap_watermark_lag_seconds` measures; `null` before ingestion has one),
 `samples_queued`, `precompute_backlog`, `ingestion` (the
@@ -205,6 +207,21 @@ engine's counters: `samples_accepted`, `samples_duplicate`,
 `windows_closed_by_wall_clock`, `windows_already_stored`) and `raw_forward` (the
 writes to the existing database with `ingest_through: asapdb`, else `null`). `asapdb status` prints it with the
 sample counts and raw data from `/metrics`.
+
+Each text in `query_sources` is for a person to read, and its wording can change.
+`asapdb plan` prints the same texts, except for views that a collector computes.
+The text names the data that the answer is computed from, and how many other queries
+share that data. A `; ` separates several sources. Examples:
+
+- `raw samples of sensor_reading`: AsapDB reads the samples when the query runs.
+- `DDSketch by (region), built at query time from raw samples of sensor_reading,
+  shared with 3 other queries`: AsapDB builds one summary per region when a query
+  runs. The 3 other queries use the same summary when they ask for the same time.
+- `view 1: sum per series, computed ahead of time every 10 s from raw samples of
+  sensor_reading`: AsapDB has stored the sums before the query runs.
+- `view 1: sum per series, received from the collector every 10 s`: the collector
+  computes the sums.
+- `no stored data`: the query reads no samples, such as `vector(1)`.
 
 `GET /metrics` returns, in the Prometheus text format:
 
