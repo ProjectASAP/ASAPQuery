@@ -26,7 +26,7 @@
         },
         "regex": "/query=\"(?<value>[^\"]+)\",\\s*text=\"(?<text>.*)\"}/",
         "refresh": 2,
-        "sort": 3
+        "sort": 0
       },
       {
         "name": "series",
@@ -164,6 +164,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "noValue": "No answers yet: both systems first need the data of the query's whole window.",
           "color": {
             "mode": "palette-classic-by-name"
           },
@@ -264,6 +265,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "noValue": "No answers yet: both systems first need the data of the query's whole window.",
           "color": {
             "mode": "palette-classic-by-name"
           },
