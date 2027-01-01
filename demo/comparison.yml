@@ -29,8 +29,8 @@ services:
 
   grafana:
     environment:
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dashboards/comparison.json
-    volumes: ["../demo/comparison.json:/etc/dashboards/comparison.json:ro"]
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/demo/comparison.json
+    volumes: ["../demo/comparison.json:/etc/demo/comparison.json:ro"]
 
   asapdb:
     volumes: ["../demo/asapdb.yaml:/asapdb.yaml:ro"]
@@ -40,6 +40,13 @@ services:
   compared: {cpus: "${CPUS:-0}", mem_limit: "${MEMORY:-0}"}
 
 configs:
+  # Only the comparison: the pages of the deployment and of the quickstart show
+  # AsapDB alone, or the quickstart's queries.
+  grafana-dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - {name: demo, type: file, options: {path: /etc/demo}}
   comparison-scrape:
     content: |
       scrape_configs:

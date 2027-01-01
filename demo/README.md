@@ -51,6 +51,11 @@ sample data ──> compared <─┘
 
 ## Reading the dashboard
 
+The page shows, from top to bottom, both systems' answers to one query, side by
+side, then their CPU, memory and disk, their latency, and the error of AsapDB's
+answers. Select the query, and the series of its answer, at the top. This works
+for every workload, because the graphs show the answers that the comparison got.
+
 - **Cost in drop-in mode** counts the database behind AsapDB on AsapDB's side:
   you run both. VictoriaMetrics takes memory according to what it may use, so
   without `MEMORY` its number depends on the machine.
