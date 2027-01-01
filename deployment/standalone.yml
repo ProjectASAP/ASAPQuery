@@ -68,7 +68,7 @@ services:
 
   sample-data:
     build:
-      context: https://github.com/ProjectASAP/ASAPBench.git#bd6c19e3aec7cb0017b1d3ee41bc5bc2e96aff6c
+      context: https://github.com/ProjectASAP/ASAPBench.git#bb65e7998b0bb7163cd8e79fa314e965b26ecf47
       dockerfile: aqpbm-datagen/Dockerfile
     image: asapbench-datagen
     scale: ${SAMPLE_DATA:-1}
