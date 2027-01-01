@@ -196,7 +196,7 @@ engine has stopped). A server that has not installed its plan returns nothing
 else. The other fields are `plan_id` (the installed
 plan's id, its DAG's hash), `queries` (the plan's queries, in root order),
 `query_sources` (where the answer of each query comes from, in the order of
-`queries` and in the words of `asapdb plan`, see below),
+`queries`, see below),
 `watermark_ms` (ingestion's watermark in milliseconds, the one
 `asap_watermark_lag_seconds` measures; `null` before ingestion has one),
 `samples_queued`, `precompute_backlog`, `ingestion` (the
@@ -209,6 +209,7 @@ writes to the existing database with `ingest_through: asapdb`, else `null`). `as
 sample counts and raw data from `/metrics`.
 
 Each text in `query_sources` is for a person to read, and its wording can change.
+`asapdb plan` prints the same texts, except for views that a collector computes.
 The text names the data that the answer is computed from, and how many other queries
 share that data. A `; ` separates several sources. Examples:
 

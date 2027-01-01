@@ -120,10 +120,15 @@ pub(crate) fn query_sources(
         .collect();
     let text = |query: &BTreeMap<AnswerSource, BTreeSet<_>>| {
         let texts = query.iter().map(|(source, kept)| {
-            // The queries that share `source`, with `query` itself.
-            let sharing = queries.iter().filter(|other| {
-                let other = other.get(source);
-                other.is_some_and(|other| !other.is_disjoint(kept))
+            // The queries that share `source`, with `query` itself. Another
+            // query may build a summary from the raw samples that this one
+            // reads, so all its kept nodes count for raw samples.
+            let sharing = queries.iter().filter(|other| match source {
+                AnswerSource::RawSamples(_) => other.values().any(|other| !other.is_disjoint(kept)),
+                AnswerSource::Node(_) => {
+                    let other = other.get(source);
+                    other.is_some_and(|other| !other.is_disjoint(kept))
+                }
             });
             let shared = match sharing.count() {
                 1 => String::new(),
@@ -230,7 +235,7 @@ fn summary_name(schema: &Schema) -> String {
     if labels.contains(&PROMQL_SERIES_IDENTITY) {
         format!("{summary} per series")
     } else if labels.is_empty() {
-        format!("{summary} over all samples")
+        format!("{summary} over all series")
     } else {
         format!("{summary} by ({})", labels.join(", "))
     }
@@ -384,6 +389,18 @@ mod tests {
             [shared, &format!("{shared}; raw samples of h")]
         );
         assert_eq!(sources_of(&[sum, sum]), [shared; 2]);
+        // Two queries build a sketch from the same samples.
+        let sketch = "DDSketch by (region), built at query time from raw samples of g, \
+                      shared with 1 other query";
+        let raw = "raw samples of g, shared with 3 other queries";
+        let quantiles = [
+            "quantile by (region) (0.9, g)",
+            "quantile by (region) (0.5, g)",
+        ];
+        assert_eq!(
+            sources_of(&[quantiles[0], quantiles[1], "sum by (region) (g)", "sum(g)"]),
+            [sketch, sketch, raw, raw]
+        );
         assert_eq!(
             sources_of(&[sum, "max by (job) (h)"]),
             ["raw samples of g", "raw samples of h"]
