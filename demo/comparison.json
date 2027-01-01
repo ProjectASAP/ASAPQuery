@@ -721,7 +721,7 @@
     {
       "type": "table",
       "title": "By query",
-      "description": "Latencies over the last 5 minutes. 'By the plan' is the share of the requests that AsapDB answered from its plan; the rest it refused or, in drop-in mode, forwarded to the database. The error is of the latest answer.",
+      "description": "Latencies over the last 5 minutes. 'By the plan' is the share of the requests that AsapDB answered from its plan. The error is of the latest answer.",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring"

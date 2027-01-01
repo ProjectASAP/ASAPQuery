@@ -54,8 +54,7 @@ sample data ──> compared <─┘
   asks at multiples of the query's interval, the only times that the plan answers
   ([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
 - **Only answers from AsapDB's plan count** as AsapDB's, in latency and in
-  error. In drop-in mode, the database answers what the plan cannot; the
-  dashboard counts those as not answered by AsapDB.
+  error. An answer from the database behind AsapDB does not.
 - **The error** is measured against the compared system, which is a reference
   and not always the truth. VictoriaMetrics computes `rate()` and
   `increase()` differently from Prometheus, so they differ even when AsapDB is
