@@ -1,0 +1,3 @@
+# In drop-in mode, Prometheus behind AsapDB: the same limits as the two systems.
+services:
+  database: {cpus: "${CPUS:-0}", mem_limit: "${MEMORY:-0}"}

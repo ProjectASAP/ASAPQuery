@@ -60,9 +60,12 @@ sample data ──> compared <─┘
   has the data of their whole window, while the compared system answers from the
   part it has. The two start to get data at slightly different moments, so the
   first answers also differ.
-- **Answers are about 20 s old.** AsapDB waits 15 s for late samples before it
-  computes a window, so the comparison asks both systems for a time 20 s ago. It
-  asks at multiples of the query's interval, the only times that the plan answers
+- **Neither system waits for late samples here**, so that their latencies compare:
+  AsapDB waits 15 s by default, and VictoriaMetrics hides the newest 30 s. Both
+  are set to 0 in the demo, and only there.
+- **Every query asks both systems for the time 5 s ago**, so that the newest
+  samples have arrived. It asks at multiples of the query's interval, because
+  AsapDB refuses some queries at other times
   ([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
 - **Only answers from AsapDB's plan count** as AsapDB's, in latency and in
   error. An answer from the database behind AsapDB does not.

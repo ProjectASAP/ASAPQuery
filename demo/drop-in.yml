@@ -4,4 +4,4 @@ include:
       - ../deployment/drop-in.yml
       - ${COMPARED_SYSTEM:-prometheus}.yml
       - comparison.yml
-      - database-limits.yml
+      - database-${DATABASE:-prometheus}.yml
