@@ -34,6 +34,8 @@ use std::process::Command;
 
 use serde_json::{json, Map, Value};
 
+#[path = "plan_contracts.rs"]
+mod plan_contracts;
 #[path = "sketch_plan_snapshots.rs"]
 mod sketch_plan_snapshots;
 
@@ -322,6 +324,11 @@ fn corpus_plans_match_snapshots() {
                 &args,
                 &scratch,
             );
+            failures.extend(
+                plan_contracts::contract_violations(&document)
+                    .iter()
+                    .map(|violation| format!("{name}/{id}: {violation}")),
+            );
             let actual = serde_json::to_string_pretty(&snapshot_of(&document)).unwrap() + "\n";
             let path = dir.join(format!("{id}.json"));
             if update {
@@ -353,7 +360,7 @@ fn corpus_plans_match_snapshots() {
     std::fs::remove_dir_all(&scratch).unwrap();
     assert!(
         failures.is_empty(),
-        "{} snapshot(s) differ; regenerated ones are in {}.\n\
+        "{} snapshot(s) differ or plans break a contract; regenerated ones are in {}.\n\
          If the change is intended, run with UPDATE_SNAPSHOTS=1 and explain it \
          under \"Snapshot changes\" in the PR.\n\n{}",
         failures.len(),

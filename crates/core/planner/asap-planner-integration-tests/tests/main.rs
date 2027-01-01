@@ -34,6 +34,7 @@ mod pass2_promql;
 mod pass2_sql;
 mod per_query_accuracy_targets;
 mod per_series_exact_execution;
+mod plan_costs_by_hand;
 mod plan_sharing;
 mod production_rollup_workloads;
 mod promql_series_execution;
