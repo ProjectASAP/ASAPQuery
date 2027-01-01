@@ -401,20 +401,16 @@ impl CompiledQueries {
         let schema = compiled
             .output_schema(root as u64)
             .map_err(|e| QueryRunError::Execution(e.to_string()))?;
-        let answer = Arc::new(result_samples(&schema, &batches)?);
+        let samples = result_samples(&schema, &batches)?;
         if let Some(cache) = &self.result_cache {
             let final_answer = !self.reads_raw_data.contains(&root)
                 || watermark_ms.is_some_and(|watermark| time_ms <= watermark);
             if final_answer {
-                cache.insert(
-                    root,
-                    time_ms,
-                    answer.clone(),
-                    snapshot.storage_snapshot.views().revision(),
-                );
+                let views_revision = snapshot.storage_snapshot.views().revision();
+                return Ok(cache.insert(root, time_ms, samples, Some(views_revision)));
             }
         }
-        Ok(answer)
+        Ok(Arc::new(samples))
     }
 
     /// `node`'s output at `time_ms`: from the query-time partition when it

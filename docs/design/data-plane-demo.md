@@ -639,11 +639,13 @@ keeps a rollup result cache for this; the data plane keeps one too
   the data plane knows.
 - A range request looks up every step and sends only the missing ones
   through the bounded worker fan-out (and `OneEvaluation` single flight).
-- Eviction: beyond `query.result_cache_max_bytes` (default 256 MiB, estimated
-  from entries, labels and samples) the least recently used go. An answer's
-  age never drops it: a range reads steps as old as its span, and the plan
-  keeps their inputs only for one refresh. `query.result_cache: false`
-  turns it off.
+- Eviction: beyond `query.result_cache_max_bytes` (default 256 MiB) the
+  least recently used go. The bytes are the entries, their samples (16 bytes
+  each) and the label maps. All answers share one map per label set, counted
+  once while an answer holds it; an input series' own map is not counted, as
+  it is kept anyway. An answer's age never drops it: a range reads steps as
+  old as its span, and the plan keeps their inputs only for one refresh.
+  `query.result_cache: false` turns it off.
 - Metrics: `asap_result_cache_{hits,misses,evictions}_total`,
   `asap_result_cache_{entries,bytes}`, and per query
   `asap_range_query_steps_total` and `asap_range_query_steps_cached_total`.
