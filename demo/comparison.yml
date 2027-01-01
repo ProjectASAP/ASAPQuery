@@ -4,6 +4,7 @@ services:
   comparison:
     build: https://github.com/ProjectASAP/ASAPBench.git#90b0f2b0855600acc4df536c1361d4ac7ede8246:tools/live-comparison
     restart: unless-stopped
+    init: true  # without it, the program ignores the signal to stop
     environment:
       ASAPDB_URL: http://asapdb:8088
       COMPARED_URL: http://compared:9090

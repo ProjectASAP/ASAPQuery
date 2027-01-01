@@ -1218,7 +1218,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 145
+                "value": 160
               }
             ]
           },
@@ -1234,7 +1234,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 145
+                "value": 160
               }
             ]
           },
@@ -1246,7 +1246,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 70
+                "value": 60
               }
             ]
           },
@@ -1318,7 +1318,7 @@
             "properties": [
               {
                 "id": "custom.minWidth",
-                "value": 100
+                "value": 90
               },
               {
                 "id": "custom.inspect",
