@@ -74,6 +74,8 @@ jobs:
           docker compose -f deployment/standalone.yml config --quiet
           for database in prometheus victoriametrics; do
             DATABASE=$database docker compose -f deployment/drop-in.yml config --quiet
+            COMPARED_SYSTEM=$database docker compose -f demo/standalone.yml config --quiet
+            COMPARED_SYSTEM=$database docker compose -f demo/drop-in.yml config --quiet
           done
 
       # Links in every tracked Markdown file (published pages stay inside the

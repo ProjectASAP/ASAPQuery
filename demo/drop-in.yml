@@ -1,0 +1,6 @@
+name: asapdb
+include:
+  - path:
+      - ../deployment/drop-in.yml
+      - ${COMPARED_SYSTEM:-prometheus}.yml
+      - comparison.yml

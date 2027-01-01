@@ -1,0 +1,26 @@
+# VictoriaMetrics as the compared system, with its own sample data for the same
+# workload. It shares nothing with AsapDB. On its own:
+#
+#   docker compose -f demo/victoriametrics.yml up -d
+name: asapdb
+services:
+  compared:
+    image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+    restart: unless-stopped
+    command: [--storageDataPath=/storage, --httpListenAddr=:9090]
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:9091:9090"]
+    volumes: [compared:/storage]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, "http://127.0.0.1:9090/health"]
+      interval: 5s
+      start_period: 1m
+      start_interval: 1s
+
+  compared-data:
+    extends: {file: ../deployment/standalone.yml, service: sample-data}
+    command: [--workload=/workload.json, "--url=http://compared:9090/api/v1/write"]
+    depends_on: !override
+      compared: {condition: service_healthy}
+
+volumes:
+  compared:

@@ -1,0 +1,37 @@
+# The comparison itself, added by standalone.yml and drop-in.yml: it sends the
+# workload's queries to both systems and measures them, and Grafana shows it.
+services:
+  comparison:
+    build: https://github.com/ProjectASAP/ASAPBench.git#ce890d65565614952f283911d54310d7f8046b01:tools/live-comparison
+    restart: unless-stopped
+    environment:
+      ASAPDB_URL: http://asapdb:8088
+      COMPARED_URL: http://compared:9090
+      COMPARED_NAME: ${COMPARED_SYSTEM:-prometheus}
+      PROJECT: ${COMPOSE_PROJECT_NAME}
+    volumes:
+      - ${WORKLOAD:-../docs/examples/user-guide/quickstart-workload.json}:/workload.json:ro
+      # For the containers' CPU and memory. Whoever can use this socket controls Docker.
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      asapdb: {condition: service_healthy}
+      compared: {condition: service_healthy}
+
+  monitoring:
+    configs: [{source: comparison-scrape, target: /etc/prometheus/scrape.d/comparison.yml}]
+
+  grafana:
+    environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dashboards/comparison.json
+    volumes: ["../demo/comparison.json:/etc/dashboards/comparison.json:ro"]
+
+  # The same limits for both systems; 0 is no limit.
+  asapdb: {cpus: "${CPUS:-0}", mem_limit: "${MEMORY:-0}"}
+  compared: {cpus: "${CPUS:-0}", mem_limit: "${MEMORY:-0}"}
+
+configs:
+  comparison-scrape:
+    content: |
+      scrape_configs:
+        - job_name: comparison
+          static_configs: [{targets: ["comparison:9100"]}]
