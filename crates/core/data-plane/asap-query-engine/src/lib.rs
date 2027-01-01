@@ -410,7 +410,6 @@ impl CompiledQueries {
                     root,
                     time_ms,
                     answer.clone(),
-                    watermark_ms,
                     snapshot.storage_snapshot.views().revision(),
                 );
             }

@@ -272,3 +272,67 @@ async fn a_sample_behind_the_watermark_does_not_change_final_answers() {
     }
     assert_eq!(answers[0], answers[1]);
 }
+
+/// A plan that reads only raw samples keeps them for one refresh, so a
+/// dashboard's older steps come from the result cache. However long the
+/// range, once the cache holds one span, every refresh is answered: here
+/// 1 h at 60 s steps, refreshed every 60 s and opened after 1 h of data.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refreshed_range_over_raw_samples_is_answered_once_one_span_is_cached() {
+    const QUERY: &str = "max by (job) (data)";
+    const SPAN_S: i64 = 3_600;
+    const STEP_S: i64 = 60;
+    let workload = serde_json::from_value(json!({
+        "query_workload": {"language": "promql", "repeating_queries": [{
+            "query": QUERY,
+            "demand": {"fixed_interval_at": {"interval": STEP_S * 1_000, "evaluation_phase": 0}},
+            "requirements": {},
+            "predictability": {"predictable": {"known_at": null}},
+            "range_evaluation": {"step_ms": STEP_S * 1_000, "span_ms": SPAN_S * 1_000},
+        }]},
+        "data_workload": {"arrival": {"ingesting": {"rows_per_second": 2.0 / 15.0}},
+          "sources": {"data": {"series_count": 2, "sample_interval": 15000,
+            "metric_type": "gauge", "column_signs": {"value": "non_negative"}}}},
+    }))
+    .unwrap();
+    let plan = asap_data_plane_server::planning::plan_workload(&workload, &common::inputs(true))
+        .unwrap()
+        .0;
+    assert!(
+        plan.materialized_views().unwrap().is_empty(),
+        "the plan reads raw samples only"
+    );
+    let (app, _) = data_plane(serde_json::to_string(&plan).unwrap(), true);
+    let samples = |from_s: i64, to_s: i64| -> Vec<i64> {
+        (from_s / 15 + 1..=to_s / 15).map(|n| n * 15_000).collect()
+    };
+    write(&app, "data", &samples(0, SPAN_S), SPAN_S * 1_000).await;
+    let steps_per_span = SPAN_S / STEP_S;
+    for refresh in 0..=steps_per_span + 30 {
+        let now_s = SPAN_S + refresh * STEP_S;
+        if refresh > 0 {
+            write(&app, "data", &samples(now_s - STEP_S, now_s), now_s * 1_000).await;
+        }
+        let uri = range_uri(QUERY, now_s - SPAN_S, now_s, STEP_S);
+        let (status, _, body) = common::get(&app, &uri).await;
+        if refresh < steps_per_span {
+            continue;
+        }
+        assert_eq!(status, StatusCode::OK, "refresh {refresh}: {body}");
+        let result = body["data"]["result"].as_array().unwrap();
+        assert_eq!(result.len(), 2);
+        for series in result {
+            // `write` gives job0 the value `t` and job1 `2 t` at `t` s.
+            let scale = if series["metric"]["job"] == "job0" {
+                1
+            } else {
+                2
+            };
+            let expected: Vec<Value> = (0..=steps_per_span)
+                .map(|step| now_s - SPAN_S + step * STEP_S)
+                .map(|t| json!([t as f64, (t * scale).to_string()]))
+                .collect();
+            assert_eq!(series["values"], json!(expected), "refresh {refresh}");
+        }
+    }
+}
