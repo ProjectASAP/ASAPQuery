@@ -160,7 +160,7 @@ impl ExecutorQueryEngine {
             }
         }
         let Some(workers) = self.installed() else {
-            return Ok(EngineQueryResult::NotReady);
+            return Ok(EngineQueryResult::NotReady("no plan is installed".into()));
         };
         let result = match request.eval {
             QueryEval::Instant { time_ms } => workers
@@ -183,7 +183,9 @@ impl ExecutorQueryEngine {
         };
         match result {
             Ok(result) => Ok(EngineQueryResult::Ready { result }),
-            Err(unanswered) if unanswered.is_not_ready() => Ok(EngineQueryResult::NotReady),
+            Err(unanswered) if unanswered.is_not_ready() => {
+                Ok(EngineQueryResult::NotReady(unanswered.to_string()))
+            }
             Err(error) => Err(QueryEngineError::new(error.to_string())),
         }
     }
@@ -303,7 +305,7 @@ mod tests {
         let instant = request(QueryEval::Instant { time_ms: 30_000 });
         assert_eq!(
             engine.execute(&source(1), &instant).await,
-            Ok(EngineQueryResult::NotReady)
+            Ok(EngineQueryResult::NotReady("no plan is installed".into()))
         );
         let parallelism =
             asap_planner::plan_parallelism(&plan, &asap_planner::ParallelismInputs::default())
@@ -324,11 +326,16 @@ mod tests {
             end_ms: 30_000,
             step_ms: 10_000,
         });
-        for (plan, request) in [(2, &instant), (1, &instant), (1, &range)] {
-            assert_eq!(
-                engine.execute(&source(plan), request).await,
-                Ok(EngineQueryResult::NotReady)
-            );
+        for (plan, request, expected) in [
+            (2, &instant, "the plan changed"),
+            (1, &instant, "no rows tiling"),
+            (1, &range, "no rows tiling"),
+        ] {
+            let result = engine.execute(&source(plan), request).await;
+            let Ok(EngineQueryResult::NotReady(reason)) = result else {
+                panic!("{result:?}");
+            };
+            assert!(reason.contains(expected), "{reason}");
         }
         // At most `MAX_RANGE_STEPS` steps after the start, as the Prometheus
         // routes allow: a longer range is refused, not evaluated.
@@ -339,12 +346,12 @@ mod tests {
                 step_ms: 1_000,
             })
         };
-        assert_eq!(
+        assert!(matches!(
             engine
                 .execute(&source(1), &steps(crate::MAX_RANGE_STEPS))
                 .await,
-            Ok(EngineQueryResult::NotReady)
-        );
+            Ok(EngineQueryResult::NotReady(_))
+        ));
         let refused = engine
             .execute(&source(1), &steps(crate::MAX_RANGE_STEPS + 1))
             .await

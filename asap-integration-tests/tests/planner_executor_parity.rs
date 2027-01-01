@@ -1601,6 +1601,35 @@ async fn only_the_planned_absolute_bound_and_tab_separated_are_the_plans() {
     assert_eq!(clickhouse_response(&app, tsv).await.0, StatusCode::OK);
 }
 
+/// A planned SQL query refused for its data says what is missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_sql_query_gives_the_reason() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sql");
+    let workload: PlanningWorkload =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("absolute-bound.json")).unwrap())
+            .unwrap();
+    let (_, tables) = sql_workload();
+    let inputs = DeploymentInputs {
+        sql_tables: tables,
+        ..DeploymentInputs::default()
+    };
+    let (plan, _) = plan_workload(&workload, &inputs).unwrap();
+    let options = EngineOptions::default();
+    let state =
+        Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
+    let query = at_time(&plan.query_texts[0], EVALUATION_MS);
+    let request = Request::post("/clickhouse/query")
+        .body(Body::from(query))
+        .unwrap();
+    let (status, execution, body) = clickhouse_response(&router(state), request).await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(
+        (status, execution.as_deref()),
+        (StatusCode::NOT_IMPLEMENTED, Some("refused"))
+    );
+    assert!(body.starts_with("no sample was received"), "{body}");
+}
+
 /// The same SQL shapes, planned with raw samples kept, answered by the
 /// data plane and by ClickHouse over the same rows, none on a window's
 /// bound (where the planned window differs from SQL's:
