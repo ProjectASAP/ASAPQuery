@@ -56,9 +56,15 @@ Settings are environment variables:
 
 Use the same values every time you run `up`.
 
-**Disk usage:** Prometheus writes about 20 GB per hour with the default workload (estimate).
-It deletes old data at about 20 GB, and VictoriaMetrics after one day. The demo does not
-restart after a reboot.
+**Disk usage:** With the default workload, Prometheus writes about 20 GB per hour, and
+VictoriaMetrics about 10 GB. In drop-in mode, the database behind AsapDB also stores the
+data.
+
+- Prometheus has a size limit of 20 GB, but it deletes nothing in about the first 3 hours.
+  By then it can use about 60 GB.
+- VictoriaMetrics deletes data after one day.
+
+Stop the demo when you do not need it. It does not restart after a reboot.
 
 ## Components
 

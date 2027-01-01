@@ -1,8 +1,10 @@
 # The parts that differ between Prometheus and VictoriaMetrics. Nothing here is
 # started by itself: comparison.yml and database.yml take the service they need.
 services:
-  # The compared system, for comparison.yml. Both limit the disk space that a forgotten
-  # demo can take: Prometheus by its size, VictoriaMetrics, which cannot do that, by time.
+  # The compared system, for comparison.yml. Both delete old data, so that a forgotten
+  # demo does not fill the disk without end: Prometheus by size, VictoriaMetrics, which
+  # cannot do that, by time. Prometheus deletes only finished blocks, the first after
+  # about 3 hours, so it can exceed its size limit.
   prometheus:
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     command:
