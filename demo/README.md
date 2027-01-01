@@ -62,7 +62,8 @@ data.
 
 - Prometheus has a size limit of 20 GB, but it deletes nothing in about the first 3 hours.
   By then it can use about 60 GB.
-- VictoriaMetrics deletes data after one day.
+- VictoriaMetrics has no size limit. It deletes data after one day, and can use about
+  240 GB by then.
 
 Stop the demo when you do not need it. It does not restart after a reboot.
 
