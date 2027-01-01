@@ -641,6 +641,45 @@ fn a_restart_on_a_plan_file_is_recognized_by_its_views() {
     assert_refused_as_restarted(first_answer(dir.path(), &persisted, time_s));
 }
 
+/// A server that keeps its views in memory recognizes a restart also by the
+/// views that an earlier server, given a plan file, left on disk. It refuses
+/// a query over samples of which it received only the second half.
+#[test]
+fn a_restart_without_persisted_views_is_recognized_by_earlier_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let workload = workload_file(dir.path());
+    let plan = plan_file(dir.path(), &workload);
+    let mut first = Server::start(dir.path(), &["--plan", arg(&plan)]);
+    first.wait_ready();
+    drop(first);
+
+    let in_memory = ["--set", "storage.persist_views=false"];
+    let args = [&["--workload", arg(&workload)], &in_memory[..]].concat();
+    let mut server = Server::start(dir.path(), &args);
+    server.wait_ready();
+    let time_s = recent_s();
+    assert_eq!(write(&server.url(), 3.0, time_s - 5, time_s), 204);
+    let query: String = form_urlencoded::byte_serialize(QUERY.as_bytes()).collect();
+    for times in [
+        format!("query?query={query}&time={time_s}"),
+        format!("query_range?query={query}&start={time_s}&end={time_s}&step=10"),
+    ] {
+        let url = format!("{}/api/v1/{times}", server.url());
+        let started = Instant::now();
+        loop {
+            let (status, body) = get(&url);
+            if status == 422 && body.contains("the raw samples are complete only after") {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{times}: {status} {body}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 /// A start that ended while it planned received nothing, so the next start
 /// is the first.
 #[test]

@@ -179,8 +179,7 @@ impl ServerInputs {
             let directory = data_directory.context("storing the views needs a data directory")?;
             options.view_dir = Some(directory.views_dir());
         }
-        // The view directory tells a restart only when views are persisted.
-        options.ingestion.restarted = data_directory.is_some_and(DataDirectory::held_plan_inputs);
+        options.ingestion.restarted = data_directory.is_some_and(DataDirectory::used_before);
         #[cfg(feature = "test-support")]
         {
             options.persist_delay_ms = crate::test_delays::delay_ms("ASAP_TEST_PERSIST_DELAY_MS");

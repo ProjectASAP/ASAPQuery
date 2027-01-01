@@ -581,7 +581,8 @@ pub struct IngestSettings {
     /// AsapDB computes the window that contains it too, and answers from the
     /// first query on. Do not set it when your senders already sent samples
     /// before the server started: the first answers are then wrong, and nothing
-    /// tells you. After a restart it has no effect, because samples were lost.
+    /// tells you. After a restart, AsapDB skips the first window and waits for
+    /// complete raw samples also with this setting, because samples were lost.
     /// Keep the same value at every start: when you add, change or remove this
     /// setting later, AsapDB stops using the views that it has stored. Remove it
     /// before a restart that AsapDB cannot recognize

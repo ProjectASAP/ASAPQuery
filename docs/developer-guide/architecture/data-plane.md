@@ -385,10 +385,12 @@ description of every route is in the
   that starts earlier fails, as one of a missing view window does, and the
   query is forwarded or refused. On a first start without an existing
   database it reads the samples received so far, as Prometheus does. A start
-  is a restart when the data directory already held `views/started` (written
-  when the views are opened on disk) or `plan-inputs.json` (written when a
-  workload is planned, so it is looked for before that). After a restart the
-  setting has no effect: raw samples are not persisted.
+  is a restart when the data directory already held any file in `views/`
+  (`views/started` is written when the views are opened on disk) or
+  `plan-inputs.json` (written when a workload is planned). The server looks for
+  both before it plans, also when it does not persist views itself. After a
+  restart the setting changes neither raw reads nor the skipping of the first
+  window, because raw samples are not persisted.
 - **Back-pressure.** When more than `ingest.max_queued_samples_per_thread` (default
   2,000,000) samples wait for one ingest shard, Remote Write and OTLP get
   503 (`IngestError::Busy`), which senders retry; a stopped engine gives

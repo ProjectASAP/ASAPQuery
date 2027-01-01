@@ -16,7 +16,7 @@ const LOCK_FILE_NAME: &str = "lock";
 #[derive(Debug)]
 pub struct DataDirectory {
     path: PathBuf,
-    held_plan_inputs: bool,
+    used_before: bool,
     _lock: File,
 }
 
@@ -25,11 +25,11 @@ impl DataDirectory {
         &self.path
     }
 
-    /// Whether an earlier server saved here what it made its plan from: this
-    /// start is a restart. As of when this process took the directory,
-    /// because planning writes that file.
-    pub(crate) fn held_plan_inputs(&self) -> bool {
-        self.held_plan_inputs
+    /// Whether an earlier server left view data here, or what it made its
+    /// plan from: this start is a restart. As of when this process took the
+    /// directory, because planning and opening the views write such files.
+    pub(crate) fn used_before(&self) -> bool {
+        self.used_before
     }
 
     /// Where the views are written.
@@ -73,15 +73,23 @@ impl DataDirectory {
         // earlier server may have left the lock file, and opening it does not
         // say that the directory takes new files.
         write_test_file(dir).with_context(|| format!("{} cannot be written", context()))?;
-        Ok(Self {
+        let mut directory = Self {
             path: dir.to_owned(),
-            held_plan_inputs: dir
-                .join(INPUTS_FILE_NAME)
-                .try_exists()
-                .with_context(context)?,
+            used_before: false,
             _lock: lock,
-        })
+        };
+        directory.used_before = dir
+            .join(INPUTS_FILE_NAME)
+            .try_exists()
+            .and_then(|planned| Ok(planned || has_entries(&directory.views_dir())?))
+            .with_context(context)?;
+        Ok(directory)
     }
+}
+
+/// Whether `dir` is a directory with anything in it.
+fn has_entries(dir: &Path) -> std::io::Result<bool> {
+    Ok(dir.is_dir() && std::fs::read_dir(dir)?.next().is_some())
 }
 
 /// Creates a file in `dir` and removes it.
