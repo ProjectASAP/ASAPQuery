@@ -799,7 +799,8 @@ deleted once every window in it is past its views' retention.
     (`asap_view_windows_not_persisted_total`) or loaded at startup
     (`asap_view_windows_loaded_total`).
   - `asap_thread_cpu_seconds_total` by thread name (trailing digits
-    removed), from `/proc`, for the threads the phases do not cover.
+    removed), from `/proc`, for the threads the phases do not cover. Only
+    live threads count; `process_cpu_seconds_total` is the whole process.
 - `scripts/profile.sh` records a CPU profile (`perf record`) of a running
   data plane and writes a flame graph.
 
