@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 # Generated planner corpus IR dumps and anomaly reports
 /artifacts/
+# Settings of a deployment, which can hold a password.
+/deployment/.env

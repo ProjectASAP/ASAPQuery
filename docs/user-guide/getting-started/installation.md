@@ -11,8 +11,8 @@ docker build -f deployment/Dockerfile -t asapdb \
   --build-arg ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" .
 ```
 
-`deployment/docker-compose.yml` uses that image to serve a workload ([Configuration](../operate/configuration.md#docker) lists its
-environment variables).
+`deployment/standalone.yml` uses that image to serve a workload ([Configuration](../operate/configuration.md#docker) lists its
+settings).
 
 ## Cargo install
 

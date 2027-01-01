@@ -24,7 +24,9 @@ It lands in `target/release/`. Or run it with Docker, which serves Example 1
 on port 8088, and skip to [Send sample data](#send-sample-data):
 
 ```sh
-ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" docker compose -f deployment/docker-compose.yml up --build
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
+WORKLOAD="$PWD/docs/examples/planner-layering-example1.json" \
+  docker compose -f deployment/standalone.yml up --build
 ```
 
 The container runs standalone, like the server below: it refuses queries that
