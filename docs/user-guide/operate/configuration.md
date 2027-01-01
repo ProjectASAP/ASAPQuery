@@ -135,9 +135,8 @@ but the samples start to arrive only at 12:00:04, the first answer is too small,
 and nothing tells you.
 
 Choose the value before the first start, and keep it. When you add, change or
-remove the setting later, AsapDB stops using the views that it has stored, as
-if the data directory were empty. With the same value, a restart continues with
-the stored views. After a restart, AsapDB skips the first window and waits for
+remove the setting later, AsapDB stops using the views that it has stored.
+With the same value, a restart continues with the stored views. After a restart, AsapDB skips the first window and waits for
 complete raw samples also with the setting, because samples were lost. When AsapDB
 cannot recognize the restart (see above), remove the setting before it.
 

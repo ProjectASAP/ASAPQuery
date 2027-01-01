@@ -95,7 +95,8 @@ pub struct IngestionOptions {
     /// without this.
     pub restarted: bool,
     /// A query that the plan does not answer is forwarded to an existing
-    /// database, which may have the samples from before the start.
+    /// database, which may have the samples from before the start. The
+    /// server's `EngineHandle::spawn` sets this from its own argument.
     pub has_existing_database: bool,
     /// How much longer than its `retention_ms` a view's rows, and a
     /// metric's raw samples (its raw-data retention), are kept. The plan's retention

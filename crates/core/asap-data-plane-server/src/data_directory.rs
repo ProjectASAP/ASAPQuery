@@ -78,11 +78,14 @@ impl DataDirectory {
             used_before: false,
             _lock: lock,
         };
-        directory.used_before = dir
+        let views = directory.views_dir();
+        let has_views =
+            has_entries(&views).with_context(|| format!("{} cannot be read", views.display()))?;
+        let has_plan_inputs = dir
             .join(INPUTS_FILE_NAME)
             .try_exists()
-            .and_then(|planned| Ok(planned || has_entries(&directory.views_dir())?))
             .with_context(context)?;
+        directory.used_before = has_views || has_plan_inputs;
         Ok(directory)
     }
 }

@@ -635,14 +635,17 @@ gauges count bytes recorded at append, which the budget also uses.
   samples). A new stream starts on an empty directory; on a reused one
   (such as a campaign script's reused output directory) its first window is
   left missing. Never wipe the directory to restart the same stream: the
-  restart would then take the window open at the stop as complete. A
-  `storage.data_dir` at the root of a fresh filesystem (which holds `lost+found`)
-  is always a restart, so use a subdirectory. The stream start is part of the hash in
+  restart would then take the window open at the stop as complete. In
+  `storage.data_dir`, only entries in `views/` and the file `plan-inputs.json`
+  (written when a workload is planned) say that a start is a restart; a
+  `lost+found` beside them does not. The stream start is part of the hash in
   the segment headers, so segments of another plan or stream start are
   renamed `*.stale` and never read; nothing deletes them, so a directory
-  reused for many streams grows until they are removed by hand. Without
-  view persistence a restart cannot be detected: a restart of a stream
-  that has already begun drops `ingest.first_sample_timestamp_ms`.
+  reused for many streams grows until they are removed by hand. With
+  `--plan` and `storage.persist_views: false` the server uses no data
+  directory, so a restart cannot be detected: remove
+  `ingest.first_sample_timestamp_ms` before restarting a stream that has
+  already begun.
 - Windows within each view's retention of its newest window become
   `Stored` entries with their locations. Nothing is decoded at startup;
   the first evaluations decode what they read and fill the cache.
