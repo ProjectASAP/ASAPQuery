@@ -146,7 +146,7 @@
         "type": "prometheus",
         "uid": "asapdb"
       },
-      "timeShift": "5s",
+      "timeShift": "7s",
       "hideTimeOverride": true,
       "targets": [
         {
@@ -213,7 +213,7 @@
         "type": "prometheus",
         "uid": "compared"
       },
-      "timeShift": "5s",
+      "timeShift": "7s",
       "hideTimeOverride": true,
       "targets": [
         {

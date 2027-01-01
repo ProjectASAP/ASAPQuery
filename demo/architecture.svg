@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 690 330" font-family="Inter, Helvetica, Arial, sans-serif" role="img" aria-label="Deployment of the demo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 710 330" font-family="Inter, Helvetica, Arial, sans-serif" role="img" aria-label="Deployment of the demo">
   <!-- One figure for every way to start the demo. The page adds the way to the address, such as
        #standalone-Prometheus or #victoriametrics-Prometheus: the database behind AsapDB, then the
        compared system. The styles below show what belongs to it. -->
@@ -21,7 +21,7 @@
     [id$="-VictoriaMetrics"]:target ~ .p, [id^="prometheus-"]:target ~ .standalone,
     [id^="victoriametrics-"]:target ~ .standalone{display:none}
   </style>
-  <rect x="1" y="1" width="688" height="328" rx="10" fill="#15181d" stroke="#3a414c"/>
+  <rect x="1" y="1" width="708" height="328" rx="10" fill="#15181d" stroke="#3a414c"/>
 
   <rect class="box" x="14" y="38" width="120" height="58" rx="8"/>
   <text class="t" x="74" y="62">Generator</text><text class="s" x="74" y="82">same data</text>
@@ -45,6 +45,8 @@
   <path class="e" d="M134 251H205"/><text class="s" x="170" y="243">samples</text>
   <path class="e" marker-start="url(#a)" d="M341 78H430V111"/><text class="s" x="384" y="70">queries</text>
   <path class="e" marker-start="url(#a)" d="M341 240H430V207"/><text class="s" x="384" y="232">queries</text>
+  <path class="e" marker-start="url(#a)" d="M341 50H557"/><text class="s" x="484" y="65">shown query</text>
+  <path class="e" marker-start="url(#a)" d="M341 274H695V67H681"/><text class="s" x="480" y="290">shown query</text>
   <path class="e" d="M518 168H557"/>
   <path class="e" d="M619 130V99"/>
   <path class="e" d="M290 38V20H539V148H557"/><text class="s" x="410" y="36">CPU, memory</text>

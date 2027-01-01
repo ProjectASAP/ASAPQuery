@@ -76,6 +76,8 @@ sample data ──> compared system <──┘
   accuracy. It is
   [live-comparison](https://github.com/ProjectASAP/ASAPBench/tree/main/tools/live-comparison)
   in ASAPBench.
+- **Grafana** shows these measurements. For the query results on the page, it sends the
+  selected query to both systems itself.
 
 | File | Content |
 |---|---|
@@ -88,15 +90,15 @@ sample data ──> compared system <──┘
 
 ## Reading the dashboard
 
-Select a query at the top. The result graphs show both systems' current results for the
-selected query, at most 20 series. The other graphs cover all queries of the workload;
+Select a query at the top. The bars show both systems' current results for the selected
+query, at most 20 series. The graphs below cover all queries of the workload;
 "Accuracy" has one line for each query.
 
 **Grafana asks for the query results itself.** Each time the page refreshes, it sends the
 selected query to both systems, so you see how long each one takes. The open page adds a
 little load. All other values come from the comparison program, which also runs when the
 page is closed. For a query that reads precomputed results, AsapDB can show an error in
-the result graph, because it refuses times between two evaluations
+place of its bars, because it refuses times between two evaluations
 ([#1315](https://github.com/ProjectASAP/AsapDB/issues/1315)).
 
 ### Default workload
