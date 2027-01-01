@@ -1,6 +1,6 @@
 # Installation
 
-To evaluate AsapDB, start with the [Quickstart](quickstart.md), which builds and runs all
+To try AsapDB, start with the [Quickstart](quickstart.md), which builds and runs all
 components for you.
 
 To install AsapDB, choose one of these methods:
