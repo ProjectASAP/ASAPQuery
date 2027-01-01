@@ -9,7 +9,7 @@
 # version changed, and at every start when the image does not know its commit or
 # was built with uncommitted changes (`-dirty`).
 #
-# deployment/docker-compose.yml serves a workload.
+# deployment/standalone.yml and deployment/drop-in.yml run it with Docker Compose.
 FROM rust:1.99.0-slim-bookworm AS build
 # git: Cargo fetches the pinned git dependencies with the git CLI (.cargo/config.toml).
 # make: tikv-jemalloc-sys builds jemalloc. cmake, g++, libclang-dev: highs-sys

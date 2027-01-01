@@ -1,36 +1,33 @@
 # Installation
 
-Choose one of these methods:
+To only try AsapDB, go to the [Quickstart](quickstart.md): it builds everything for you.
+
+To install AsapDB, choose one of these methods:
 
 | Method | You need |
 |---|---|
-| [Download the Docker image](#download-the-docker-image) | Docker |
 | [Build the Docker image](#build-the-docker-image) | Docker |
 | [Compile with Cargo](#compile-with-cargo) | Rust and a C++ compiler |
 
-## Download the Docker image
-
-```sh
-docker pull ghcr.io/projectasap/asapdb:latest
-```
-
-Run AsapDB commands through the image like this:
-
-```sh
-docker run --rm ghcr.io/projectasap/asapdb:latest --help
-```
+There is no image to download yet.
 
 ## Build the Docker image
 
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
-docker build -f deployment/Dockerfile -t ghcr.io/projectasap/asapdb:latest \
-  --build-arg ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" .
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
+  docker compose -f demo/standalone.yml build asapdb
 ```
 
-Your image has the same name as the downloaded one, so the quickstart uses it too. To
-go back to the downloaded image, run `docker pull` as above.
+Run AsapDB commands through the image like this:
+
+```sh
+docker run --rm asapdb --help
+```
+
+To start AsapDB with Grafana, for your own queries and data, see
+[Configuration](../operate/configuration.md#docker).
 
 ## Compile with Cargo
 

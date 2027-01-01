@@ -191,17 +191,54 @@ workload.json --out plan.json` and start the server with `--plan plan.json`.
 
 ## Docker
 
-`deployment/docker-compose.yml` reads these environment variables:
+Docker Compose files run AsapDB with Grafana, one for each of the
+[two ways to run](../two-ways-to-run.md):
+
+| File | What it starts |
+|---|---|
+| `deployment/standalone.yml` | AsapDB, Grafana (port 3000), and a small Prometheus that records only the metrics of AsapDB itself |
+| `deployment/drop-in.yml` | The same, and Prometheus or VictoriaMetrics behind AsapDB |
+
+First copy the file with AsapDB's settings out of the repository, so that an
+update does not touch your settings and a password in them is not committed by mistake:
+
+```sh
+cp deployment/asapdb.yaml /path/to/asapdb.yaml
+```
+
+Then start it with your workload file, and send your samples to port 8088. With
+`drop-in.yml` and Prometheus, send them to Prometheus on port 9090 instead, which sends
+AsapDB a copy:
+
+```sh
+WORKLOAD=/path/to/workload.json ASAPDB_CONFIG=/path/to/asapdb.yaml GRAFANA_PASSWORD=choose-one \
+ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
+  docker compose -f deployment/standalone.yml up -d --build
+```
+
+After you change the settings or the workload file, run `docker restart asapdb`. After you
+update the repository, run the `up` command again, with `--build`.
+
+For a database that you already run, write
+[`existing_database`](../../cli-reference/configuration.md#existing_database) in the
+settings; a database on the Docker host has the address `host.docker.internal`. A setting
+that names a file works only if you also mount that file in the container, and port 4317,
+for OTLP over gRPC, is not published: add `volumes` or `ports` to the service `asapdb` in a
+second Compose file, and name it after the first (`-f deployment/standalone.yml -f mine.yml`).
+
+Docker Compose reads these environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WORKLOAD` | `docs/examples/planner-layering-example1.json` | The workload file the server plans at its first start |
-| `EXISTING_DATABASE` | none: queries the plan does not answer are refused | The `existing_database` setting on one line |
-| `ASAPDB_COMMIT` | none | The git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
-| `DATA_PLANE_PORT` | `8088` | The host port of the server |
+| `WORKLOAD` | none; required | The absolute path of the workload file. Every user must be able to read it |
+| `ASAPDB_CONFIG` | `deployment/asapdb.yaml` | The absolute path of your copy of that file. Every user must be able to read it, or only AsapDB's user: `sudo chown 10001` and `sudo chmod 600`, for a file with a password |
+| `DATABASE` | `prometheus` | `drop-in.yml` only: `prometheus`, which keeps 15 days of data, or `victoriametrics`, which keeps 1 month. The files in `deployment/databases/` say how to change that. They set `existing_database` themselves and replace all of that group in your settings, also `timeout_seconds` and `write_queue_max_bytes`; to change those, add them in `deployment/databases/` |
+| `LISTEN_ADDRESS` | `127.0.0.1` | The host address of every port. With the default, only programs on the host can connect. Senders in containers or on other machines need `0.0.0.0`, and so does an existing Prometheus that sends AsapDB a copy from there. AsapDB asks for no password, so do this only on a network you trust |
+| `GRAFANA_PASSWORD` | `admin` | The password of Grafana's user `admin`, who can change everything. Set it before the first start; later, change it in Grafana. Anyone can view the dashboards without it |
+| `ASAPDB_COMMIT` | none | When building the image: the git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
 
-```sh
-ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" WORKLOAD=/path/to/workload.json \
-EXISTING_DATABASE='{type: prometheus, url: "http://prometheus:9090", ingest_through: existing_database}' \
-  docker compose -f deployment/docker-compose.yml up --build
-```
+Set the same variables for every `up`, or write them in `deployment/.env`. When you change
+from one file or database to another, add `--remove-orphans`.
+
+To stop the deployment, run `docker compose -p asapdb down`; with `-v`, it also deletes
+the data of AsapDB, Grafana and every database that you used.
