@@ -592,9 +592,10 @@ impl InstalledPrecompute {
         ingestion.set_push_groups(push_groups.iter().map(Option::is_some).collect());
         let (views, persistence) =
             view_writer.open_views(&precompute.views(), options.ingestion.stream_start_ms)?;
-        if persistence
-            .as_ref()
-            .is_some_and(asap_storage_engine::ViewPersistence::restarted)
+        if options.ingestion.restarted
+            || persistence
+                .as_ref()
+                .is_some_and(asap_storage_engine::ViewPersistence::restarted)
         {
             ingestion.restarted();
         }

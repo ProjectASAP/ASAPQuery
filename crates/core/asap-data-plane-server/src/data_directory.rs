@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use asap_storage_engine::create_dir_durably;
 
+use crate::saved_plan::INPUTS_FILE_NAME;
+
 /// The file one server holds the lock of.
 const LOCK_FILE_NAME: &str = "lock";
 
@@ -14,12 +16,20 @@ const LOCK_FILE_NAME: &str = "lock";
 #[derive(Debug)]
 pub struct DataDirectory {
     path: PathBuf,
+    held_plan_inputs: bool,
     _lock: File,
 }
 
 impl DataDirectory {
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether an earlier server saved here what it made its plan from: this
+    /// start is a restart. As of when this process took the directory,
+    /// because planning writes that file.
+    pub(crate) fn held_plan_inputs(&self) -> bool {
+        self.held_plan_inputs
     }
 
     /// Where the views are written.
@@ -65,6 +75,10 @@ impl DataDirectory {
         write_test_file(dir).with_context(|| format!("{} cannot be written", context()))?;
         Ok(Self {
             path: dir.to_owned(),
+            held_plan_inputs: dir
+                .join(INPUTS_FILE_NAME)
+                .try_exists()
+                .with_context(context)?,
             _lock: lock,
         })
     }

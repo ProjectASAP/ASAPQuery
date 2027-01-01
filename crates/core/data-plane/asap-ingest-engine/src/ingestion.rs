@@ -17,9 +17,9 @@
 //! (`stream_start_ms`): nothing arrives before it, so the window holding it
 //! is complete and is the group's first.
 //!
-//! After a start, a query that scans raw samples from before the time they
-//! are complete from ([`Ingestion::raw_complete_after_ms`]) is not answered
-//! either.
+//! After a restart, or with an existing database, a query that scans raw
+//! samples from before the time they are complete from
+//! ([`Ingestion::raw_complete_after_ms`]) is not answered either.
 //!
 //! When the watermark jumps past a view's retention, the windows that would
 //! already be dropped are skipped.
@@ -88,10 +88,15 @@ pub struct IngestionOptions {
     /// Where the producer's stream starts: every raw sample at or after it
     /// reaches the data plane, so a group's first window that starts at or
     /// after it is complete and is refreshed. `None`: the first window may
-    /// have started before the data plane did, so it is never refreshed, and
-    /// a query that reads raw samples is answered only once all of them
-    /// were taken more than the allowed lateness after the first received.
+    /// have started before the data plane did, so it is never refreshed.
     pub stream_start_ms: Option<i64>,
+    /// An earlier server ran here, and the raw samples it had are lost. A
+    /// start on a view directory that was used before is a restart also
+    /// without this.
+    pub restarted: bool,
+    /// A query that the plan does not answer is forwarded to an existing
+    /// database, which may have the samples from before the start.
+    pub has_existing_database: bool,
     /// How much longer than its `retention_ms` a view's rows, and a
     /// metric's raw samples (its raw-data retention), are kept. The plan's retention
     /// counts back from the newest evaluation, but ingestion runs ahead of
@@ -136,6 +141,8 @@ impl Default for IngestionOptions {
             allowed_lateness_ms: 15_000,
             max_future_ms: 5 * 60_000,
             stream_start_ms: None,
+            restarted: false,
+            has_existing_database: false,
             view_retention_margin_ms: 60_000,
             raw_metrics: RawMetrics::AllScanned,
         }
@@ -658,13 +665,15 @@ impl Ingestion {
         ))
     }
 
-    /// After a restart (any start on a view directory that ever held view
-    /// data, [`asap_storage_engine::ViewPersistence::restarted`]): the raw
+    /// After a restart ([`IngestionOptions::restarted`], or any start on a
+    /// view directory that ever held view data,
+    /// [`asap_storage_engine::ViewPersistence::restarted`]): the raw
     /// samples before the restart are gone, so a declared stream start no
     /// longer makes a group's first window complete; it is skipped, as
-    /// without one.
+    /// without one, and a query that reads them is not answered.
     pub(crate) fn restarted(&mut self) {
         self.options.stream_start_ms = None;
+        self.options.restarted = true;
     }
 
     /// Every raw sample later than this was received, when the first
@@ -675,12 +684,16 @@ impl Ingestion {
     /// So the server began to receive samples at most that long after
     /// `first_received_ms`, and only samples taken before then can have
     /// been sent, and lost, before the start. With a declared stream start
-    /// there are none of these.
+    /// there are none of these. A first start without an existing database
+    /// lost none either, and nothing else has a better answer: queries are
+    /// answered from the samples received so far.
     pub(crate) fn raw_complete_after_ms(&self, first_received_ms: Option<i64>) -> Option<i64> {
-        if self.options.stream_start_ms.is_some() {
+        let options = &self.options;
+        let lost_or_elsewhere = options.restarted || options.has_existing_database;
+        if options.stream_start_ms.is_some() || !lost_or_elsewhere {
             return Some(i64::MIN);
         }
-        let lateness = millis(self.options.allowed_lateness_ms);
+        let lateness = millis(options.allowed_lateness_ms);
         Some(first_received_ms?.saturating_add(lateness))
     }
 

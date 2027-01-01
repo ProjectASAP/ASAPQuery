@@ -13,7 +13,7 @@ use crate::data_directory::DataDirectory;
 use crate::planning::{plan_workload, DeploymentInputs};
 
 const PLAN_FILE_NAME: &str = "plan.json";
-const INPUTS_FILE_NAME: &str = "plan-inputs.json";
+pub(crate) const INPUTS_FILE_NAME: &str = "plan-inputs.json";
 
 /// A workload and what it is planned with.
 #[derive(Debug, Clone)]

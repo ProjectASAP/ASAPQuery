@@ -59,8 +59,10 @@ pub asap_ingest_engine::IngestOptions::shard_delay_ms: u64
 pub asap_ingest_engine::IngestOptions::slow_refreshes: alloc::vec::Vec<SlowRefresh>
 pub struct asap_ingest_engine::IngestionOptions
 pub asap_ingest_engine::IngestionOptions::allowed_lateness_ms: u64
+pub asap_ingest_engine::IngestionOptions::has_existing_database: bool
 pub asap_ingest_engine::IngestionOptions::max_future_ms: u64
 pub asap_ingest_engine::IngestionOptions::raw_metrics: asap_ingest_engine::RawMetrics
+pub asap_ingest_engine::IngestionOptions::restarted: bool
 pub asap_ingest_engine::IngestionOptions::stream_start_ms: core::option::Option<i64>
 pub asap_ingest_engine::IngestionOptions::view_retention_margin_ms: u64
 impl core::default::Default for asap_ingest_engine::IngestionOptions

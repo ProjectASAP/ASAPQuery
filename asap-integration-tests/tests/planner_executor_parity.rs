@@ -1614,7 +1614,9 @@ async fn a_refused_sql_query_gives_the_reason() {
         ..DeploymentInputs::default()
     };
     let (plan, _) = plan_workload(&workload, &inputs).unwrap();
-    let options = EngineOptions::default();
+    // As after a restart.
+    let mut options = EngineOptions::default();
+    options.ingestion.restarted = true;
     let state =
         Arc::new(DataPlane::install(serde_json::to_string(&plan).unwrap(), options, None).unwrap());
     let query = at_time(&plan.query_texts[0], EVALUATION_MS);

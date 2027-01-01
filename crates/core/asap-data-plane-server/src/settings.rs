@@ -573,18 +573,19 @@ pub struct IngestSettings {
     pub max_future_ms: u64,
     /// A server usually starts in the middle of a window. It may have missed
     /// samples of that window, so it does not compute it, and the plan does not
-    /// answer queries for it. It does not answer a query that reads raw samples
-    /// either, until all of them were taken more than `allowed_lateness_ms`
-    /// after the first sample that arrived. If AsapDB receives your data
-    /// from its very first sample on, set this to the time of that sample (Unix
-    /// time in milliseconds), and AsapDB computes the window that contains it
-    /// too, and answers from the first query on. Do not set it when your
-    /// senders already sent samples before the server started: the first
-    /// answers are then wrong, and nothing tells you. Keep the same value at
-    /// every start: when you add, change or remove this setting later, AsapDB
-    /// stops using the views that it has stored. With `persist_views: false`,
-    /// remove it before a restart
-    /// ([example](../user-guide/operate/configuration.md#the-first-window)).
+    /// answer queries for it. After a restart, or with an existing database, the
+    /// plan does not answer a query that reads raw samples either, until all of
+    /// them were taken more than `allowed_lateness_ms` after the first sample
+    /// that arrived. If AsapDB receives your data from its very first sample on,
+    /// set this to the time of that sample (Unix time in milliseconds), and
+    /// AsapDB computes the window that contains it too, and answers from the
+    /// first query on. Do not set it when your senders already sent samples
+    /// before the server started: the first answers are then wrong, and nothing
+    /// tells you. After a restart it has no effect, because samples were lost.
+    /// Keep the same value at every start: when you add, change or remove this
+    /// setting later, AsapDB stops using the views that it has stored. Remove it
+    /// before a restart that AsapDB cannot recognize
+    /// ([when this is](../user-guide/operate/configuration.md#the-first-window)).
     pub first_sample_timestamp_ms: Option<i64>,
     /// Each ingest thread has a queue of samples that it has not processed yet.
     /// This setting limits the number of samples in one queue. AsapDB answers a

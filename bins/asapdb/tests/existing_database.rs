@@ -14,7 +14,7 @@ use futures::{stream, StreamExt};
 use tokio::sync::watch;
 
 mod common;
-use common::{arg, get, plan_file, recent_s, request, workload_file, write, Server};
+use common::{arg, get, plan_file, recent_s, request, workload_file, write, Server, QUERY};
 
 /// Hangs longer than this fail a test.
 const HANG: Duration = Duration::from_secs(30);
@@ -124,6 +124,28 @@ fn serve_through_asapdb(dir: &Path, address: &str, more: &[&str]) -> Server {
     let mut server = Server::start(dir, &args);
     server.wait_ready();
     server
+}
+
+/// A query over raw samples of which the server may have only a part is
+/// forwarded, after a first start as after a restart.
+#[test]
+fn a_query_over_incomplete_raw_samples_is_forwarded_after_every_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::start();
+    let time_s = recent_s();
+    let query: String = form_urlencoded::byte_serialize(QUERY.as_bytes()).collect();
+    for start in 1..=2 {
+        let mut server = serve_through_asapdb(dir.path(), &database.address, &[]);
+        let url = server.url();
+        assert_eq!(write(&url, 3.0, time_s - 5, time_s), 204);
+        let asked = get(&format!("{url}/api/v1/query?query={query}&time={time_s}"));
+        assert_eq!(asked.0, 200, "{}", asked.1);
+        let forwarded = database.others();
+        let queries = forwarded
+            .iter()
+            .filter(|(request, _)| request == "GET /api/v1/query");
+        assert_eq!(queries.count(), start, "{forwarded:?}");
+    }
 }
 
 /// SIGTERM while accepted writes wait for a database that holds them: every one
