@@ -48,7 +48,7 @@ struct Entries {
     by_use: BTreeMap<u64, Key>,
     /// Each label set the query built, with how many samples of the
     /// answers kept hold this map.
-    labels: HashMap<Arc<LabelSet>, usize>,
+    labels: HashMap<Arc<LabelSet>, usize, ahash::RandomState>,
     clock: u64,
     /// The bytes of the answers and of `labels`.
     bytes: usize,
@@ -78,9 +78,12 @@ impl Entries {
     }
 
     /// Makes `samples`, about to be kept, hold the map of `labels` in place
-    /// of each map only they hold. An input series' map is left as it is:
-    /// the interner keeps it, whether or not an answer does.
-    fn share_labels(&mut self, samples: &mut [ResultSample]) {
+    /// of each map only they hold, and puts the maps replaced in `replaced`.
+    /// A map held elsewhere is left as it is, whether or not an answer
+    /// keeps it: an input series' map, which the interner never forgets, or
+    /// one of [`asap_storage_engine::result_labels`], whose table never
+    /// forgets a map either.
+    fn share_labels(&mut self, samples: &mut [ResultSample], replaced: &mut Vec<Arc<LabelSet>>) {
         for sample in samples {
             if Arc::strong_count(&sample.labels) > 1 {
                 continue;
@@ -89,7 +92,7 @@ impl Entries {
             if matches!(held, hash_map::Entry::Vacant(_)) {
                 self.bytes += labels_bytes(&sample.labels);
             }
-            sample.labels = held.key().clone();
+            replaced.push(std::mem::replace(&mut sample.labels, held.key().clone()));
             *held.or_insert(0) += 1;
         }
     }
@@ -156,12 +159,16 @@ impl ResultCache {
         mut samples: Vec<ResultSample>,
         views_revision: Option<u64>,
     ) -> Answer {
+        // Declared before the lock is taken, so freed after it is released:
+        // freeing thousands of label maps would make the lookups wait.
+        let mut replaced = Vec::with_capacity(samples.len());
+        let mut dropped = Vec::new();
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let entries = &mut *entries;
         entries.clock += 1;
         let used = entries.clock;
-        entries.remove((root, time_ms));
-        entries.share_labels(&mut samples);
+        dropped.extend(entries.remove((root, time_ms)));
+        entries.share_labels(&mut samples, &mut replaced);
         let answer = Arc::new(samples);
         entries.bytes += answer_bytes(&answer);
         entries.by_key.insert(
@@ -178,7 +185,7 @@ impl ResultCache {
             let Some((_, &key)) = entries.by_use.first_key_value() else {
                 break;
             };
-            entries.remove(key);
+            dropped.extend(entries.remove(key));
             evicted += 1;
         }
         self.evictions.fetch_add(evicted, Ordering::Relaxed);

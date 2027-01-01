@@ -9,6 +9,7 @@ edition.workspace = true
 # result cache. Owns the query boundary the query adapters build:
 # `QueryRequest`, `QueryResult`, `FallbackClient`.
 [dependencies]
+ahash = "0.8"
 asap-executor.workspace = true
 # `FallbackClient` is used as `Arc<dyn …>`, so its async method must be
 # object safe; native `async fn` in traits is not.
