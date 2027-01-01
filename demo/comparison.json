@@ -828,7 +828,7 @@
               "Value #D": "AsapDB p99",
               "Value #E": "Compared p99",
               "Value #F": "By the plan",
-              "Value #G": "Largest error",
+              "Value #G": "Error",
               "query": "Query",
               "text": "Text"
             }
@@ -905,7 +905,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Largest error"
+              "options": "Error"
             },
             "properties": [
               {
@@ -934,7 +934,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 640
+                "value": 560
               }
             ]
           }
