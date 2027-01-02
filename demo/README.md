@@ -56,14 +56,14 @@ Settings are environment variables:
 
 Use the same values every time you run `up`.
 
-**Disk usage:** With the default workload, Prometheus writes about 20 GB per hour, and
-VictoriaMetrics about 10 GB. In drop-in mode, the database behind AsapDB also stores the
+**Disk usage:** With the default workload, Prometheus writes about 13 GB per hour, and
+VictoriaMetrics about 6 GB. In drop-in mode, the database behind AsapDB also stores the
 data.
 
 - Prometheus has a size limit of 20 GB, but it deletes nothing in about the first 3 hours.
-  By then it can use about 60 GB.
+  By then it can use about 40 GB.
 - VictoriaMetrics has no size limit. It deletes data after one day, and can use about
-  240 GB by then.
+  150 GB by then.
 
 Stop the demo when you do not need it. It does not restart after a reboot.
 
@@ -101,10 +101,10 @@ Select a query at the top. The bars show both systems' current results for the s
 query, at most 20 series. The graphs below cover all queries of the workload;
 "Accuracy" has one line for each query.
 
-**Grafana asks for the query results itself.** Each time the page refreshes, it sends the
-selected query to both systems, so you see how long each one takes. The open page adds a
-little load. All other values come from the comparison program, which also runs when the
-page is closed.
+**Grafana asks for the query results itself.** Each time the page refreshes, every 30 s,
+it sends the selected query to both systems, so you see how long each one takes. The open
+page adds a little load. All other values come from the comparison program, which also runs
+when the page is closed.
 
 - **While a panel is loading, it shows the previous result.** The two systems can therefore
   differ for a few seconds. To compare the results, use "Accuracy".
@@ -118,8 +118,14 @@ page is closed.
 
 ### Default workload
 
-Four quantile queries over 300,000 series, each sent every second. Results vary with
-your hardware and your workload.
+Four quantile queries over 200,000 series, each sent every second. Results vary with
+your hardware and your workload. Measured on hosts with 56 hardware threads:
+
+| Host and mode | Median latency | AsapDB's queries finished within 1 s |
+|---|---|---|
+| CPU at up to 3.0 GHz, standalone, Prometheus | AsapDB 0.7 s, Prometheus 6.9 s | 100 % |
+| The same, drop-in, VictoriaMetrics on both sides | AsapDB 0.9 s, VictoriaMetrics 4.1 s | 78 % |
+| CPU at about 1.8 GHz, standalone, Prometheus | AsapDB 1.5 s, Prometheus 11.3 s | 0 % |
 
 - **AsapDB's plan:** one DDSketch per region, a compact summary from which AsapDB computes
   quantiles. AsapDB builds the sketches from raw samples at query time, once for all four
@@ -131,6 +137,12 @@ your hardware and your workload.
 - **The comparison does not send a slow query again until it has finished.** It skips the
   requests that are due in the meantime. Slow queries can affect both systems, because
   they compete for the same CPUs.
+
+**To use another number of series,** copy
+[`quantiles-by-region.json`](quantiles-by-region.json), change `series_count` and
+`rows_per_second` in the copy to the same number, and set `WORKLOAD` to its absolute path.
+Use 100,000 if AsapDB does not finish its queries within the 1 s interval on your host. On
+the host with 1.8 GHz, it then finished all of them in standalone mode.
 
 ### Measurements
 
@@ -150,6 +162,8 @@ your hardware and your workload.
   not return counts as 0 %. The compared system is the reference, but not always exact:
   the `rate()` and `increase()` of VictoriaMetrics differ from those of Prometheus and
   AsapDB by up to 1 % on the sample data.
+  Accuracy can also drop for a moment when the compared system is overloaded, because it
+  then misses samples or shows them late.
 
 In drop-in mode, AsapDB's CPU, memory and disk include the database behind it.
 VictoriaMetrics uses more memory on a host that has more, unless you set `MEMORY`.
