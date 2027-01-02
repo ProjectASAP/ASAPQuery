@@ -1,13 +1,15 @@
 # AsapDB on its own, with Grafana and monitoring. Run from the repository root:
 #
-#   WORKLOAD=/path/to/workload.json docker compose -f deployment/standalone.yml up -d --build
+#   WORKLOAD=/path/to/workload.json docker compose -f deployment/standalone.yml up -d
 #   docker compose -p asapdb down     # with -v, also deletes the data
 #
 # Then send your samples to http://localhost:8088/api/v1/write. To try AsapDB
 # with an example workload and sample data, use demo/ instead. drop-in.yml adds a
 # database behind AsapDB.
 #
-# Use --build again after you update the repository. Settings come from the
+# The first `up` downloads the image of AsapDB's main branch, and later ones keep that
+# version. To update AsapDB, run `git pull`, and then `up` with --pull always. With
+# --build, `up` builds the image from your checkout instead. Settings come from the
 # environment (or deployment/.env), the same for every `up`:
 #
 #   WORKLOAD          required: absolute path of your workload file, the queries AsapDB
@@ -19,8 +21,10 @@
 #                     containers or on other machines need 0.0.0.0. AsapDB asks for no
 #                     password: use it only on a network you trust
 #   GRAFANA_PASSWORD  password of Grafana's `admin`; set it before the first start
-#   ASAPDB_COMMIT     "$(git describe --always --dirty --exclude '*' --abbrev=40)" when building:
-#                     without it, AsapDB plans the workload again at every start
+#   ASAPDB_TAG        default main: the tag of the image, e.g. a full commit. If it has no
+#                     image, `up` builds your checkout under that tag
+#   ASAPDB_COMMIT     "$(git describe --always --dirty --exclude '*' --abbrev=40)", for an image
+#                     that `up` builds: without it, AsapDB plans the workload again at every start
 #
 # Another Compose file can add to this one with `include`, without editing it, as
 # demo/ does. Relative paths in that file start at deployment/ too, the folder of
@@ -38,7 +42,7 @@ services:
       dockerfile: deployment/Dockerfile
       args:
         ASAPDB_COMMIT: ${ASAPDB_COMMIT:-}
-    image: asapdb
+    image: ghcr.io/projectasap/asapdb:${ASAPDB_TAG:-main}
     container_name: asapdb
     restart: unless-stopped
     entrypoint: [asapdb, serve, --workload=/workload.json, --config=/asapdb.yaml, --data-dir=/data]

@@ -2,7 +2,7 @@
 # `prometheus` (the default) or `victoriametrics`. See standalone.yml
 # for the other settings.
 #
-#   docker compose -f demo/drop-in.yml up -d --build
+#   docker compose -f demo/drop-in.yml up -d
 name: asapdb-demo
 include:
   - path: [../deployment/drop-in.yml, comparison.yml, database.yml]
