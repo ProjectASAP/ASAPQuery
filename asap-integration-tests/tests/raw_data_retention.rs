@@ -23,16 +23,17 @@ const EXTRA_RETENTION_S: i64 = 10;
 /// Series of each metric.
 const SERIES: i64 = 3;
 
-/// A data plane running `queries`, each every 10 s, from raw samples alone,
-/// keeping samples `EXTRA_RETENTION_S` longer than they need, and waiting
-/// `lateness_s` for late samples.
+/// A data plane running `queries`, each every second, so that every second is
+/// an evaluation time, from raw samples alone, keeping samples
+/// `EXTRA_RETENTION_S` longer than they need, and waiting `lateness_s` for
+/// late samples.
 fn data_plane(queries: &[&str], lateness_s: i64) -> (Router, Arc<DataPlane>) {
     let repeating: Vec<_> = queries
         .iter()
         .map(|query| {
             json!({
                 "query": query,
-                "demand": {"fixed_interval_at": {"interval": 10000, "evaluation_phase": 0}},
+                "demand": {"fixed_interval_at": {"interval": 1000, "evaluation_phase": 0}},
                 "requirements": {},
                 "predictability": {"predictable": {"known_at": null}},
             })
