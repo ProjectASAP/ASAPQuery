@@ -8,7 +8,7 @@ To install AsapDB, choose one of these methods:
 | Method | Requirements |
 |---|---|
 | [Use the Docker image](#use-the-docker-image) | Docker |
-| [Build the Docker image](#build-the-docker-image) | Docker |
+| [Build the Docker image](#build-the-docker-image) | Docker with Docker Compose |
 | [Compile with Cargo](#compile-with-cargo) | Rust and a C++ compiler |
 
 ## Use the Docker image
@@ -38,9 +38,9 @@ To build the image from source, for example after you change the code:
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
-docker build -f deployment/Dockerfile -t asapdb \
-  --build-arg ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" .
-docker run --rm asapdb --help
+ASAPDB_TAG=local ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
+  docker compose -f demo/standalone.yml build asapdb
+docker run --rm ghcr.io/projectasap/asapdb:local --help
 ```
 
 ## Compile with Cargo
