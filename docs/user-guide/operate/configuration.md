@@ -1,7 +1,7 @@
 # Configuration
 
 The settings of a server, their defaults, and when to change them. The keys of
-the `otlp` and `file` data sources are in [Load data](../load-data.md#other-data-sources).
+the `otlp` and `file` data sources are in [Ingest data](../ingest-data.md#other-data-sources).
 
 `asapdb serve` needs one input, a workload or a plan. Everything else has a
 default. Put the settings you change in a YAML file and pass it with
@@ -48,7 +48,7 @@ Only you know these values.
 | Setting | Default | What it says |
 |---|---|---|
 | `listen.http` | `0.0.0.0:8088` | The address and port of the server |
-| `data_sources` | `prometheus_remote_write` | How data arrives. Only the listed sources are accepted ([Load data](../load-data.md)) |
+| `data_sources` | `prometheus_remote_write` | How data arrives. Only the listed sources are accepted ([Ingest data](../ingest-data.md)) |
 | `existing_database` | none | AsapDB runs in front of this [existing database](../concepts/glossary.md) ([Two ways to run](../two-ways-to-run.md)). Without it, queries the plan does not answer are refused |
 | `storage.data_dir` | `asapdb-data` | Where the server keeps its plan and its views. One server at a time uses a directory |
 | `planning.sql_tables` | none | A JSON file with the tables that a SQL workload reads |
