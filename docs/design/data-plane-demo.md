@@ -606,7 +606,10 @@ the same plan and samples, with raw data kept and not kept
 
 A range request for a planned query (`start`, `end`, `step` as Prometheus
 takes them; refused, as Prometheus does, when `(end − start) / step`
-exceeds 11,000) is evaluated at every step time, at most one step per
+exceeds 11,000) first moves its start and end back to evaluation times of the
+query that are ready (`QueryEngine::evaluation`,
+[the exact rules](../api-reference/index.md#the-time-of-an-answer)). It is then
+evaluated at every step time, at most one step per
 query worker in flight, so a long range neither floods the queue nor
 starves instant queries, and answered as a Prometheus matrix. The first
 step that is not answered, or the client going away, drops the remaining
@@ -627,7 +630,8 @@ keeps a rollup result cache for this; the data plane keeps one too
 
 - Key and value: (planned query root, evaluation time T) → the answer
   vector (`Arc`). An instant query at T and a range step at T share the
-  entry. Not aligned start/end are still correct, with fewer hits.
+  entry. Start and end are moved to evaluation times first, so requests that
+  are not aligned share entries too.
 - Only final answers are kept (`CompiledQueries::evaluate`): the run succeeded,
   so every view window it read was stored (a window is appended once, when
   the watermark closes it, and never changes; a missing one fails the run);
