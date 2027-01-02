@@ -3,7 +3,7 @@
   "title": "AsapDB demo",
   "schemaVersion": 41,
   "editable": true,
-  "refresh": "30s",
+  "refresh": "10s",
   "time": {
     "from": "now-15m",
     "to": "now"
