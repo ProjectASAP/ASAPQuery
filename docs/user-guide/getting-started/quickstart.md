@@ -71,8 +71,8 @@ The following results were measured on a server with 56 hardware threads:
 | Median query latency | 0.71 s | 6.91 s |
 | CPU usage, in cores | 0.95 | 7.1 |
 
-Results vary with your hardware. On a slower machine, AsapDB's results can also arrive
-after the next refresh. The
+Results vary with your hardware. On a slower machine, AsapDB can also need more
+than one second for a query. The
 [demo's README](https://github.com/ProjectASAP/AsapDB/blob/main/demo/README.md) describes
 how each value is measured.
 
