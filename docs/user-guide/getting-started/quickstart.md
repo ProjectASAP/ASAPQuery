@@ -14,7 +14,7 @@ sample data ingest ──> AsapDB     <──┐
 sample data ingest ──> Prometheus <──┘
 ```
 
-**[Insert screenshot: the dashboard after about 10 minutes]**
+![The top of the dashboard: how the demo is set up, and the query results of AsapDB and Prometheus side by side](images/quickstart-results.png)
 
 ## Prerequisites
 
@@ -56,7 +56,9 @@ quantile by (region) (0.99, sensor_reading)
    - **Accuracy**: how close AsapDB's results are to those of Prometheus. This workload
      allows an error of up to 1%.
 
-   **[Insert screenshot: the latency, CPU and accuracy graphs]**
+   These graphs are from a machine with 16 hardware threads, about 14 minutes after startup:
+
+   ![Graphs of CPU, memory, disk, latency and accuracy for AsapDB and Prometheus](images/quickstart-graphs.png)
 
 The bars of the two systems can differ by more than 1%, because the two queries can read
 slightly different moments. **Accuracy** compares results for the same moment.
