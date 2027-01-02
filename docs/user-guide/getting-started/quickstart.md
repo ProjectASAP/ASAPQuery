@@ -1,10 +1,7 @@
 # Quickstart: Compare AsapDB with Prometheus
 
-In this quickstart, you'll run AsapDB and Prometheus side by side and compare their
-query latency, resource usage, and accuracy in a live Grafana dashboard.
-
-Both systems receive the same data and execute the same queries. AsapDB shares
-computation across queries to reduce latency and resource usage.
+AsapDB is a novel database built to analyze large volumes of data. It uses data summaries to achieve blazing fast performance with low footprint. In this quickstart, you'll run AsapDB and Prometheus side by side and compare their
+query latency and resource usage using a live Grafana dashboard.
 
 Here's what you'll see.
 
@@ -52,11 +49,10 @@ quantile by (region) (0.99, sensor_reading)
 
 1. **Watch the results refresh.** Every 30 seconds, Grafana sends the selected
    query to both systems and displays their results side by side. You should see
-   AsapDB's bars update first. The gap may grow to several seconds during the
-   first 10 minutes as Prometheus's query latency increases.
+   AsapDB's query results update first. As Prometheus' query latency increases, the gap grows to several seconds.
 2. **Select another percentile.** Use the **Query** dropdown at the top of the
    dashboard to switch between percentiles. AsapDB answers all four queries
-   from the same summary for each region.
+   from the same data summary.
 
 ## Compare performance
 
@@ -65,15 +61,15 @@ to compare the performance graphs.
 
 | Metric | What to look for |
 | --- | --- |
-| CPU cores | How much CPU does each system use for the same workload? |
+| CPU cores | How much CPU does each system use? |
 | Memory | How much memory does each system use? |
 | Disk | How much disk space does each system consume? |
-| Latency (p50, p95, p99) | How quickly does each system answer queries, including the slowest ones? |
+| Latency (p50, p95, p99) | How quickly does each system answer queries? |
 | Queries not finished within the refresh interval | What percentage of queries take longer than one second? |
 | Samples not ingested | Can each system keep up with the incoming data? |
 | Accuracy | How closely do AsapDB's results match Prometheus's results? |
 
-This workload specifies an error target of 1% for AsapDB's query results.
+This workload specifies an accuracy target of 99% for AsapDB's query results.
 
 The following example shows the dashboard after 14 minutes on a machine with
 16 hardware threads.
@@ -82,24 +78,18 @@ The following example shows the dashboard after 14 minutes on a machine with
 
 In this run, AsapDB achieved a median query latency of **382 ms**, compared with
 **2.89 s** for Prometheus, while using **0.53 CPU cores** compared with
-**5.77 cores**. Both systems kept up with the incoming data.
+**5.77 cores**. That's a 8x speedup with 10x lower compute!
 
-Performance depends on your hardware. On slower machines, AsapDB may also take
-more than one second to answer a query. To reduce the number of sensors or adjust
-the CPU and memory limits for each system, see the settings at the top of
-[`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
+Naturally, the exact performance numbers depends on your hardware. To reduce the number of sensors or adjust the CPU and memory limits for each system, see the settings at the top of [`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
 
-## How AsapDB reduces query cost
+## AsapDB's secret sauve
 
 The four queries in this demo differ only in the percentile they request. They
 all operate on the same sensor readings grouped by region.
 
-Prometheus processes the raw readings separately for each query. AsapDB builds
-a single summary for each region every second and uses it to answer all four
-queries.
+While Prometheus processes a large volume of raw data for each query, AsapDB intelligently builds a single data summary for each region every second and uses it to answer all four queries. Our [blog post](https://projectasap.github.io/blog/2026/sketch-algorithms/) talks about this in more detail.
 
-AsapDB plans this shared computation automatically based on a **workload file**,
-which specifies the expected queries and their accuracy requirements.
+AsapDB automatically plans this shared computation automatically based on a **workload file**, which specifies the expected queries and their accuracy requirements.
 
 See [`demo/quantiles-by-region.json`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/quantiles-by-region.json)
 for the workload used in this demo.
