@@ -33,6 +33,6 @@ architecture.
 - **A new image follows its commit after the build.** Until then, `main` is the image of
   an earlier commit.
 - **To publish again**, start the workflow by hand on `main`. On another branch it only
-  builds.
+  builds. Do not re-run an old run: it would move the tag `main` back to its commit.
 - **A pull request that changes how the images are built** builds them without publishing.
   The workflow does not run for forks.

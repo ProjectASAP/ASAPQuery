@@ -78,6 +78,7 @@ jobs:
 
       - name: Save the images
         run: |
+          set -o pipefail
           names=()
           for image in $IMAGES; do names+=("ghcr.io/projectasap/$image:$ASAPDB_TAG"); done
           docker save "${names[@]}" | gzip > "images-${{ matrix.arch }}.tar.gz"
@@ -113,10 +114,13 @@ jobs:
           docker load --input images-arm64.tar.gz
 
           for image in $IMAGES; do
+            docker push "ghcr.io/projectasap/$image:$GITHUB_SHA-amd64"
+            docker push "ghcr.io/projectasap/$image:$GITHUB_SHA-arm64"
+          done
+          # One tag for both architectures. Only after all pushes, so that a failed push
+          # does not leave the three `main` tags at different commits.
+          for image in $IMAGES; do
             name=ghcr.io/projectasap/$image
-            docker push "$name:$GITHUB_SHA-amd64"
-            docker push "$name:$GITHUB_SHA-arm64"
-            # One tag for both architectures.
             docker buildx imagetools create --tag "$name:$GITHUB_SHA" --tag "$name:main" \
               "$name:$GITHUB_SHA-amd64" "$name:$GITHUB_SHA-arm64"
           done
