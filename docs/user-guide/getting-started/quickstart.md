@@ -23,8 +23,7 @@ Here's what you'll see.
 - 8 CPU cores and 30 GB of free disk space
 - Available ports `3000` (Grafana), `8088` (AsapDB), and `9091` (Prometheus)
 
-Allow 10–15 minutes for the initial build on a large server and another 10 minutes
-for performance to stabilize. The build may take longer on a laptop.
+Allow about 10 minutes for performance to stabilize.
 
 > [!IMPORTANT]
 > Prometheus writes about 13 GB of data per hour in this demo. Stop the demo
@@ -35,11 +34,11 @@ for performance to stabilize. The build may take longer on a laptop.
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
-docker compose -f demo/standalone.yml up -d --build
+docker compose -f demo/standalone.yml up -d
 ```
 
-The first run builds AsapDB and the tools used in the demo. Subsequent runs start
-in less than a minute.
+The first run downloads the Docker images. Subsequent runs start in less than a
+minute.
 
 Once the containers are running, open [http://localhost:3000](http://localhost:3000)
 in your browser.
