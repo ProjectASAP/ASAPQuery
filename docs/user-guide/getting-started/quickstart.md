@@ -14,6 +14,7 @@ sample data ingest ──> AsapDB     <──┐
 sample data ingest ──> Prometheus <──┘
 ```
 
+Here is the demo's setup as an example. 
 ![The top of the dashboard: how the demo is set up, and the query results of AsapDB and Prometheus side by side](images/quickstart-results.png)
 
 ## Prerequisites
