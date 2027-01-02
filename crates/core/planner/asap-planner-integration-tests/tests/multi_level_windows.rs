@@ -312,6 +312,7 @@ async fn a_cover_is_charged_on_its_readers_grid() {
         wire_version: asap_planner::INSTALLABLE_PLAN_WIRE_VERSION,
         dag: dag.clone(),
         query_texts: vec![],
+        evaluation_intervals_ms: vec![],
         free_variables: vec![],
         metric_signs: vec![],
     };

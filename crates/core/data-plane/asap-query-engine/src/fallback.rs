@@ -12,6 +12,10 @@ pub const ANSWERED_BY_PLAN: &str = "plan";
 pub const FORWARDED: &str = "forwarded";
 /// [`EXECUTION_HEADER`]: neither can answer.
 pub const REFUSED: &str = "refused";
+/// Response header of an answer computed for an earlier time than the request
+/// asked for, in Unix seconds: the time of an instant query, or the first and
+/// the last step of a range query, as `first/last`.
+pub const EVALUATION_TIME_HEADER: &str = "x-asap-evaluation-time";
 /// Response header of a forwarded planned query: why the plan did not
 /// answer ([`forward_reason_header_text`]).
 pub const FORWARD_REASON_HEADER: &str = "x-asap-forward-reason";

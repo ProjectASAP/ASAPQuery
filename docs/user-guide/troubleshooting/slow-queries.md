@@ -10,8 +10,9 @@ Look at the `x-asap-execution` header of the response:
   the workload's queries. The text must match exactly; dashboard variables
   change it ([Limits in v1](../workload/v1-limits.md)).
 - `forwarded` with `x-asap-forward-reason`: the query is planned, but its
-  window is not stored yet (right after start, or older than the plan
-  keeps) or the run failed. The reason says which.
+  window is not stored (right after start, or older than the plan
+  keeps), the step of a range query is not a multiple of the query's
+  interval, or the run failed. The reason says which.
 - `plan`: AsapDB answered. Check `asap_phase_cpu_seconds_total{phase="query"}`
   on `/metrics` for its cost.
 

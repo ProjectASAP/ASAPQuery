@@ -98,6 +98,23 @@ impl InstalledQueries {
         answer
     }
 
+    /// The last evaluation time at or before `time_ms` that is ready: a
+    /// multiple of `interval_ms` for which everything the query resolved to
+    /// `source` reads has arrived and is stored. `None` while there is none.
+    pub(crate) fn last_ready_time_ms(
+        &self,
+        source: &AnswerSource,
+        interval_ms: i64,
+        time_ms: i64,
+    ) -> Result<Option<i64>, QueryRunError> {
+        let root = self.root(source)?;
+        let complete_through_ms = self.compiled.complete_through_ms(root, &self.snapshot());
+        Ok(
+            complete_through_ms
+                .map(|through_ms| at_or_before(through_ms.min(time_ms), interval_ms)),
+        )
+    }
+
     /// Answers `query`, resolved to `source`, at every time of `times_ms`,
     /// the steps in parallel on the query workers; unanswered if any step
     /// is.
@@ -220,6 +237,11 @@ impl InstalledQueries {
     pub fn range_steps_in_flight(&self) -> usize {
         self.range_steps_in_flight
     }
+}
+
+/// The last multiple of `interval_ms` at or before `time_ms`.
+pub(crate) fn at_or_before(time_ms: i64, interval_ms: i64) -> i64 {
+    time_ms - time_ms.rem_euclid(interval_ms)
 }
 
 /// One query for a worker thread.

@@ -16,7 +16,7 @@ use asap_installed_plan::{InstallError, InstalledPlan, PlanId};
 use asap_storage_engine::Snapshots;
 
 use crate::sql_window::WindowedSql;
-use crate::workers::InstalledQueries;
+use crate::workers::{at_or_before, InstalledQueries};
 use crate::{
     Answer, AnswerSource, EngineQueryResult, ExecutorQueryEngine, QueryEngineError, QueryEval,
     QueryLanguage, QueryOptions, QueryRequest, QueryResult, QueryRunError, SqlDialect,
@@ -90,11 +90,31 @@ impl Fallback {
 /// The installed plan as the query engine matches it.
 struct Planned {
     id: PlanId,
-    /// Each query text, trimmed, and its root, in plan order.
-    queries: Vec<(String, PhysicalASAPNodeId)>,
+    queries: Vec<PlannedQuery>,
     /// Each query text that parses as SQL, with its time bounds taken out,
     /// and its root, in plan order.
     sql_queries: Vec<(WindowedSql, PhysicalASAPNodeId)>,
+}
+
+/// One query of the plan, in plan order.
+struct PlannedQuery {
+    /// Its text, trimmed.
+    text: String,
+    root: PhysicalASAPNodeId,
+    /// The plan prepares it at the multiples of this; `None` for a query
+    /// without a fixed interval.
+    interval_ms: Option<i64>,
+}
+
+/// Where a PromQL request is evaluated.
+struct Evaluation<'a> {
+    engine: &'a InstalledQueries,
+    source: AnswerSource,
+    interval_ms: Option<i64>,
+    /// The time of an instant query, or the end of a range query: the last
+    /// ready evaluation time at or before the one asked for, or that time
+    /// itself for a query without an interval.
+    time_ms: i64,
 }
 
 /// The query engine: matches each query to the installed plan's roots and
@@ -142,11 +162,16 @@ impl QueryEngine {
             .query_texts
             .iter()
             .zip(&plan.plan.dag.roots)
-            .map(|(query, &root)| (query.trim().to_string(), root))
+            .zip(&plan.plan.evaluation_intervals_ms)
+            .map(|((query, &root), interval_ms)| PlannedQuery {
+                text: query.trim().to_string(),
+                root,
+                interval_ms: interval_ms.and_then(|ms| i64::try_from(ms).ok()),
+            })
             .collect();
         let sql_queries = queries
             .iter()
-            .filter_map(|(query, root)| Some((WindowedSql::parse(query)?, *root)))
+            .filter_map(|query| Some((WindowedSql::parse(&query.text)?, query.root)))
             .collect();
         let _ = self.plan.set(Planned {
             id: plan.id,
@@ -160,11 +185,134 @@ impl QueryEngine {
     pub(crate) fn resolve(&self, query: &str) -> Option<AnswerSource> {
         let plan = self.plan.get()?;
         let query = query.trim();
-        let (_, root) = plan.queries.iter().find(|(planned, _)| planned == query)?;
+        let planned = plan.queries.iter().find(|planned| planned.text == query)?;
         Some(AnswerSource::Planned {
             plan: plan.id,
-            root: *root,
+            root: planned.root,
         })
+    }
+
+    /// Where `query` is evaluated when asked for `time_ms`. A range query
+    /// passes its start, its end as `time_ms` and its step; an instant query
+    /// passes `time_ms` as the start and the step 0.
+    ///
+    /// The workload may list one text with several intervals. An instant query
+    /// uses the one with the latest ready time (the first of them on a tie). A
+    /// range query always uses the first one that divides its step: each entry
+    /// keeps the older steps of its own range requests only, in its views and
+    /// in the result cache, so switching between them would leave gaps in
+    /// both. An entry without an interval answers only when no entry has one.
+    fn evaluation(
+        &self,
+        query: &str,
+        start_ms: i64,
+        time_ms: i64,
+        step_ms: i64,
+    ) -> Result<Evaluation<'_>, NotAnswered> {
+        let (Some(plan), Some(engine)) = (self.plan.get(), self.engine.installed()) else {
+            return Err(NotAnswered::Unmatched);
+        };
+        let text = query.trim();
+        let mut entries: Vec<(AnswerSource, i64)> = plan
+            .queries
+            .iter()
+            .filter(|planned| planned.text == text)
+            .filter_map(|planned| {
+                let source = AnswerSource::Planned {
+                    plan: plan.id,
+                    root: planned.root,
+                };
+                Some((source, planned.interval_ms?))
+            })
+            .collect();
+        let Some(&(_, first_interval_ms)) = entries.first() else {
+            return Ok(Evaluation {
+                engine,
+                source: self.resolve(query).ok_or(NotAnswered::Unmatched)?,
+                interval_ms: None,
+                time_ms,
+            });
+        };
+        if step_ms != 0 {
+            entries.retain(|(_, interval_ms)| step_ms % interval_ms == 0);
+            entries.truncate(1);
+            if entries.is_empty() {
+                return Err(NotAnswered::NotReady(format!(
+                    "AsapDB prepares this query every {} s, so the step of a range query must be \
+                     a multiple of that, and {} s is not",
+                    seconds(first_interval_ms),
+                    seconds(step_ms)
+                )));
+            }
+        }
+        let mut latest: Option<Evaluation<'_>> = None;
+        for (source, interval_ms) in entries {
+            let ready_ms = engine
+                .last_ready_time_ms(&source, interval_ms, time_ms)
+                .map_err(NotAnswered::new)?;
+            if let Some(ready_ms) = ready_ms {
+                if latest.as_ref().is_none_or(|l| l.time_ms < ready_ms) {
+                    latest = Some(Evaluation {
+                        engine,
+                        source,
+                        interval_ms: Some(interval_ms),
+                        time_ms: ready_ms,
+                    });
+                }
+            }
+        }
+        let Some(latest) = latest else {
+            return Err(NotAnswered::NotReady(format!(
+                "AsapDB prepares this query every {} s, and does not have all the samples for any \
+                 of these times yet",
+                seconds(first_interval_ms)
+            )));
+        };
+        let interval_ms = latest.interval_ms.unwrap_or(first_interval_ms);
+        let oldest_ms = time_ms
+            .min(crate::wall_clock_ms())
+            .saturating_sub(interval_ms)
+            .saturating_sub(self.engine.max_answer_delay_ms());
+        // A range that the samples stopped in still has its older steps. An
+        // existing database may have the newer ones too, so it answers.
+        let has_older_steps = latest.time_ms >= start_ms && !self.engine.has_existing_database();
+        if latest.time_ms < oldest_ms && !has_older_steps {
+            return Err(NotAnswered::NotReady(format!(
+                "AsapDB prepares this query every {} s, and the last time it has all the samples \
+                 for, {}, is too long before the time asked for",
+                seconds(interval_ms),
+                seconds(latest.time_ms)
+            )));
+        }
+        Ok(latest)
+    }
+
+    /// `error`, why `evaluation` has no answer, as the client is told it: for
+    /// missing data, with the interval and the last time that is ready. The
+    /// first time that works is not searched for: that would run the query
+    /// many times.
+    fn why_not_answered(evaluation: &Evaluation<'_>, error: QueryRunError) -> NotAnswered {
+        let (QueryRunError::MissingRows(missing), Some(interval_ms)) =
+            (&error, evaluation.interval_ms)
+        else {
+            return NotAnswered::new(error);
+        };
+        let mut message = format!(
+            "AsapDB prepares this query every {} s, and does not have all the data for the time \
+             asked for: {missing}",
+            seconds(interval_ms)
+        );
+        let ready = evaluation
+            .engine
+            .last_ready_time_ms(&evaluation.source, interval_ms, i64::MAX);
+        if let Ok(Some(ready_ms)) = ready {
+            message += &format!(
+                ". The newest time with all samples is {}; a time whose whole window is in the \
+                 data that is kept can be answered",
+                seconds(ready_ms)
+            );
+        }
+        NotAnswered::NotReady(message)
     }
 
     /// The plan root answering the ClickHouse SQL `query`, received at
@@ -184,39 +332,56 @@ impl QueryEngine {
         })
     }
 
-    /// `query` at `time_ms`.
-    pub async fn instant(&self, query: &str, time_ms: i64) -> Result<Answer, NotAnswered> {
-        let (Some(source), Some(engine)) = (self.resolve(query), self.engine.installed()) else {
-            return Err(NotAnswered::Unmatched);
-        };
-        engine
-            .instant(&source, query, time_ms)
-            .await
-            .map_err(NotAnswered::new)
+    /// The PromQL `query` at the last ready evaluation time at or before
+    /// `time_ms`: that time and the answer.
+    pub async fn instant(&self, query: &str, time_ms: i64) -> Result<(i64, Answer), NotAnswered> {
+        let evaluation = self.evaluation(query, time_ms, time_ms, 0)?;
+        let time_ms = evaluation.time_ms;
+        let answer = evaluation
+            .engine
+            .instant(&evaluation.source, query, time_ms);
+        match answer.await {
+            Ok(answer) => Ok((time_ms, answer)),
+            Err(error) => Err(Self::why_not_answered(&evaluation, error)),
+        }
     }
 
-    /// `query` at each of `times_ms`: every step's answer, or why some step
-    /// has none.
+    /// The PromQL `query` every `step_ms` (positive) from `start_ms` through
+    /// `end_ms`, both moved back to a ready evaluation time, so without the
+    /// steps that are not ready: each step's time and answer, at least one, or
+    /// why some step has none.
     pub async fn range(
         &self,
         query: &str,
-        times_ms: impl Iterator<Item = i64>,
+        start_ms: i64,
+        end_ms: i64,
+        step_ms: i64,
     ) -> Result<Vec<(i64, Answer)>, NotAnswered> {
-        let (Some(source), Some(engine)) = (self.resolve(query), self.engine.installed()) else {
-            return Err(NotAnswered::Unmatched);
-        };
-        engine
-            .range(&source, query, times_ms)
-            .await
-            .map_err(NotAnswered::new)
+        let evaluation = self.evaluation(query, start_ms, end_ms, step_ms)?;
+        let end_ms = evaluation.time_ms;
+        // A range that starts after the last ready time has that one step,
+        // like an instant query: a panel over the last few seconds shows the
+        // newest answer.
+        let start_ms = evaluation.interval_ms.map_or(start_ms, |interval_ms| {
+            at_or_before(start_ms.min(end_ms), interval_ms)
+        });
+        let times_ms = (0..)
+            .map_while(|i: i64| i.checked_mul(step_ms)?.checked_add(start_ms))
+            .take_while(|time_ms| *time_ms <= end_ms);
+        let steps = evaluation.engine.range(&evaluation.source, query, times_ms);
+        match steps.await {
+            Ok(steps) => Ok(steps),
+            Err(error) => Err(Self::why_not_answered(&evaluation, error)),
+        }
     }
 
     /// `request` answered from the plan, through
     /// [`ExecutorQueryEngine::execute`]; `Err` says why it was not, for
     /// [`Fallback::new`]. A PromQL query is the plan's when its text is a
-    /// planned one; an instant ClickHouse SQL query when it is a planned SQL
-    /// query but for its window's time, and runs at its window's end
-    /// ([`Self::resolve_sql`]). Any other query is unmatched, even when its
+    /// planned one, and is evaluated at exactly the time asked for, unlike
+    /// [`Self::instant`] and [`Self::range`]; an instant ClickHouse SQL query
+    /// when it is a planned SQL query but for its window's time, and runs at
+    /// its window's end ([`Self::resolve_sql`]). Any other query is unmatched, even when its
     /// text equals a planned query's.
     pub async fn answer(&self, request: &QueryRequest) -> Result<QueryResult, NotAnswered> {
         let resolved = match (&request.language, request.eval) {
@@ -248,6 +413,11 @@ impl QueryEngine {
             Err(error) => Err(NotAnswered::EngineError(error)),
         }
     }
+}
+
+/// `ms` in seconds, as the Prometheus HTTP API takes times and durations.
+fn seconds(ms: i64) -> f64 {
+    ms as f64 / 1000.0
 }
 
 #[cfg(test)]

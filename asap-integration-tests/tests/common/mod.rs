@@ -144,6 +144,13 @@ pub fn instant_uri(query: &str, time_s: i64) -> String {
     )
 }
 
+/// The time an instant query's answer is for (Unix seconds): the last ready one
+/// at or before the time asked for. `None` without an answer, or an empty one.
+#[allow(dead_code)]
+pub fn answered_at(body: &Value) -> Option<f64> {
+    body["data"]["result"][0]["value"][0].as_f64()
+}
+
 /// The value of the first `/metrics` line starting with `prefix`.
 #[allow(dead_code)]
 pub fn metric(state: &DataPlane, prefix: &str) -> f64 {

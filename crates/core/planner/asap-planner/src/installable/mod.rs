@@ -342,8 +342,7 @@ pub fn installable_plan_of(
     free_variables: &[FreeVariable],
     data: &DataWorkload,
 ) -> Result<InstallablePlan, InstallablePlanError> {
-    let query_texts: Vec<String> = entries.iter().map(|entry| entry.query.0.clone()).collect();
-    let plan = InstallablePlan::of_dag(plan, query_texts, free_variables, data)?;
+    let plan = InstallablePlan::of_dag(plan, entries, free_variables, data)?;
     executor_compiles(&plan.dag, &plan.materialized_views()?)?;
     Ok(plan)
 }

@@ -152,12 +152,11 @@ Every response says who answered it in the `x-asap-execution` header:
 
 #### Prometheus: `/api/v1/query`, `/api/v1/query_range`
 
-An instant query whose text is one of the plan's queries is answered from
-the plan at its evaluation time; a window not stored yet makes it
-forwarded, or refused without an `existing_database`. A range query whose text is
-one of the plan's queries is answered with one evaluation per step, as a
-Prometheus matrix; if any step cannot be answered, the whole request is
-forwarded. Plan a dashboard's range requests with the workload's
+A query whose text is one of the plan's queries is answered from the plan, at
+[the last time that is ready](#the-time-of-an-answer). A range query is answered
+with one evaluation per step, as a Prometheus matrix. If the data of a step is no
+longer kept, or is missing because the server started later, the whole request is
+forwarded, or refused without an `existing_database`. Plan a dashboard's range requests with the workload's
 `range_evaluation` (`{"step_ms": 60000, "span_ms": 3600000}`) so the plan
 keeps every step's window. Any other query is forwarded with its
 end-to-end headers, such as `Authorization` and `X-Scope-OrgID`. When
@@ -169,6 +168,51 @@ its `Location`.
 
 Answers at a time the watermark has passed are cached and reused by later
 requests at that time (settings `query.result_cache` and `query.result_cache_max_bytes`).
+
+##### The time of an answer
+
+AsapDB prepares a query of the workload at fixed times: with `"interval": 10000`,
+at every multiple of 10 s. (Every 5 s when `evaluation_phase`, or the step in
+`range_evaluation`, is 5 s.) Such a time is ready when AsapDB has all its samples,
+which includes waiting `ingest.allowed_lateness_ms` for late ones. A request for
+another time is answered at the last ready time before it.
+
+Example: an interval of 10 s, and samples complete up to 12:00:31.
+
+| Request | Answered at |
+|---|---|
+| Instant query, `time` 12:00:47 | 12:00:30 |
+| Instant query, `time` 12:00:20 | 12:00:20 |
+| Instant query, `time` 12:00:17 | 12:00:10 |
+| Range query, 11:55:47 to 12:00:47, step 10 s | 11:55:40 to 12:00:30 |
+
+- A range query's `start` and `end` both move back, so steps that are not ready are
+  left out. When none of its steps is ready, as for a range of the last 10 s, it gets
+  one step: the last ready time. Its step must be a multiple of the interval.
+- Each value carries the time it was computed for. When that is not the time asked
+  for, the response also has the header `x-asap-evaluation-time`, in Unix seconds:
+  `1798750700` for an instant query, or the first and the last step of a range
+  query, `1798750540/1798750830`.
+- When the workload lists one query with several intervals, an instant query uses the
+  latest ready time of any of them. A range query uses the first one that divides its
+  step.
+- AsapDB does not answer from data that is too old. The time used is at most one
+  interval, plus `ingest.allowed_lateness_ms`, plus 90 s, before the time asked for
+  (or before now, when that is earlier). With the default settings and an interval of
+  10 s, that is 115 s. Without an `existing_database`, a range query still gets its
+  older steps, through the last ready time.
+- A plan that scans raw samples gets a new ready time only when a sample arrives. If
+  its samples arrive less often than about every 90 s, its queries are refused or
+  forwarded part of the time.
+- A query is forwarded, or refused without an `existing_database`, when no time is
+  ready (for example right after the first start), when the newest data is too old
+  (for example after the samples stopped), when the data is missing, or when the step
+  does not fit. The reason names the interval. When data is missing, it also names
+  the newest time with all samples.
+
+A query that the workload lists without a fixed interval (`scheduled`,
+`estimated_rate`, or in `query_batch`) is evaluated at exactly the time asked for.
+So is a SQL query, whose text names its times.
 
 #### ClickHouse: `/clickhouse/query`, `/clickhouse/ping`
 

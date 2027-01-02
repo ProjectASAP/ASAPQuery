@@ -52,7 +52,7 @@ async fn view_refreshes_compile_only_the_nodes_below_them() {
     COMPILED_NODES.with(|count| count.set(0));
     let rebuilt = InstallablePlan::of_dag(
         plan.dag.clone(),
-        plan.query_texts.clone(),
+        &workload.query_workload.entries().collect::<Vec<_>>(),
         &[],
         &Default::default(),
     )
@@ -427,14 +427,24 @@ async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it
     ))
     .await
     .expect("Stages 1-3 plan absent_over_time");
-    let query_texts = vec!["absent_over_time(data[1m])".to_owned()];
-    let plan = InstallablePlan::of_dag(output.plan.clone(), query_texts, &[], &Default::default())
+    let entries: Vec<_> = workload.query_workload.entries().collect();
+    let plan = InstallablePlan::of_dag(output.plan.clone(), &entries, &[], &Default::default())
         .expect("validated without the executor's compile check");
     plan.validate().unwrap();
+    // A plan file holds one evaluation interval, or null, per query.
+    for intervals in [vec![], vec![Some(0)], vec![Some(u64::MAX)]] {
+        let plan = InstallablePlan {
+            evaluation_intervals_ms: intervals,
+            ..plan.clone()
+        };
+        assert!(matches!(
+            plan.validate(),
+            Err(InstallablePlanError::InvalidEvaluationIntervals)
+        ));
+    }
     // Precondition: an executor-only gap. Once the executor runs
     // `absent_over_time`, pick another query it plans but cannot compile.
     assert!(check_plan_compiles(&plan).is_err());
-    let entries: Vec<_> = workload.query_workload.entries().collect();
     let refused =
         installable_plan_of(output.plan.clone(), &entries, &[], &Default::default()).unwrap_err();
     assert!(
@@ -447,7 +457,7 @@ async fn of_dag_validates_a_plan_the_executor_cannot_compile_without_refusing_it
     );
     // Still validated: one query text per root.
     assert!(matches!(
-        InstallablePlan::of_dag(output.plan, Vec::new(), &[], &Default::default()),
+        InstallablePlan::of_dag(output.plan, &[], &[], &Default::default()),
         Err(InstallablePlanError::QueriesDoNotMatchRoots { roots: 1 })
     ));
 }

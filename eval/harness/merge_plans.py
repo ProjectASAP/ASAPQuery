@@ -8,7 +8,8 @@ by the merge. The data plane validates the result when it installs it.
 
 A plan file is `{"wire_version", "dag": {"nodes", "edges", "roots",
 "scalar_roots"}, "query_texts"}` (wire version 16 and later), with
-"metric_signs" from wire version 20 on; query `i` is
+"metric_signs" from wire version 20 on and "evaluation_intervals_ms" from
+21 on; query `i` is
 the scalar root keyed `i` when there is one, and otherwise the next entry of
 `roots`. Plans of any one wire version merge. A plan with any other
 top-level field (such as a later version's `free_variables`) is refused rather than
@@ -25,6 +26,10 @@ PLAN_FIELDS = {"wire_version", "dag", "query_texts"}
 # Added to them by wire version 20: one entry per scanned metric of known sign.
 SIGNS_FIELD = "metric_signs"
 SIGNS_WIRE_VERSION = 20
+# The time between two evaluations of each query, in every plan file from wire
+# version 21.
+INTERVALS_FIELD = "evaluation_intervals_ms"
+INTERVALS_WIRE_VERSION = 21
 
 # Operator fields and scalar-expression variants whose value names another
 # node: an id, or a list of ids (`children`, `levels`). A scalar expression's
@@ -76,6 +81,8 @@ def merge(plans):
         raise ValueError("no plans to merge")
     for plan in plans:
         fields = PLAN_FIELDS | ({SIGNS_FIELD} if plan["wire_version"] >= SIGNS_WIRE_VERSION else set())
+        if plan["wire_version"] >= INTERVALS_WIRE_VERSION:
+            fields = fields | {INTERVALS_FIELD}
         if set(plan) != fields:
             raise ValueError(
                 f"plan fields {sorted(plan)}: only {sorted(fields)} are merged; "
@@ -117,6 +124,8 @@ def merge(plans):
     }
     if SIGNS_FIELD in plans[0]:
         merged[SIGNS_FIELD] = _merge_signs(plans)
+    if INTERVALS_FIELD in plans[0]:
+        merged[INTERVALS_FIELD] = [interval for plan in plans for interval in plan[INTERVALS_FIELD]]
     return merged
 
 

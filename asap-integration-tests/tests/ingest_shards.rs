@@ -73,6 +73,13 @@ async fn answer(app: &Router, time_s: i64) -> Value {
     body
 }
 
+/// Whether `QUERY` at `time_s` is answered for that time, not for an earlier
+/// one: the window ending there is stored.
+async fn is_answered_at(app: &Router, time_s: i64) -> bool {
+    let (_, body) = status_and_answer(app, time_s).await;
+    common::answered_at(&body) == Some(time_s as f64)
+}
+
 /// The status of `QUERY` at `time_s` and its body, results sorted by job.
 async fn status_and_answer(app: &Router, time_s: i64) -> (StatusCode, Value) {
     status_and_answer_of(app, QUERY, time_s * 1000).await
@@ -610,7 +617,7 @@ async fn write_through_40s(app: &Router, clock: &WallClock, written_ms: i64) {
     clock.set(written_ms);
     write_seconds(app, 0..64, 1..=40).await;
     pass(app).await;
-    assert_ne!(status_and_answer(app, 40).await.0, StatusCode::OK);
+    assert!(!is_answered_at(app, 40).await);
 }
 
 /// The window `(30, 40]` closed: answered from every sample at 1..=40 s.
@@ -618,7 +625,7 @@ async fn write_through_40s(app: &Router, clock: &WallClock, written_ms: i64) {
 /// closed it are published (its refresh may commit before they are).
 async fn wait_for_answer_at_40s(app: &Router, state: &DataPlane) {
     let started = std::time::Instant::now();
-    while status_and_answer(app, 40).await.0 != StatusCode::OK {
+    while !is_answered_at(app, 40).await {
         assert!(
             started.elapsed().as_secs() < 10,
             "{:?}",
@@ -654,7 +661,7 @@ async fn a_lagging_stream_closes_no_window_early() {
     write_through_40s(&app, &clock, hour_ms + 40_000).await;
     clock.set(hour_ms + 40_999);
     pass(&app).await;
-    assert_ne!(status_and_answer(&app, 40).await.0, StatusCode::OK);
+    assert!(!is_answered_at(&app, 40).await);
     assert_eq!(state.engine.stats().windows_closed_by_wall_clock, 0);
     clock.set(hour_ms + 41_000);
     wait_for_answer_at_40s(&app, &state).await;
@@ -671,7 +678,7 @@ async fn a_wall_clock_step_closes_no_window_early() {
     write_through_40s(&app, &clock, 40_000).await;
     clock.step_wall_clock(40_000 + 15 * 60_000);
     pass(&app).await;
-    assert_ne!(status_and_answer(&app, 40).await.0, StatusCode::OK);
+    assert!(!is_answered_at(&app, 40).await);
     assert_eq!(state.engine.stats().windows_closed_by_wall_clock, 0);
     clock.set(41_000 + 15 * 60_000);
     wait_for_answer_at_40s(&app, &state).await;
@@ -692,7 +699,7 @@ async fn samples_after_a_pause_merge_into_the_window_closed_by_wall_clock() {
     // closes (30, 40] with the samples at 31..=35 s only.
     clock.set(50_000);
     let started = std::time::Instant::now();
-    while status_and_answer(&app, 40).await.0 != StatusCode::OK {
+    while !is_answered_at(&app, 40).await {
         assert!(
             started.elapsed().as_secs() < 10,
             "{:?}",

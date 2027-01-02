@@ -37,7 +37,9 @@ pub use value_sign::ValueSign;
 /// refuses a binding outside the domain, e.g. more rows than `max_rows`).
 /// Bump it on any change to that format or to what a runtime must do with
 /// it: 20 added the signs of the scanned metrics (`metric_signs`), which a
-/// runtime checks the samples it ingests against. A plan file's `wire_version` must
+/// runtime checks the samples it ingests against; 21 added the time between
+/// two evaluations of each query (`evaluation_intervals_ms`), which a runtime
+/// moves a requested time back to a multiple of. A plan file's `wire_version` must
 /// equal it. Lives here so a runtime that depends only on the types crate
 /// can check it.
-pub const INSTALLABLE_PLAN_WIRE_VERSION: u32 = 20;
+pub const INSTALLABLE_PLAN_WIRE_VERSION: u32 = 21;

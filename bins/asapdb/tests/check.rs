@@ -243,7 +243,7 @@ fn an_invalid_workload_or_plan_is_refused() {
     edit_json(&plan, |plan| plan["wire_version"] = 19.into());
     refused(
         &["--plan", arg(&plan)],
-        "version 19 (expected 20): plan the workload again",
+        "version 19 (expected 21): plan the workload again",
     );
 }
 

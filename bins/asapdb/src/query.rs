@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use asap_data_plane_server::{ANSWERED_BY_PLAN, EXECUTION_HEADER, FORWARDED, REFUSED};
+use asap_data_plane_server::{
+    ANSWERED_BY_PLAN, EVALUATION_TIME_HEADER, EXECUTION_HEADER, FORWARDED, REFUSED,
+};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, ValueEnum};
 use serde_json::Value;
@@ -11,7 +13,8 @@ use serde_json::Value;
 use crate::connection::ServerConnection;
 
 /// Send one query to a server and print the answer. `query` also prints, on
-/// standard error, who answered: the plan, the existing database, or nobody.
+/// standard error, who answered (the plan, the existing database, or nobody)
+/// and, when it is not the time you asked for, the time of the answer.
 /// For PromQL, give `--time` for one point in time, or `--start`, `--end` and
 /// `--step` for a range.
 #[derive(clap::Args, Debug)]
@@ -23,7 +26,8 @@ pub struct QueryArgs {
     #[arg(long, value_enum, default_value_t = QueryLanguage::Promql, help_heading = "Query")]
     pub language: QueryLanguage,
     /// PromQL: the time to answer the query for (Unix time in seconds, or RFC
-    /// 3339). Default: now, by the server's clock.
+    /// 3339). AsapDB answers for the last time at or before it that is ready.
+    /// Default: now, by the server's clock.
     #[arg(long, conflicts_with_all = ["start", "end", "step"], help_heading = "Query")]
     pub time: Option<String>,
     /// PromQL: the first time of a range (Unix time in seconds, or RFC 3339).
@@ -73,6 +77,18 @@ fn what_happened(execution: &str) -> &str {
     }
 }
 
+/// What `time`, the response's `x-asap-evaluation-time`, says about the answer.
+fn time_used(time: &str) -> String {
+    match time.split_once('/') {
+        Some((first, last)) => format!(
+            "for the times {first} to {last}, which AsapDB has ready, not the ones you asked for"
+        ),
+        None => {
+            format!("for the time {time}, the last one ready at or before the time you asked for")
+        }
+    }
+}
+
 /// Sends `args`' query and returns the response body, reporting who
 /// answered; `Err` with the server's status and body unless it answered 200.
 async fn query(args: &QueryArgs) -> anyhow::Result<String> {
@@ -115,9 +131,12 @@ async fn query(args: &QueryArgs) -> anyhow::Result<String> {
         .await
         .map_err(|error| connection.request_error(path, error))?;
     let status = response.status();
-    let execution = response.headers().get(EXECUTION_HEADER);
-    if let Some(execution) = execution.and_then(|value| value.to_str().ok()) {
+    let header = |name| response.headers().get(name)?.to_str().ok();
+    if let Some(execution) = header(EXECUTION_HEADER) {
         eprintln!("{}", what_happened(execution));
+    }
+    if let Some(time) = header(EVALUATION_TIME_HEADER) {
+        eprintln!("{}", time_used(time));
     }
     let body = response
         .text()

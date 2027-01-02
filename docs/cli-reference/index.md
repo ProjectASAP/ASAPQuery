@@ -282,8 +282,10 @@ table: for PromQL, one column per label, then `time` and `value` (`(no series)`
 when there is none); for SQL, the columns of the query, without their names.
 `--format json` prints the body of the server's response instead.
 Who answered goes to standard error: the plan, the existing
-database, or nobody when the server refused the query. It exits with code 1,
-and the server's reason, when the query fails.
+database, or nobody when the server refused the query. When the answer is for an
+earlier time than you asked for
+([why](../api-reference/index.md#the-time-of-an-answer)), a second line names that
+time. It exits with code 1, and the server's reason, when the query fails.
 
 ```sh
 asapdb query --query-string 'sum by (job) (rate(http_requests_total[1m]))'
@@ -299,7 +301,7 @@ asapdb query --language sql --query-string "SELECT job, SUM(value) FROM data WHE
 |---|---|---|
 | `--query-string <QUERY_STRING>` | required | The text of the query |
 | `--language <promql\|sql>` | `promql` | The language of the query. Values: `promql`: PromQL; `sql`: ClickHouse SQL. |
-| `--time <TIME>` |  | PromQL: the time to answer the query for (Unix time in seconds, or RFC 3339). Default: now, by the server's clock |
+| `--time <TIME>` |  | PromQL: the time to answer the query for (Unix time in seconds, or RFC 3339). AsapDB answers for the last time at or before it that is ready. Default: now, by the server's clock |
 | `--start <START>` |  | PromQL: the first time of a range (Unix time in seconds, or RFC 3339) |
 | `--end <END>` |  | PromQL: the last time of a range (Unix time in seconds, or RFC 3339) |
 | `--step <STEP>` |  | PromQL: the time between two points of a range, in seconds or as a duration such as `15s` |

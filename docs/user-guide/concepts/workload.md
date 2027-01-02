@@ -47,7 +47,9 @@ The first query must be exact. The second sets `max_error` 0.01 and
 `failure_probability` 0.001 but no `accuracy_metric`, so any guarantee that
 keeps the error within 0.01 in some metric (absolute, relative or rank)
 with probability at least 99.9 % is accepted ([Accuracy targets](accuracy-targets.md)).
-Both are asked every 10 s.
+Both are asked every 10 s. AsapDB prepares their answers at the multiples of 10 s,
+and a request for any other time gets the last one that is ready
+([Which time an answer is for](../query.md#which-time-an-answer-is-for)).
 
 ## Source facts
 

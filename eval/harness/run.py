@@ -1582,6 +1582,12 @@ def run_arm(name, prep, run_dir, rounds, start_ms=None, query_phase_s=None):
                     result = {"error": str(e)}
             except Exception as e:  # noqa: BLE001 - recorded, not fatal
                 status, headers, latency, result = None, {}, None, {"error": str(e)}
+            # AsapDB answers for an earlier time when the one asked for is not ready. Compared
+            # with the reference at the time asked for, that answer would look wrong: it
+            # counts as no answer to this evaluation.
+            moved_to = headers.get("x-asap-evaluation-time")
+            if moved_to is not None:
+                status, result = None, {"error": f"answered for {moved_to}, not for {t_ms / 1e3}"}
             # ANSWER_RESULTS_EVERY=N (for runs of hours): keep the full result of user 0's
             # evaluations whose index counted from the feed start is a multiple of N (2026-11-23:
             # was the absolute grid index, which differs between arms started at different

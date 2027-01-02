@@ -130,12 +130,10 @@ impl RangeQuery {
         }))
     }
 
-    /// The evaluation times: `start_ms`, `start_ms + step_ms`, … up to
-    /// `end_ms`.
-    pub(crate) fn times_ms(&self) -> impl Iterator<Item = i64> + '_ {
-        (0..)
-            .map_while(|i: i64| i.checked_mul(self.step_ms)?.checked_add(self.start_ms))
-            .take_while(|t| *t <= self.end_ms)
+    /// The last of the evaluation times `start_ms`, `start_ms + step_ms`, …
+    /// up to `end_ms`.
+    pub(crate) fn last_step_ms(&self) -> i64 {
+        self.end_ms - (self.end_ms - self.start_ms) % self.step_ms
     }
 }
 
@@ -574,19 +572,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((q.start_ms, q.end_ms, q.step_ms), (10_000, 70_000, 60_000));
-        assert_eq!(q.times_ms().collect::<Vec<_>>(), [10_000, 70_000]);
-        let q = RangeQuery::parse(None, b"query=up&start=0&end=1&step=0.25")
+        assert_eq!(q.last_step_ms(), 70_000);
+        // The last step is at 0.9 s, before the end.
+        let q = RangeQuery::parse(None, b"query=up&start=0&end=1&step=0.3")
             .unwrap()
             .unwrap();
-        assert_eq!(q.times_ms().count(), 5);
-        // Evaluation times stop instead of wrapping past i64::MAX.
-        let q = RangeQuery {
-            query: "up".into(),
-            start_ms: 1,
-            end_ms: 2,
-            step_ms: i64::MAX,
-        };
-        assert_eq!(q.times_ms().collect::<Vec<_>>(), [1]);
+        assert_eq!(q.last_step_ms(), 900);
         assert_eq!(step_ms("1h30m"), Some(5_400_000));
         assert_eq!(step_ms("500ms"), Some(500));
         assert!(RangeQuery::parse(Some("query=up&start=0&end=60"), b"")

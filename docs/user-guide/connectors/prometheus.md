@@ -42,7 +42,7 @@ Dashboards need no change.
 ## Which queries are forwarded
 
 Every query whose text is not one of the workload's queries, and a planned
-query AsapDB cannot answer yet (for example, a window not stored yet or
+query AsapDB cannot answer (for example, right after its first start, or for data
 older than the plan keeps), is forwarded with its end-to-end headers, such
 as `Authorization` and `X-Scope-OrgID`. The response carries
 `x-asap-execution: forwarded` and, for a planned query, the reason in

@@ -166,8 +166,13 @@ describes the ingest side in detail.
 
 1. A Prometheus query reaches `/api/v1/query`. The adapter asks
    `QueryEngine::instant` with the query text and evaluation time.
-2. The query engine matches the text to a plan root. Unmatched, not ready
-   (a window not stored yet) or failed, it returns `NotAnswered`, and
+2. The query engine matches the text to a plan root and moves the time back to
+   the last multiple of the query's interval (`evaluation_intervals_ms` of the
+   plan) that is ready: at or before the watermark when the root scans raw
+   samples, and before the end of the next window of each view it reads
+   (`CompiledQueries::complete_through_ms`). Unmatched, without a ready time,
+   with one that is too old (`QueryOptions::max_answer_delay_ms`), without a
+   stored window, or failed, it returns `NotAnswered`, and
    `QueryEngine::fallback` turns that into `Fallback::Forward` or
    `Fallback::Refuse`.
 3. A matched query runs on a query worker over the newest snapshot. A
@@ -179,7 +184,8 @@ describes the ingest side in detail.
    labels are shared with the stored series), so a query does not copy
    every series' labels; answers at a time the watermark has passed are
    kept in a result cache.
-5. The route writes the Prometheus response with `x-asap-execution: plan`,
+5. The route writes the Prometheus response with `x-asap-execution: plan`
+   (and `x-asap-evaluation-time` when the time moved),
    or forwards the request verbatim (method, path, query string, headers
    and body) with `x-asap-execution: forwarded`.
 

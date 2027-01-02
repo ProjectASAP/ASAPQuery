@@ -298,10 +298,11 @@ async fn the_barrier_is_raised_only_when_asked() {
     ingest_file(state.engine.ingest().clone(), csv_source(&file), false)
         .await
         .unwrap();
-    let (_, execution, body) = common::get(&app, &common::instant_uri(QUERY, END_S)).await;
-    assert_ne!(execution.as_deref(), Some("plan"), "{body}");
+    let (_, _, body) = common::get(&app, &common::instant_uri(QUERY, END_S)).await;
+    assert_ne!(common::answered_at(&body), Some(END_S as f64), "{body}");
     common::barrier(&app, END_S * 1000).await;
-    let (status, execution, _) = common::get(&app, &common::instant_uri(QUERY, END_S)).await;
+    let (status, execution, body) = common::get(&app, &common::instant_uri(QUERY, END_S)).await;
+    assert_eq!(common::answered_at(&body), Some(END_S as f64), "{body}");
     assert_eq!(
         (status, execution.as_deref()),
         (StatusCode::OK, Some("plan"))

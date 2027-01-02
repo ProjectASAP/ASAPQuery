@@ -34,7 +34,9 @@ use asap_executor::physical_planner::{compile, CompiledPhysicalDAG};
 use asap_executor::planner::ir::schema::{Schema, PROMQL_SERIES_IDENTITY};
 use asap_executor::planner::ir::{NonASAPOp, Operator};
 use asap_executor::planner::plan::installable_plan::InstallablePlan;
-use asap_executor::planner::plan::materialized_view::{MaterializedView, STATE_FORMAT_VERSION};
+use asap_executor::planner::plan::materialized_view::{
+    IngestionRefresh, MaterializedView, STATE_FORMAT_VERSION,
+};
 use asap_executor::planner::plan::parallelism_plan::QueryParallelism;
 use asap_executor::planner::plan::physical_asap_dag::{
     shareable_at_query_time, DagInputs, PhysicalASAPDAG, PhysicalASAPNodeId, QueryRun,
@@ -84,7 +86,7 @@ pub use workers::InstalledQueries;
 // routes set on an answer.
 pub use fallback::{
     forward_reason_header_text, FallbackClient, FallbackError, FallbackResponse, ANSWERED_BY_PLAN,
-    EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
+    EVALUATION_TIME_HEADER, EXECUTION_HEADER, FORWARDED, FORWARD_REASON_HEADER, REFUSED,
 };
 // Requests and results (the query adapters build and render them).
 pub use request::{QueryEval, QueryRequest};
@@ -160,6 +162,9 @@ pub struct CompiledQueries {
     /// `Scan` (rather than only materialized views): their outputs at a
     /// time past the watermark are not final.
     reads_raw_data: BTreeSet<PhysicalASAPNodeId>,
+    /// Each query root's views that get a window at regular times, with the
+    /// width of their windows in ms.
+    windowed_views: HashMap<PhysicalASAPNodeId, Vec<(PhysicalASAPNodeId, i64)>>,
     /// Final answers of the query roots by evaluation time; `None`: off.
     result_cache: Option<ResultCache>,
     /// The query roots' repeat intervals, which set how long the views
@@ -251,15 +256,28 @@ impl CompiledQueries {
             .into_iter()
             .filter_map(|(node, run)| Some((node, run.ok()?)))
             .collect();
-        let reader_intervals = ReaderIntervals::new(
-            dag.roots
-                .iter()
-                .map(|&root| {
-                    let read = slots_read(dag, views, root);
-                    (root, read.iter().map(|view| view.node_id).collect())
-                })
-                .collect(),
-        );
+        let views_read: HashMap<PhysicalASAPNodeId, Vec<PhysicalASAPNodeId>> = dag
+            .roots
+            .iter()
+            .map(|&root| {
+                let read = slots_read(dag, views, root);
+                (root, read.iter().map(|view| view.node_id).collect())
+            })
+            .collect();
+        let mut window_widths_ms: HashMap<PhysicalASAPNodeId, i64> = HashMap::new();
+        for group in plan.ingestion_refresh_groups()? {
+            if let IngestionRefresh::Periodic(window) = group.refresh {
+                let width_ms = i64::try_from(window.width_ms)?;
+                window_widths_ms.extend(group.views.iter().map(|view| (view.node_id, width_ms)));
+            }
+        }
+        let windowed_views = views_read
+            .iter()
+            .map(|(&root, views)| {
+                let width = |&view| Some((view, *window_widths_ms.get(&view)?));
+                (root, views.iter().filter_map(width).collect())
+            })
+            .collect();
         Ok(Self {
             unexecutable,
             runnable: runnable_roots,
@@ -269,8 +287,9 @@ impl CompiledQueries {
             results,
             limits,
             reads_raw_data,
+            windowed_views,
             result_cache,
-            reader_intervals,
+            reader_intervals: ReaderIntervals::new(views_read),
             label_pushdown: true,
             raw_read_counts: Arc::default(),
         })
@@ -362,6 +381,35 @@ impl CompiledQueries {
             time_ms,
             snapshot.storage_snapshot.views(),
         )
+    }
+
+    /// The last time `snapshot` has everything for that the query planned at
+    /// `root` reads; `None` while it has nothing yet. Raw samples are complete
+    /// through the watermark, which waits for late samples. A view's window is
+    /// stored some time after the watermark passed its end, so a view has
+    /// every window ending before the next one it will store.
+    ///
+    /// A view without a window yet sets no limit: with the stream's start
+    /// declared, a query over an hour is answered before the first 15-minute
+    /// window of its chain ends. If the query does need a window of that view,
+    /// reading it fails, as it does for a window that is no longer kept or was
+    /// skipped because the server started inside it.
+    pub(crate) fn complete_through_ms(
+        &self,
+        root: PhysicalASAPNodeId,
+        snapshot: &Snapshot,
+    ) -> Option<i64> {
+        let raw_through_ms = if self.reads_raw_data.contains(&root) {
+            Some(snapshot.storage_snapshot.watermark_ms()?)
+        } else {
+            None
+        };
+        let views_through_ms = self.windowed_views.get(&root)?.iter();
+        let views_through_ms = views_through_ms.filter_map(|&(view, width_ms)| {
+            let stored_through_ms = snapshot.views().stored_through(view)?;
+            Some(stored_through_ms.saturating_add(width_ms - 1))
+        });
+        views_through_ms.chain(raw_through_ms).min()
     }
 
     /// The result cache, when it is on.

@@ -42,6 +42,7 @@ fn a_plan_file_of_an_older_wire_version_is_refused_by_version() {
         )
         .unwrap(),
         query_texts: vec!["a".into(), "b".into()],
+        evaluation_intervals_ms: vec![Some(10_000), None],
         free_variables: vec![],
         metric_signs: vec![],
     };
