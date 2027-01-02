@@ -59,8 +59,8 @@ quantile by (region) (0.99, sensor_reading)
 1. **Watch the results refresh.** Every 10 seconds, Grafana sends the selected
    query to both systems and displays their results side by side. You should see
    AsapDB's query results update first. As the load increases, Prometheus' query latency
-   grows to several seconds. On some machines, Prometheus is then unable to answer a query
-   before the next refresh, and its panel does not update.
+   grows to several seconds. Prometheus may also be unable to answer a query
+   before the next refresh, due to high query latency.
 2. **Select another percentile.** Use the **Query** dropdown at the top of the
    dashboard to switch between percentiles. AsapDB answers all four queries
    from the same data summary.
