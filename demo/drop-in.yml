@@ -1,5 +1,6 @@
 # The demo with a database behind AsapDB; DATABASE and COMPARED_SYSTEM are each
-# `prometheus` (the default) or `victoriametrics`. See standalone.yml and README.md.
+# `prometheus` (the default) or `victoriametrics`. See standalone.yml
+# for the other settings.
 #
 #   docker compose -f demo/drop-in.yml up -d
 name: asapdb-demo

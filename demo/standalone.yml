@@ -1,8 +1,25 @@
 # The demo: AsapDB and Prometheus or VictoriaMetrics, with the same sample data and
-# the same queries, and a page in Grafana that compares them. README.md explains it.
+# the same queries, and a page in Grafana that compares them.
 #
 #   docker compose -f demo/standalone.yml up -d     # then open http://localhost:3000
 #   docker compose -p asapdb-demo down -v           # stops it and deletes its data
+#
+# `up` downloads the newest images of AsapDB's main branch, about 600 MB the first time.
+# With --build, it builds them from your checkout instead; then use --build every time.
+#
+# Run `down -v` also before you change a setting or the Compose file, and after a failed
+# `up`. Otherwise the page mixes the old and the new run.
+#
+# Settings, as environment variables:
+# - COMPARED_SYSTEM: `prometheus` (the default) or `victoriametrics`.
+# - CPUS, MEMORY: the limit for each system, for example CPUS=4 MEMORY=8g. Default: none.
+# - WORKLOAD: the absolute path of your own workload file, with PromQL queries. For fewer
+#   series, copy quantiles-by-region.json and change `series_count` and `rows_per_second`.
+# - BACKFILL_SECONDS: the seconds of past samples that both systems get first. Use more
+#   than the longest window of your queries, for example 660 for [10m]. Default: 10.
+# - ASAPDB_TAG: the tag of the images, for example a full commit. Default: main.
+#
+# Disk: with the default workload, Prometheus writes about 13 GB per hour.
 name: asapdb-demo
 include:
   - path: [../deployment/standalone.yml, comparison.yml]
