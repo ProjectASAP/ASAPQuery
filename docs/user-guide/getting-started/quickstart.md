@@ -78,18 +78,18 @@ The following example shows the dashboard after 14 minutes on a machine with
 
 In this run, AsapDB achieved a median query latency of **382 ms**, compared with
 **2.89 s** for Prometheus, while using **0.53 CPU cores** compared with
-**5.77 cores**. That's a 8x speedup with 10x lower compute!
+**5.77 cores**. That's more than a 7x speedup with 10x lower compute!
 
-Naturally, the exact performance numbers depends on your hardware. To reduce the number of sensors or adjust the CPU and memory limits for each system, see the settings at the top of [`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
+Naturally, the exact performance numbers depend on your hardware. To reduce the number of sensors or adjust the CPU and memory limits for each system, see the settings at the top of [`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
 
-## AsapDB's secret sauve
+## AsapDB's secret sauce
 
 The four queries in this demo differ only in the percentile they request. They
 all operate on the same sensor readings grouped by region.
 
 While Prometheus processes a large volume of raw data for each query, AsapDB intelligently builds a single data summary for each region every second and uses it to answer all four queries. Our [blog post](https://projectasap.github.io/blog/2026/sketch-algorithms/) talks about this in more detail.
 
-AsapDB automatically plans this shared computation automatically based on a **workload file**, which specifies the expected queries and their accuracy requirements.
+AsapDB automatically plans this shared computation based on a **workload file**, which specifies the expected queries and their accuracy requirements.
 
 See [`demo/quantiles-by-region.json`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/quantiles-by-region.json)
 for the workload used in this demo.
