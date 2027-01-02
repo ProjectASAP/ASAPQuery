@@ -56,19 +56,9 @@ quantile by (region) (0.99, sensor_reading)
    - **Accuracy**: how close AsapDB's results are to those of Prometheus. This workload
      allows an error of up to 1%.
 
-   These graphs are from a machine with 16 hardware threads, about 14 minutes after startup:
+   Here is the example screenshot from a machine with 16 hardware threads, after 14 minutes of running:
 
    ![Graphs of CPU, memory, disk, latency and accuracy for AsapDB and Prometheus](images/quickstart-graphs.png)
-
-The bars of the two systems can differ by more than 1%, because the two queries can read
-slightly different moments. **Accuracy** compares results for the same moment.
-
-The following results were measured on a server with 56 hardware threads:
-
-| | AsapDB | Prometheus |
-|---|---|---|
-| Median query latency | 0.71 s | 6.91 s |
-| CPU usage, in cores | 0.95 | 7.1 |
 
 Results vary with your hardware. On a slower machine, AsapDB can also need more
 than one second for a query. To use fewer sensors, or to limit the CPU and memory of each
