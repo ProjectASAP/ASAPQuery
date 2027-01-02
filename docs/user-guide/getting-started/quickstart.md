@@ -1,7 +1,17 @@
 # Quickstart: Compare AsapDB with Prometheus
 
-AsapDB is a novel database built to analyze large volumes of data. It uses data summaries to achieve blazing fast performance with low footprint. In this quickstart, you'll run AsapDB and Prometheus side by side and compare their
-query latency and resource usage using a live Grafana dashboard.
+AsapDB is a novel database built to analyze large volumes of data. It uses data summaries to achieve blazing fast performance with low footprint.
+
+In this quickstart, you'll run AsapDB and Prometheus side by side on the same data and
+queries, and compare them using a live Grafana dashboard. Here's what we measured with
+200,000 sensors:
+
+| | AsapDB | Prometheus | AsapDB's advantage |
+| --- | --- | --- | --- |
+| Median query latency | **382 ms** | 2.89 s | **More than 7x faster** |
+| CPU cores used | **0.53** | 5.77 | **More than 10x lower** |
+
+Measured on a machine with 16 hardware threads, 14 minutes after starting the demo.
 
 Here's what you'll see.
 
@@ -61,24 +71,15 @@ to compare the performance graphs.
 
 | Metric | What to look for |
 | --- | --- |
-| CPU cores | How much CPU does each system use? |
-| Memory | How much memory does each system use? |
-| Disk | How much disk space does each system consume? |
 | Latency (p50, p95, p99) | How quickly does each system answer queries? |
-| Queries not finished within the refresh interval | What percentage of queries take longer than one second? |
-| Samples not ingested | Can each system keep up with the incoming data? |
+| CPU cores | How much CPU does each system use? |
 | Accuracy | How closely do AsapDB's results match Prometheus's results? |
 
 This workload specifies an accuracy target of 99% for AsapDB's query results.
 
-The following example shows the dashboard after 14 minutes on a machine with
-16 hardware threads.
+Your graphs should look similar to these.
 
 ![Resource usage, query latency, ingestion, and accuracy for AsapDB and Prometheus](images/quickstart-graphs.png)
-
-In this run, AsapDB achieved a median query latency of **382 ms**, compared with
-**2.89 s** for Prometheus, while using **0.53 CPU cores** compared with
-**5.77 cores**. That's more than a 7x speedup with 10x lower compute!
 
 Naturally, the exact performance numbers depend on your hardware. To reduce the number of sensors or adjust the CPU and memory limits for each system, see the settings at the top of [`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
 
