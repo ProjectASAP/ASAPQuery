@@ -20,6 +20,8 @@ The demo's tools come from the ASAPBench commits in `demo/comparison.yml`. To up
 tool, change its commit there.
 
 A push to `main` publishes each image with two tags: `main` and the full commit.
+Two more tags, the commit with `-amd64` or `-arm64` after it, hold the image of one
+architecture.
 
 - **A push to `main` that changes nothing in the images builds nothing.** A commit that
   only changes documentation has no image. When several commits arrive during a build, only
