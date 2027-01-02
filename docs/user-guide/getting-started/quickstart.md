@@ -45,7 +45,7 @@ percentile of the readings in each region. For example:
 quantile by (region) (0.99, sensor_reading)
 ```
 
-1. **Watch the query results refresh.** Every 10 seconds, the dashboard sends the selected
+1. **Watch the query results refresh.** Every 30 seconds, the dashboard sends the selected
    query to both systems. AsapDB's bars appear first. The gap grows to several seconds
    during the first 10 minutes, as Prometheus' latency increases.
 
