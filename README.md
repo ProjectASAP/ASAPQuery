@@ -10,6 +10,7 @@
 AsapDB intelligently uses data summaries to answer queries from agents.
 
 [Website](https://projectasap.github.io/)&nbsp; • &nbsp;
+[Quickstart](docs/user-guide/getting-started/quickstart.md)&nbsp; • &nbsp;
 [User guide](docs/user-guide/index.md)&nbsp; • &nbsp;
 [Developer guide](docs/developer-guide/index.md)&nbsp; • &nbsp;
 [CLI reference](docs/cli-reference/index.md)
@@ -21,7 +22,7 @@ AsapDB intelligently uses data summaries to answer queries from agents.
 
 ---
 
-[![Get started](https://img.shields.io/badge/Get%20started%20%E2%86%92-4f2fd0?style=for-the-badge)](#getting-started)
+[![Get started](https://img.shields.io/badge/Get%20started%20%E2%86%92-4f2fd0?style=for-the-badge)](docs/user-guide/getting-started/quickstart.md)
 
 </div>
 
@@ -29,7 +30,7 @@ AsapDB intelligently uses data summaries to answer queries from agents.
 
 <table>
 <tr>
-<td width="33%" align="center" valign="top"><h3>Fast</h3>100x latency reduction for various complex aggregate queries such as quantiles</td>
+<td width="33%" align="center" valign="top"><h3>Fast</h3>Multiple orders of magnitude lower latency for various complex aggregate queries such as quantiles</td>
 <td width="33%" align="center" valign="top"><h3>Light</h3>Lower CPU and memory usage during querying</td>
 <td width="33%" align="center" valign="top"><h3>Drop-in</h3>Ease-of-use with your existing tech stack</td>
 </tr>
@@ -52,43 +53,22 @@ AsapDB supports
 
 ## Getting Started
 
-### Choose your deployment mode
+Run AsapDB and Prometheus side by side on the same data and queries, and compare
+them in a live Grafana dashboard.
 
-AsapDB supports two deployment modes. In the diagrams, blue arrows are the
-ingestion path and purple arrows are the query path.
-
-#### Standalone
-
-Use AsapDB as your database. Send it data, specify your query workload, and let
-AsapDB maintain the summaries needed to answer your queries.
-
-```mermaid
-flowchart LR
-    S[Data sources] -->|Ingest| A[AsapDB]
-    C[Applications and dashboards] -->|Query| A
-    style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
-    linkStyle 0 stroke:#1d9bf0,stroke-width:2px
-    linkStyle 1 stroke:#9333ea,stroke-width:2px
+```sh
+git clone https://github.com/ProjectASAP/AsapDB
+cd AsapDB
+docker compose -f demo/standalone.yml up -d
 ```
 
-[Get started with standalone deployment →](docs/user-guide/getting-started/quickstart.md)
+Then open [http://localhost:3000](http://localhost:3000). The
+[Quickstart](docs/user-guide/getting-started/quickstart.md) explains what you see
+and how to stop the demo. Stop it within 90 minutes: Prometheus writes about 13 GB
+of data per hour.
 
-#### Drop-in
-
-Keep your existing database. AsapDB sits in front of it, accelerates supported
-queries, and forwards other queries to the underlying database.
-
-```mermaid
-flowchart LR
-    S[Data sources] -->|Ingest| A[AsapDB]
-    C[Applications and dashboards] -->|Query| A
-    A <-->|Connect| D[(Existing database)]
-    style A fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
-    linkStyle 0 stroke:#1d9bf0,stroke-width:2px
-    linkStyle 1 stroke:#9333ea,stroke-width:2px
-```
-
-[Get started with drop-in deployment →](docs/user-guide/two-ways-to-run.md#drop-in)
+To install AsapDB without the demo, see
+[Installation](docs/user-guide/getting-started/installation.md).
 
 ## How It Works
 
@@ -120,6 +100,7 @@ flowchart LR
 
 | Guide | For |
 |---|---|
+| [Quickstart](docs/user-guide/getting-started/quickstart.md) | Trying AsapDB next to Prometheus, with one command |
 | [User guide](docs/user-guide/index.md) | Running AsapDB: workloads, ingesting data, querying, operating |
 | [Library user guide](docs/library-user-guide/index.md) | Embedding the planner in your own Rust program |
 | [CLI reference](docs/cli-reference/index.md) | Every command and flag |
