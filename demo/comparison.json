@@ -3,7 +3,7 @@
   "title": "AsapDB demo",
   "schemaVersion": 41,
   "editable": true,
-  "refresh": "10s",
+  "refresh": "30s",
   "time": {
     "from": "now-15m",
     "to": "now"
@@ -141,12 +141,12 @@
     {
       "type": "bargauge",
       "title": "AsapDB",
-      "description": "AsapDB's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to AsapDB, so the panel takes as long to load as the query takes.",
+      "description": "AsapDB's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to AsapDB, so the panel takes as long to load as the query takes. In drop-in mode, the database behind AsapDB answers the queries that AsapDB does not answer itself.",
       "datasource": {
         "type": "prometheus",
         "uid": "asapdb"
       },
-      "timeShift": "5s",
+      "timeShift": "7s",
       "hideTimeOverride": true,
       "targets": [
         {
@@ -213,7 +213,7 @@
         "type": "prometheus",
         "uid": "compared"
       },
-      "timeShift": "5s",
+      "timeShift": "7s",
       "hideTimeOverride": true,
       "targets": [
         {
@@ -300,7 +300,7 @@
             "type": "prometheus",
             "uid": "monitoring"
           },
-          "expr": "sum(rate(asap_thread_cpu_seconds_total[1m])) + (sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])) or vector(0))",
+          "expr": "sum(rate(process_cpu_seconds_total{job=\"asapdb\"}[1m])) + (sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])) or vector(0))",
           "legendFormat": "AsapDB"
         },
         {

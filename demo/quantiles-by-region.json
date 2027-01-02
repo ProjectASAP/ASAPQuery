@@ -31,18 +31,18 @@
   "data_workload": {
     "arrival": {
       "ingesting": {
-        "rows_per_second": 300000.0
+        "rows_per_second": 200000.0
       }
     },
     "sources": {
       "sensor_reading": {
-        "series_count": 300000,
+        "series_count": 200000,
         "sample_interval": 1000,
         "metric_type": "gauge",
         "distinct_values_per_label": {
           "region": 20,
           "service": 50,
-          "host": 300
+          "host": 200
         },
         "column_signs": {
           "value": "non_negative"
