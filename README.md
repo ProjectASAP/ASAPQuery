@@ -81,7 +81,7 @@ flowchart LR
     D[New data] -->|Inserts and updates incrementally| S
     Q[Query] --> S
     S --> R[Fast answer]
-    L0[ ] ~~~ L1["━▶ Planning path"] ~~~ L2["━▶ Data path"] ~~~ L3["━▶ Query path"]
+    L0[ ] ~~~ L1["━▶&nbsp;Planning&nbsp;path"] ~~~ L2["━▶&nbsp;Data&nbsp;path"] ~~~ L3["━▶&nbsp;Query&nbsp;path"]
     style P fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
     style S fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
     style L0 fill:none,stroke:none
