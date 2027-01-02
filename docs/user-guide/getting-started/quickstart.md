@@ -1,107 +1,150 @@
-# Quickstart
+# Quickstart: Compare AsapDB with Prometheus
 
-Standalone AsapDB on your laptop in five minutes: start it, apply a workload, send data, run a query.
+AsapDB is a novel database built to analyze large volumes of data. It uses data summaries to achieve blazing fast performance with low footprint.
 
-This page runs the bundled Example 1 workload end to end:
-[planner-layering-example1.json](https://github.com/ProjectASAP/AsapDB/blob/main/docs/examples/planner-layering-example1.json) has two PromQL queries over
-`http_requests_total`, each evaluated every 10 s:
+In this quickstart, you'll run AsapDB and Prometheus side by side on the same data and
+queries, and compare them using a live Grafana dashboard. Here's what we measured with
+200,000 sensors:
 
-- `sum by (job) (rate(http_requests_total[1m]))`
-- `topk by (job) (10, sum_over_time(http_requests_total[1m]))`
+| | AsapDB | Prometheus | AsapDB's advantage |
+| --- | --- | --- | --- |
+| Median query latency | **382 ms** | 2.89 s | **More than 7x faster** |
+| CPU cores used | **0.53** | 5.77 | **More than 10x lower** |
 
-A guide to writing your own workload is coming ([Writing a workload](../workload/writing-a-workload.md)).
+Measured on a machine with 16 hardware threads, 14 minutes after starting the demo.
 
-## Start AsapDB
+Here's what you'll see.
 
-Build the `asapdb` executable from source (Rust stable, from the repository
-root):
+![Demo setup and query results from AsapDB and Prometheus side by side](images/quickstart-results.png)
 
-```sh
-cargo build --release -p asapdb
-```
+## Prerequisites
 
-It lands in `target/release/`. Or run it with Docker, which serves Example 1
-on port 8088, and skip to [Send sample data](#send-sample-data):
+- Docker with Docker Compose
+- 8 CPU cores and 30 GB of free disk space
+- Available ports `3000` (Grafana), `8088` (AsapDB), and `9091` (Prometheus)
 
-```sh
-ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" docker compose -f deployment/docker-compose.yml up --build
-```
+Allow about 10 minutes for performance to stabilize.
 
-The container runs standalone, like the server below: it refuses queries that
-are not in the workload. To have your own database answer them, see
-[Drop-in quickstart](drop-in-quickstart.md#with-docker).
+> [!IMPORTANT]
+> Prometheus writes about 13 GB of data per hour in this demo. Stop the demo
+> within 90 minutes or provide additional disk space.
 
-## Apply the example workload
-
-Start a server for the workload:
+## Start the demo
 
 ```sh
-target/release/asapdb serve \
-  --workload docs/examples/planner-layering-example1.json
+git clone https://github.com/ProjectASAP/AsapDB
+cd AsapDB
+docker compose -f demo/standalone.yml up -d
 ```
 
-The server listens on `0.0.0.0:8088`. It asks ASAPPlanner for the cheapest
-plan it can run within each query's accuracy target, then accepts data. In
-another terminal, `status` prints `running` once the plan is ready:
+The first run downloads the Docker images. Subsequent runs start in less than a
+minute.
+
+Once the containers are running, open [http://localhost:3000](http://localhost:3000)
+in your browser.
+
+## Explore the dashboard
+
+The demo simulates 200,000 sensors, each reporting one reading per second.
+
+Every second, a background workload sends four queries to both systems, computing
+the 50th, 90th, 95th, and 99th percentiles of sensor readings in each region.
+
+For example, the following PromQL query computes the 99th percentile for each region.
+
+```promql
+quantile by (region) (0.99, sensor_reading)
+```
+
+1. **Watch the results refresh.** Every 30 seconds, Grafana sends the selected
+   query to both systems and displays their results side by side. You should see
+   AsapDB's query results update first. As Prometheus' query latency increases, the gap grows to several seconds.
+2. **Select another percentile.** Use the **Query** dropdown at the top of the
+   dashboard to switch between percentiles. AsapDB answers all four queries
+   from the same data summary.
+
+## Compare performance
+
+After about 10 minutes, Prometheus's query latency should stabilize. Scroll down
+to compare the performance graphs.
+
+| Metric | What to look for |
+| --- | --- |
+| Latency (p50, p95, p99) | How quickly does each system answer queries? |
+| CPU cores | How much CPU does each system use? |
+| Accuracy | How closely do AsapDB's results match Prometheus's results? |
+
+This workload specifies an accuracy target of 99% for AsapDB's query results.
+
+Your graphs should look similar to these.
+
+![Resource usage, query latency, ingestion, and accuracy for AsapDB and Prometheus](images/quickstart-graphs.png)
+
+Naturally, the exact performance numbers depend on your hardware. To reduce the number of sensors or adjust the CPU and memory limits for each system, see the settings at the top of [`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
+
+## AsapDB's secret sauce
+
+The four queries in this demo differ only in the percentile they request. They
+all operate on the same sensor readings grouped by region.
+
+While Prometheus processes a large volume of raw data for each query, AsapDB intelligently builds a single data summary for each region every second and uses it to answer all four queries. Our [blog post](https://projectasap.github.io/blog/2026/sketch-algorithms/) talks about this in more detail.
+
+AsapDB automatically plans this shared computation based on a **workload file**, which specifies the expected queries and their accuracy requirements.
+
+See [`demo/quantiles-by-region.json`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/quantiles-by-region.json)
+for the workload used in this demo.
+
+## Run a query yourself
+
+You can also query AsapDB directly from the command line.
 
 ```sh
-target/release/asapdb status
+docker exec asapdb asapdb query \
+  --query-string 'quantile by (region) (0.99, sensor_reading)'
 ```
 
-The server keeps its files, including the plan, in `asapdb-data` in the
-working directory.
+The output shows which system answered the query, followed by one result per
+region.
 
-## Send sample data
+```text
+answered by AsapDB
+region     time            value
+region_0   1798839237.673  295.9947374692692
+region_1   1798839237.673  159.19327143165123
+...
+```
 
-The bundled load generator sends 35 s of samples for 20 series of
-`http_requests_total`:
+### Compare query latency
+
+Send the same query to both systems and measure the response time.
 
 ```sh
-cargo run --release -p asap-examples --example remote_write_load -- \
-  127.0.0.1:8088 http_requests_total 0 20 1 35 $(($(date +%s) * 1000)) 1
+# AsapDB
+curl -sG http://localhost:8088/api/v1/query \
+  -o /dev/null -w '%{time_total} s\n' \
+  --data-urlencode 'query=quantile by (region) (0.99, sensor_reading)'
+
+# Prometheus
+curl -sG http://localhost:9091/api/v1/query \
+  -o /dev/null -w '%{time_total} s\n' \
+  --data-urlencode 'query=quantile by (region) (0.99, sensor_reading)'
 ```
 
-With your own data, point Prometheus `remote_write` at
-`http://localhost:8088/api/v1/write`, or use any path in [Load data](../load-data.md).
+### List available queries
 
-## Run a query
+In this demo, AsapDB answers the queries defined in the workload file.
+To list them, run:
 
 ```sh
-target/release/asapdb query \
-  --query-string 'sum by (job) (rate(http_requests_total[1m]))'
+docker exec asapdb asapdb status
 ```
 
-`answered by AsapDB` says that AsapDB answered it from the plan. The next line says
-which time the answer is for: the last one that is ready, a few seconds ago
-([Which time an answer is for](../query.md#which-time-an-answer-is-for)). A query the plan does not
-cover is refused, since no existing database is set to answer it. AsapDB skips the first
-window of each view (it may have started before the
-server), and a window closes 15 s after a later
-sample passes its end, so the first answers arrive at least one window
-plus 15 s after samples start; until then the query is refused. The answer carries no error bound. The bound is the
-accuracy target the workload set for the query, which the plan meets
-([Accuracy targets](../concepts/accuracy-targets.md)).
+To run a different query, add it to the workload file and restart the demo.
 
-The server speaks the Prometheus query API, so `curl` works too; its
-`x-asap-execution` response header says who answered. A range query over the last minute, one step every 10 s (Example 1's plan
-keeps about a minute of history):
+## Stop the demo
+
+Stop all containers and remove the demo's data.
 
 ```sh
-curl -sG http://localhost:8088/api/v1/query_range \
-  --data-urlencode 'query=sum by (job) (rate(http_requests_total[1m]))' \
-  --data-urlencode "start=$(($(date +%s) - 60))" \
-  --data-urlencode "end=$(date +%s)" --data-urlencode 'step=10'
+docker compose -f demo/standalone.yml down -v
 ```
-
-To use AsapDB from Grafana, add `http://localhost:8088` as a Prometheus data
-source.
-
-## Next steps
-
-- See how the engines run the plan:
-  `target/release/asapdb explain --plan asapdb-data/plan.json --format html --out explain.html`.
-- See what a workload's plan keeps and costs, without a server:
-  `target/release/asapdb plan --workload docs/examples/planner-layering-example1.json`.
-- Change the server's settings ([Configuration](../operate/configuration.md)).
-- Watch the server's own measurements on `/metrics` ([Monitoring](../operate/monitoring.md)).
-- Run AsapDB in front of Prometheus ([Drop-in quickstart](drop-in-quickstart.md)).

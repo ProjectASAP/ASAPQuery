@@ -1,47 +1,69 @@
 # Installation
 
-Install AsapDB with Docker, Cargo, or from source.
+To try AsapDB, start with the [Quickstart](quickstart.md), which downloads and runs all
+components for you.
 
-## Docker image
+To install AsapDB, choose one of these methods:
 
-There is no published image yet. Build one from the repository root:
+| Method | Requirements |
+|---|---|
+| [Use the Docker image](#use-the-docker-image) | Docker |
+| [Build the Docker image](#build-the-docker-image) | Docker with Docker Compose |
+| [Compile with Cargo](#compile-with-cargo) | Rust and a C++ compiler |
 
-```sh
-docker build -f deployment/Dockerfile -t asapdb \
-  --build-arg ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" .
-```
+## Use the Docker image
 
-`deployment/docker-compose.yml` uses that image to serve a workload ([Configuration](../operate/configuration.md#docker) lists its
-environment variables).
-
-## Cargo install
-
-The crates are not published to crates.io yet. Install from a checkout
-instead:
+The image is available for `linux/amd64` and `linux/arm64`:
 
 ```sh
-cargo install --locked --path bins/asapdb
+docker pull ghcr.io/projectasap/asapdb:main
 ```
 
-## Build from source
+Run AsapDB commands with the image:
 
-You need a Rust stable toolchain and a C/C++ toolchain with `cmake` and
-`libclang` (for the compression and protobuf dependencies):
+```sh
+docker run --rm ghcr.io/projectasap/asapdb:main --help
+```
+
+The tag `main` is the newest build of the `main` branch. To update the image, run
+`docker pull` again.
+
+To deploy AsapDB and Grafana for your own queries and data, see
+[Configuration](../operate/configuration.md#docker).
+
+## Build the Docker image
+
+To build the image from source, for example after you change the code:
 
 ```sh
 git clone https://github.com/ProjectASAP/AsapDB
 cd AsapDB
-cargo build --release -p asapdb
+ASAPDB_TAG=local ASAPDB_COMMIT="$(git describe --always --dirty --exclude '*' --abbrev=40)" \
+  docker compose -f demo/standalone.yml build asapdb
+docker run --rm ghcr.io/projectasap/asapdb:local --help
 ```
 
-The executable is `target/release/asapdb`. Building from source is covered in more
-detail in [Build and test](../../developer-guide/build-and-test.md).
+## Compile with Cargo
 
-## Check the install
+Requirements:
+
+- [Rust](https://www.rust-lang.org/tools/install), the latest stable version
+- A C++ compiler, `cmake` and `libclang`
+
+On Debian or Ubuntu, install all requirements except Rust:
 
 ```sh
-asapdb --help
-asapdb serve --help
+sudo apt-get update
+sudo apt-get install git make cmake g++ libclang-dev
 ```
 
-`asapdb --help` lists the commands, and each command's `--help` its flags, as in the [CLI reference](../../cli-reference/index.md).
+Compile and install AsapDB:
+
+```sh
+git clone https://github.com/ProjectASAP/AsapDB
+cd AsapDB
+cargo install --locked --path bins/asapdb
+```
+
+The `asapdb` command is now available in any directory. To modify AsapDB, see
+[Build and test](../../developer-guide/build-and-test.md).

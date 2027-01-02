@@ -1,4 +1,4 @@
-# Load data
+# Ingest data
 
 Get data into AsapDB: as the database in standalone mode, as a copy of the stream in drop-in mode.
 

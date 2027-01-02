@@ -1,0 +1,24 @@
+# AsapDB's settings for the deployment in this folder. Every setting has a
+# default; write only the ones you change. All settings:
+# docs/cli-reference/configuration.md
+#
+# Keep your settings in a copy of this file, outside the repository, and set
+# ASAPDB_CONFIG to its absolute path. Every user must be able to read the copy; if
+# it holds a password, give it to AsapDB's user instead:
+#
+#   sudo chown 10001 asapdb.yaml && sudo chmod 600 asapdb.yaml
+#
+# After a change: docker restart asapdb
+#
+# A setting that names a file needs that file in the container, and port 4317
+# (OTLP over gRPC) is not published: add `volumes` or `ports` to the service
+# `asapdb` in a second Compose file, after standalone.yml: -f ... -f mine.yml
+
+# AsapDB in front of a database that you already run. This example is a
+# Prometheus on the Docker host; it must send AsapDB a copy of its samples
+# (remote_write to http://localhost:8088/api/v1/write).
+#
+# existing_database:
+#   type: prometheus
+#   url: http://host.docker.internal:9090
+#   ingest_through: existing_database

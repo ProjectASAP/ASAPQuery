@@ -12,7 +12,7 @@ Answers are empty, partial or wrong, or data does not seem to arrive.
   `ingest.max_queued_windows` ended windows wait for their computation, AsapDB
   takes no more samples from the queues, so they fill and the 503s follow.
 - Remote Write gets 400 naming a sample: its value breaks the sign the
-  workload declares for the metric ([Load data](../load-data.md#sign-checks)).
+  workload declares for the metric ([Ingest data](../ingest-data.md#sign-checks)).
 - The first window after start is not computed unless `ingest.first_sample_timestamp_ms`
   is set ([The first window](../operate/configuration.md#the-first-window)), so the first answers come one window later.
 - Only the listed `data_sources` are accepted, by default Prometheus Remote

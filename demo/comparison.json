@@ -1,0 +1,1082 @@
+{
+  "uid": "comparison",
+  "title": "AsapDB demo",
+  "schemaVersion": 41,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timezone": "",
+  "tags": [],
+  "templating": {
+    "list": [
+      {
+        "name": "query",
+        "label": "Query",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(comparison_query_info)",
+          "refId": "q"
+        },
+        "regex": "/query=\"(?<value>[^\"]+)\",\\s*text=\"(?<text>.*)\"}/",
+        "refresh": 2,
+        "sort": 0
+      },
+      {
+        "name": "label",
+        "type": "query",
+        "hide": 2,
+        "skipUrlSync": true,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(comparison_answer{query=\"$query\"})",
+          "refId": "label"
+        },
+        "regex": "/series=\"([^=\",]+)=/",
+        "refresh": 2
+      },
+      {
+        "name": "workload",
+        "type": "query",
+        "hide": 2,
+        "skipUrlSync": true,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(comparison_workload_info)",
+          "refId": "workload"
+        },
+        "regex": "/text=\"([\\s\\S]*)\"}/",
+        "refresh": 2
+      },
+      {
+        "name": "behind",
+        "type": "query",
+        "hide": 2,
+        "skipUrlSync": true,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "query_result(label_replace(group(prometheus_build_info{job=\"database\"}), \"n\", \"prometheus\", \"\", \"\") or on() label_replace(group(vm_app_version{job=\"database\"}), \"n\", \"victoriametrics\", \"\", \"\") or on() label_replace(vector(1), \"n\", \"standalone\", \"\", \"\"))",
+          "refId": "behind"
+        },
+        "regex": "/n=\"(.*)\"}/",
+        "refresh": 2
+      },
+      {
+        "name": "compared",
+        "type": "query",
+        "hide": 2,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "monitoring"
+        },
+        "query": {
+          "query": "label_values(comparison_requests_total{system!=\"AsapDB\"}, system)",
+          "refId": "c"
+        },
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "**AsapDB** and **$compared** get the same input data and the same queries at the same time. This demo shows both systems' query results, resource usage (CPU, memory, disk), query latency, and query accuracy.\n\n${workload:raw}"
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 10
+      }
+    },
+    {
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "html",
+        "content": "<img src=\"/public/img/demo-architecture.svg#$behind-$compared\" alt=\"Deployment of the demo\" style=\"width:100%\">"
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 10
+      }
+    },
+    {
+      "type": "row",
+      "title": "Query results: ${query:text}",
+      "collapsed": false,
+      "panels": [],
+      "id": 3,
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "AsapDB",
+      "description": "AsapDB's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to AsapDB, so the panel takes as long to load as the query takes. In drop-in mode, the database behind AsapDB answers the queries that AsapDB does not answer itself.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "asapdb"
+      },
+      "timeShift": "7s",
+      "hideTimeOverride": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "asapdb"
+          },
+          "expr": "${query:text}",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "$label"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No query results yet.",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "reduceOptions": {
+          "values": true,
+          "limit": 20,
+          "calcs": [],
+          "fields": "/^Value/"
+        },
+        "namePlacement": "left"
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 12,
+        "h": 10
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "$compared",
+      "description": "$compared's current result for the selected query, one bar per series, at most 20. Every refresh sends the query to $compared, so the panel takes as long to load as the query takes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "compared"
+      },
+      "timeShift": "7s",
+      "hideTimeOverride": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "compared"
+          },
+          "expr": "${query:text}",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "$label"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No query results yet.",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "reduceOptions": {
+          "values": true,
+          "limit": 20,
+          "calcs": [],
+          "fields": "/^Value/"
+        },
+        "namePlacement": "left"
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 12,
+        "y": 11,
+        "w": 12,
+        "h": 10
+      }
+    },
+    {
+      "type": "row",
+      "title": "Resources: CPU, memory and disk",
+      "collapsed": false,
+      "panels": [],
+      "id": 6,
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU cores",
+      "description": "CPU cores in use. Lower is better.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum(rate(process_cpu_seconds_total{job=\"asapdb\"}[1m])) + (sum(rate(process_cpu_seconds_total{job=\"database\"}[1m])) or vector(0))",
+          "legendFormat": "AsapDB"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum(rate(process_cpu_seconds_total{job=\"compared\"}[1m]))",
+          "legendFormat": "$compared"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory",
+      "description": "Physical memory in use. Lower is better.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum(process_resident_memory_bytes{job=\"asapdb\"}) + (sum(process_resident_memory_bytes{job=\"database\"}) or vector(0))",
+          "legendFormat": "AsapDB"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum(process_resident_memory_bytes{job=\"compared\"})",
+          "legendFormat": "$compared"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 8,
+        "y": 22,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk",
+      "description": "Disk space in use. AsapDB currently stores only views, which are precomputed results for the predefined queries, and no raw data. $compared stores all raw data.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "sum by (system) (comparison_disk_bytes)",
+          "legendFormat": "{{system}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "x": 16,
+        "y": 22,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "row",
+      "title": "Performance",
+      "collapsed": false,
+      "panels": [],
+      "id": 10,
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Latency, p50",
+      "description": "Half of the queries finish within this time.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.5, sum by (system, le) (rate(comparison_latency_seconds_bucket[5m])))",
+          "legendFormat": "{{system}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 11,
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Latency, p95",
+      "description": "95% of the queries finish within this time.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.95, sum by (system, le) (rate(comparison_latency_seconds_bucket[5m])))",
+          "legendFormat": "{{system}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12,
+      "gridPos": {
+        "x": 8,
+        "y": 31,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Latency, p99",
+      "description": "99% of the queries finish within this time.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "histogram_quantile(0.99, sum by (system, le) (rate(comparison_latency_seconds_bucket[5m])))",
+          "legendFormat": "{{system}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 16,
+        "y": 31,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Queries not finished within the refresh interval",
+      "description": "Share of the queries whose result did not arrive before the next refresh was due. It includes failed queries, and queries that were skipped because the previous one was still running. Lower is better.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "legendFormat": "AsapDB",
+          "expr": "1 - (sum(rate(comparison_requests_total{system=\"AsapDB\", outcome=~\"answered|forwarded\"}[1m])) or vector(0)) / sum(rate(comparison_requests_total{system=\"AsapDB\"}[1m]))"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "legendFormat": "$compared",
+          "expr": "1 - (sum(rate(comparison_requests_total{system!=\"AsapDB\", outcome=~\"answered|forwarded\"}[1m])) or vector(0)) / sum(rate(comparison_requests_total{system!=\"AsapDB\"}[1m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "max": 1,
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Samples not ingested",
+      "description": "Share of the input data that the system did not take in. 0% means that nothing was lost.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "legendFormat": "AsapDB",
+          "expr": "clamp(1 - sum(deriv(asap_samples_total{outcome=~\"accepted|unrouted\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum(asap_samples_total{outcome=~\"accepted|unrouted\"} offset 3m) > 0) and on() (sum(resets(asap_samples_total{outcome=~\"accepted|unrouted\"}[3m])) == 0)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "legendFormat": "$compared",
+          "expr": "clamp(1 - sum(deriv({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[2m])) / scalar(comparison_expected_samples_per_second), 0, 1) and on() (sum({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"} offset 3m) > 0) and on() (sum(resets({__name__=~\"prometheus_tsdb_head_samples_appended_total|vm_rows_inserted_total\",job=\"compared\"}[3m])) == 0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisSoftMax": 0.05
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^AsapDB/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(?!AsapDB)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 12,
+        "y": 39,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "row",
+      "title": "Accuracy",
+      "collapsed": false,
+      "panels": [],
+      "id": 16,
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Accuracy compared with $compared",
+      "description": "How close AsapDB's query results are to those of $compared. 100% means identical. Each line shows the least accurate series of one query. Series that AsapDB did not return count as 0%.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monitoring"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monitoring"
+          },
+          "expr": "clamp_min(1 - max by (query) (comparison_relative_error{over=\"max\"}), 0)",
+          "legendFormat": "{{query}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "max": 1,
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 17,
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 8
+      }
+    }
+  ]
+}

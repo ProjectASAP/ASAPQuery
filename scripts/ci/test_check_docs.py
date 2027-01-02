@@ -11,7 +11,7 @@ DOC = "docs/user-guide/getting-started/installation.md"
 class OldNamesTest(unittest.TestCase):
     def test_the_old_image_and_product_names_fail(self):
         """`asap-backend` anywhere, bare ASAPQuery-backend in docs/ or deployment/."""
-        self.assertEqual(len(old_name_problems("deployment/docker-compose.yml", "    image: asap-backend\n")), 1)
+        self.assertEqual(len(old_name_problems("deployment/standalone.yml", "    image: asap-backend\n")), 1)
         self.assertEqual(len(old_name_problems("scripts/run.sh", "docker run asap-backend\n")), 1)
         self.assertEqual(len(old_name_problems(DOC, "as ASAPQuery-backend stores it\n")), 1)
 

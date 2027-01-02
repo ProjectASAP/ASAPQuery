@@ -26,7 +26,7 @@ Checks MVP CI runs that are not a cargo command over the workspace:
   CLI reference names exactly the command's flags; every `docs/**.md` path
   named in a source file exists; every `"wire_version"` in the docs is
   the planner's current one; and no file names the Docker image by
-  its old name (it is `asapdb`), nor do `docs/` and `deployment/` call the
+  its old name (it is `asapdb`), nor do `docs/`, `deployment/` and `demo/` call the
   product "ASAPQuery-backend" outside links to that old repository
   (`test_check_docs.py` tests this rule).
 - `check_tool_callers.py`: every file under `tools/` and `scripts/` has a

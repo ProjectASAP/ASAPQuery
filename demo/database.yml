@@ -1,0 +1,26 @@
+# What drop-in.yml changes for the demo.
+services:
+  sample-data:
+    extends: {file: ../demo/systems.yml, service: "sample-data-${DATABASE:-prometheus}"}
+    depends_on:
+      database: {condition: service_healthy}
+  database:
+    extends: {file: ../demo/systems.yml, service: "database-${DATABASE:-prometheus}"}
+    restart: on-failure
+    # The same limits as the two systems.
+    cpus: "${CPUS:-0}"
+    mem_limit: "${MEMORY:-0}"
+  comparison:
+    volumes: ["${DATABASE:-prometheus}:/disk/database:ro"]
+
+configs:
+  # Read only by Prometheus.
+  prometheus:
+    content: |
+      remote_write:
+        - url: http://asapdb:8088/api/v1/write
+          # By default, Prometheus sends up to 5 s late. AsapDB waits for no late
+          # samples here, and drops those that arrive more than about 1 s late.
+          # After AsapDB was down, several senders at once would mix up the order of
+          # the samples, so there is only one.
+          queue_config: {batch_send_deadline: 500ms, max_shards: 1}

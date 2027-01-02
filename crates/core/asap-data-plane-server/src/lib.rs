@@ -456,7 +456,7 @@ async fn status(State(state): State<Arc<DataPlane>>) -> Response {
 
 /// The data plane's measurements in the Prometheus text format: per-phase
 /// thread CPU and wall time, query latency, counters, backlogs, watermark
-/// lag, bytes held and each thread's CPU time
+/// lag, bytes held, and the CPU time of the process and of each thread
 /// ([`asap_self_instrumentation::render_metrics`]).
 async fn metrics(State(state): State<Arc<DataPlane>>) -> Response {
     let mut text = state.engine.render_metrics();

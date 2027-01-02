@@ -67,6 +67,21 @@ jobs:
           (cd scripts/ci && python3 -m unittest test_check_docker_context)
           python3 scripts/ci/check_docker_context.py
 
+      # The Compose deployments are valid; nothing is started.
+      - name: Check Docker Compose files
+        working-directory: AsapDB
+        run: |
+          if docker compose -f deployment/standalone.yml config --quiet; then
+            echo "deployment/ must not start without WORKLOAD"; exit 1
+          fi
+          WORKLOAD=/workload.json docker compose -f deployment/standalone.yml config --quiet
+          for database in prometheus victoriametrics; do
+            export DATABASE=$database COMPARED_SYSTEM=$database
+            WORKLOAD=/workload.json docker compose -f deployment/drop-in.yml config --quiet
+            docker compose -f demo/standalone.yml config --quiet
+            docker compose -f demo/drop-in.yml config --quiet
+          done
+
       # Links in every tracked Markdown file (published pages stay inside the
       # published docs), quoted examples, the asap_planner flags, docs paths
       # named in source files, the plan wire version in the docs and old
