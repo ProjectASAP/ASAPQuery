@@ -1,20 +1,10 @@
-# Quickstart: Run and compare AsapDB's performance against Prometheus
+# Quickstart: Compare AsapDB with Prometheus
 
-AsapDB is designed to share computation across queries, and answers queries with low
-latency and resource usage. You can define the queries in advance, such as those behind a
-dashboard, and AsapDB will plan the workloads for you.
+In this quickstart, you'll run AsapDB and Prometheus side by side and compare their query latency, resource usage, and accuracy in a live Grafana dashboard.
 
-This quickstart runs AsapDB and Prometheus side by side. Both receive the same live data
-and the same queries, and a Grafana dashboard compares their results, resource usage,
-latency and accuracy.
+Both systems receive the same data and execute the same queries. AsapDB shares computation across queries to reduce latency and resource usage.
 
-```text
-sample data ingest ──> AsapDB     <──┐
-                                     ├── the same queries, at the same time
-sample data ingest ──> Prometheus <──┘
-```
-
-Here is the demo's setup as an example. 
+Here's what you'll see:
 ![The top of the dashboard: how the demo is set up, and the query results of AsapDB and Prometheus side by side](images/quickstart-results.png)
 
 ## Prerequisites
@@ -22,6 +12,9 @@ Here is the demo's setup as an example.
 - Docker with Docker Compose
 - 8 CPU cores and 30 GB of free disk space
 - Available ports: 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus)
+
+Allow 10–15 minutes for the initial build on a large server and another 10 minutes for performance to stabilize. The build may take longer on a laptop.
+
 
 ## Start the demo
 
@@ -31,61 +24,66 @@ cd AsapDB
 docker compose -f demo/standalone.yml up -d --build
 ```
 
-The first run compiles AsapDB and the demo's tools, which takes 10 to 15 minutes on a large
-server and can take longer on a laptop. Subsequent runs start in less than a minute.
+The first run builds AsapDB and the tools used in the demo. Subsequent runs start in less than a minute.
 
-## See AsapDB's benefits
+Once the containers are running, open http://localhost:3000 in your browser.
 
-When the command completes, open <http://localhost:3000>.
+### Explore the dashboard
 
-The sample data simulates 200,000 sensors, each reporting one reading per second. Every
-second, both systems receive four queries that compute the 99th, 95th, 90th and 50th
-percentile of the readings in each region. For example:
+The demo simulates 200,000 sensors, each reporting one reading per second.
+ 
+Every second, a background workload sends four queries to both systems, computing the 50th, 90th, 95th, and 99th percentiles of sensor readings in each region.
+
+For example, the following PromQL query computes the 99th percentile for each region.
 
 ```promql
 quantile by (region) (0.99, sensor_reading)
 ```
 
-1. **Watch the query results refresh.** Every 30 seconds, the dashboard sends the selected
-   query to both systems. AsapDB's bars update first. The gap grows to several seconds
-   during the first 10 minutes, as Prometheus' latency increases.
-2. **Select another percentile** under **Query** at the top of the page. AsapDB answers all
-   four from the same summary.
-3. **After about 10 minutes, compare the graphs.** Prometheus' latency is stable by then.
-   - **Latency, p50**: the median time to complete a query.
-   - **CPU cores**: the CPU usage of each system for the same workload.
-   - **Accuracy**: how close AsapDB's results are to those of Prometheus. This workload
-     allows an error of up to 1%.
+1. **Watch the results refresh.** Every 30 seconds, Grafana sends the selected query to both systems and displays their results side by side. You should see AsapDB's bars update first. The difference may become more noticeable as Prometheus's query latency increases during the first 10 minutes.
+2. **Select another percentile.** Use the Query dropdown at the top of the dashboard to switch between percentiles. AsapDB answers all four queries from the same data summary.
+
+### Compare performance
+
+After about 10 minutes, Prometheus's query latency should stabilize. Scroll down to compare the performance graphs.
+
+| Metric | What to look for |
+|---|---|
+| Query latency (p50) | How long does each system take to answer a typical query? |
+| CPU cores | How much CPU does each system use to serve the same workload? |
+| Memory | How much memory does each system use? |
+| Disk | How much data does each system store? |
+| Accuracy | How closely do AsapDB's results match Prometheus's results? |
+
+This workload specifies a maximum error of 1% for AsapDB's query results.
 
    Here is the example screenshot from a machine with 16 hardware threads, after 14 minutes of running:
 
    ![Graphs of CPU, memory, disk, latency and accuracy for AsapDB and Prometheus](images/quickstart-graphs.png)
 
-Results vary with your hardware. On a slower machine, AsapDB can also need more
-than one second for a query. To use fewer sensors, or to limit the CPU and memory of each
-system, see the settings at the top of
+Performance depends on your hardware. On slower machines, AsapDB may also take more than one second to answer a query. You can reduce the number of sensors or adjust the CPU and memory limits for each system in
 [`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
 
-## How AsapDB reduces query cost
+### Understand why AsapDB is faster
 
-AsapDB reads the expected queries from a **workload** file, which also specifies the
-required accuracy of each result. See
-[the workload for this demo](https://github.com/ProjectASAP/AsapDB/blob/main/demo/quantiles-by-region.json).
+The four queries in this demo differ only in the percentile they request. They all operate on the same sensor readings grouped by region.
 
-Based on the workload, AsapDB summarizes the readings of each region once per second and
-answers all four queries from the same summary. Prometheus processes the raw data
-separately for each query.
+Prometheus processes the raw readings separately for each query. AsapDB recognizes the shared computation and builds a single summary for each region every second. It then uses that summary to answer all four queries.
 
-## Run a query
+AsapDB plans this computation automatically based on a workload file, which describes the expected queries and their accuracy requirements.
 
-You can also query AsapDB from the command line:
+See demo/quantiles-by-region.json for the workload used in this demo.
+
+## Run a query yourself
+
+You can also query AsapDB directly from the command line.
 
 ```sh
 docker exec asapdb asapdb query \
   --query-string 'quantile by (region) (0.99, sensor_reading)'
 ```
 
-The output states which system answered the query, followed by one row per region:
+The output shows which system answered the query, followed by one result per region.
 
 ```text
 answered by AsapDB
@@ -95,8 +93,7 @@ region_1   1798839237.673  159.19327143165123
 ...
 ```
 
-To compare the latency yourself, send the same query to each system and print how long it
-takes:
+### Compare query latency
 
 ```sh
 # AsapDB
@@ -114,7 +111,7 @@ file and restart the demo. To list the queries in the workload, run
 
 ## Stop the demo
 
-Stop all containers and delete the demo's data:
+Stop all containers and remove the demo's data.
 
 ```sh
 docker compose -p asapdb-demo down -v
