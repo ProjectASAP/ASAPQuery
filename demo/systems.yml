@@ -1,0 +1,56 @@
+# The parts that differ between Prometheus and VictoriaMetrics. Nothing here is
+# started by itself: comparison.yml and database.yml take the service they need.
+services:
+  # The compared system, for comparison.yml. Both delete old data, so that a forgotten
+  # demo does not fill the disk without end: Prometheus by size, VictoriaMetrics, which
+  # cannot do that, by time. Prometheus deletes only finished blocks, the first after
+  # about 3 hours, so it can exceed its size limit.
+  prometheus:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    command:
+      - --config.file=/dev/null
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+      - --storage.tsdb.retention.size=20GB
+    volumes: [compared-prometheus:/prometheus]
+    healthcheck: {test: [CMD, wget, -q, --spider, "http://127.0.0.1:9090/-/ready"]}
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+    # latencyOffset: by default, it does not show the newest 30 s.
+    # dedup: when the sample data restarts, it sends its last samples again, and without
+    # this VictoriaMetrics would count them twice.
+    command: [--storageDataPath=/storage, "--httpListenAddr=:9090", --retentionPeriod=1d, --search.latencyOffset=0s, --dedup.minScrapeInterval=1ms]
+    volumes: [compared-victoriametrics:/storage]
+    healthcheck: {test: [CMD, wget, -q, --spider, "http://127.0.0.1:9090/health"]}
+
+  # Where AsapDB's sample data goes in drop-in mode, for database.yml.
+  #
+  # To Prometheus, which sends AsapDB a copy, but only of samples newer than its own
+  # start. So AsapDB gets the samples of the past directly, and the live ones too
+  # until those from Prometheus arrive. It ignores a sample that it already has.
+  # Prometheus gets its samples of the past only after AsapDB has all of its own:
+  # newer samples from Prometheus would make AsapDB drop the older ones.
+  sample-data-prometheus:
+    init: true
+    entrypoint:
+      - sh
+      - -c
+      - |
+        send() { exec send-workload-data --workload=/workload.json --url=http://$$1/api/v1/write --backfill-seconds=${BACKFILL_SECONDS} --backfill-done-file=/tmp/$$1; }
+        sent() { until [ -e /tmp/$$1 ]; do sleep 0.1; done; }
+        rm -f /tmp/asapdb:8088 /tmp/database:9090  # left from before a restart
+        send asapdb:8088 & direct=$$!
+        sent asapdb:8088; send database:9090 &
+        sent database:9090; sleep 5; kill $$direct; touch /tmp/backfill-done; wait
+  # To AsapDB, which writes them to VictoriaMetrics.
+  sample-data-victoriametrics: {}
+
+  # The database behind AsapDB, with the same options as the compared system.
+  database-prometheus:
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+      - --storage.tsdb.retention.size=20GB
+  database-victoriametrics:
+    command: [--storageDataPath=/storage, --retentionPeriod=1d, --search.latencyOffset=0s, --dedup.minScrapeInterval=1ms]

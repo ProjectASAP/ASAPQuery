@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 710 330" font-family="Inter, Helvetica, Arial, sans-serif" role="img" aria-label="Deployment of the demo">
+  <!-- One figure for every way to start the demo. The page adds the way to the address, such as
+       #standalone-Prometheus or #victoriametrics-Prometheus: the database behind AsapDB, then the
+       compared system. The styles below show what belongs to it. -->
+  <g id="standalone-Prometheus"/><g id="standalone-VictoriaMetrics"/>
+  <g id="prometheus-Prometheus"/><g id="prometheus-VictoriaMetrics"/>
+  <g id="victoriametrics-Prometheus"/><g id="victoriametrics-VictoriaMetrics"/>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9aa4b2"/></marker></defs>
+  <style>
+    .box{fill:#22262e;stroke:#5b6472;stroke-width:1.5}
+    .asapdb{stroke:#338ced;stroke-width:2.5}
+    .compared{stroke:#e76624;stroke-width:2.5}
+    .t{fill:#f2f4f7;font-size:17px;font-weight:600;text-anchor:middle}
+    .s{fill:#c3cad5;font-size:14px;text-anchor:middle}
+    .n{font-size:15px}
+    .e{stroke:#9aa4b2;stroke-width:1.6;fill:none;marker-end:url(#a)}
+    .vm, .behind-p, .behind-vm, .drop-in{display:none}
+    [id$="-VictoriaMetrics"]:target ~ .vm, [id^="prometheus-"]:target ~ .behind-p,
+    [id^="victoriametrics-"]:target ~ .behind-vm, [id^="prometheus-"]:target ~ .drop-in,
+    [id^="victoriametrics-"]:target ~ .drop-in{display:inline}
+    [id$="-VictoriaMetrics"]:target ~ .p, [id^="prometheus-"]:target ~ .standalone,
+    [id^="victoriametrics-"]:target ~ .standalone{display:none}
+  </style>
+  <rect x="1" y="1" width="708" height="328" rx="10" fill="#15181d" stroke="#3a414c"/>
+
+  <rect class="box" x="14" y="38" width="120" height="58" rx="8"/>
+  <text class="t" x="74" y="62">Generator</text><text class="s" x="74" y="82">same data</text>
+  <rect class="box" x="14" y="222" width="120" height="58" rx="8"/>
+  <text class="t" x="74" y="246">Generator</text><text class="s" x="74" y="266">same data</text>
+
+  <rect class="box asapdb" x="208" y="38" width="130" height="58" rx="8"/>
+  <text class="t" x="273" y="62">AsapDB</text><text class="s" x="273" y="82">port 8088</text>
+  <rect class="box compared" x="208" y="222" width="130" height="58" rx="8"/>
+  <text class="t p" x="273" y="246">Prometheus</text><text class="t vm n" x="273" y="246">VictoriaMetrics</text>
+  <text class="s" x="273" y="266">port 9091</text>
+
+  <rect class="box" x="384" y="114" width="134" height="90" rx="8"/>
+  <text class="t" x="451" y="141">Comparison</text><text class="s" x="451" y="163">asks both,</text>
+  <text class="s" x="451" y="181">compares results</text>
+  <rect class="box" x="560" y="130" width="118" height="58" rx="8"/>
+  <text class="t" x="619" y="154">Monitoring</text><text class="s" x="619" y="174">keeps results</text>
+  <rect class="box" x="560" y="38" width="118" height="58" rx="8"/>
+  <text class="t" x="619" y="62">Grafana</text><text class="s" x="619" y="82">port 3000</text>
+
+  <path class="e" d="M134 251H205"/><text class="s" x="170" y="243">samples</text>
+  <path class="e" marker-start="url(#a)" d="M341 78H430V111"/><text class="s" x="384" y="70">queries</text>
+  <path class="e" marker-start="url(#a)" d="M341 240H430V207"/><text class="s" x="384" y="232">queries</text>
+  <path class="e" marker-start="url(#a)" d="M341 50H557"/><text class="s" x="484" y="65">shown query</text>
+  <path class="e" marker-start="url(#a)" d="M341 274H695V67H681"/><text class="s" x="480" y="290">shown query</text>
+  <path class="e" d="M518 168H557"/>
+  <path class="e" d="M619 130V99"/>
+  <path class="e" d="M290 38V20H539V148H557"/><text class="s" x="410" y="36">CPU, memory</text>
+  <path class="e" d="M338 264H619V191"/><text class="s" x="480" y="256">CPU, memory</text>
+
+  <g class="standalone">
+    <path class="e" d="M134 67H205"/><text class="s" x="170" y="59">samples</text>
+  </g>
+  <g class="behind-vm">
+    <path class="e" d="M134 67H205"/><text class="s" x="170" y="59">samples</text>
+    <path class="e" d="M273 96V131"/><text class="s" x="308" y="118">samples</text>
+  </g>
+  <g class="behind-p">
+    <path class="e" d="M134 58H205" stroke-dasharray="4 3"/><text class="s" x="170" y="50">at start</text>
+    <path class="e" d="M134 84H160V163H205"/>
+    <text class="s" x="150" y="182">samples</text>
+    <path class="e" d="M273 134V99"/><text class="s" x="308" y="118">samples</text>
+  </g>
+  <g class="drop-in"><rect class="box asapdb" x="208" y="134" width="130" height="58" rx="8" style="stroke-dasharray:5 3"/></g>
+  <text class="t behind-p" x="273" y="158">Prometheus</text>
+  <text class="t behind-vm n" x="273" y="158">VictoriaMetrics</text>
+  <text class="s drop-in" x="273" y="178">behind AsapDB</text>
+
+  <text class="s standalone" x="345" y="312">Each box is a container. All run on one machine.</text>
+  <text class="s drop-in" x="345" y="312">Each box is a container. AsapDB's cost includes the database behind it.</text>
+</svg>

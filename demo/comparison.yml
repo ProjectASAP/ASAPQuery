@@ -1,0 +1,136 @@
+# What the demo adds to deployment/: sample data, the compared system with the same
+# sample data, the program that compares both, and its page in Grafana.
+#
+# restart: on-failure, here and below: unlike a deployment, the demo does not start by
+# itself after a reboot, where it would go on writing samples to disk.
+services:
+  asapdb:
+    restart: on-failure
+    # Without --config, so that no `existing_database` from your own settings can
+    # receive the sample data. Two settings differ from the defaults:
+    # - allowed_lateness_ms, 15 s by default: like the compared systems, AsapDB waits
+    #   for no late samples.
+    # - extra_retention_ms, 60 s by default: less memory for raw samples. The demo's
+    #   queries ask for a time only 7 s ago, so they do not need older ones.
+    entrypoint:
+      - asapdb
+      - serve
+      - --workload=/workload.json
+      - --set=ingest.allowed_lateness_ms=0
+      - --set=storage.extra_retention_ms=12000
+      - --data-dir=/data
+    # The same limits for both systems; 0 is no limit.
+    cpus: "${CPUS:-0}"
+    mem_limit: "${MEMORY:-0}"
+
+  compared:
+    extends: {file: ../demo/systems.yml, service: "${COMPARED_SYSTEM:-prometheus}"}
+    restart: on-failure
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:9091:9090"]
+    cpus: "${CPUS:-0}"
+    mem_limit: "${MEMORY:-0}"
+    logging: &logging {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+    healthcheck: {interval: 5s, start_period: 1m, start_interval: 1s}
+
+  # Samples for the workload's queries: first those of the last BACKFILL_SECONDS, then
+  # in real time. Each system gets its own, with the same values.
+  sample-data: &sample-data
+    build:
+      context: https://github.com/ProjectASAP/ASAPBench.git#8f7334dbc72da8abf95c8ddb607037add1f01ea6
+      dockerfile: aqpbm-datagen/Dockerfile
+    image: asapdb-demo-sample-data
+    restart: on-failure
+    command: [--workload=/workload.json, "--url=http://asapdb:8088/api/v1/write", "--backfill-seconds=${BACKFILL_SECONDS}", --backfill-done-file=/tmp/backfill-done]
+    volumes:
+      - &workload
+        type: bind
+        source: ${WORKLOAD}
+        target: /workload.json
+        read_only: true
+        bind: {create_host_path: false}
+    # Healthy once the samples of the past are sent.
+    healthcheck:
+      test: [CMD, test, -e, /tmp/backfill-done]
+      interval: 5s
+      start_period: 15m
+      start_interval: 1s
+    depends_on:
+      asapdb: {condition: service_healthy}
+    logging: *logging
+  compared-data:
+    <<: *sample-data
+    image: asapdb-demo-compared-data  # two parallel builds cannot write one image name
+    command: [--workload=/workload.json, "--url=http://compared:9090/api/v1/write", "--backfill-seconds=${BACKFILL_SECONDS}", --backfill-done-file=/tmp/backfill-done]
+    depends_on:
+      compared: {condition: service_healthy}
+
+  comparison:
+    build: https://github.com/ProjectASAP/ASAPBench.git#8f7334dbc72da8abf95c8ddb607037add1f01ea6:tools/live-comparison
+    restart: on-failure
+    init: true  # without it, the program ignores the signal to stop
+    environment:
+      ASAPDB_URL: http://asapdb:8088
+      COMPARED_URL: http://compared:9090
+      COMPARED_NAME: ${COMPARED_SYSTEM:-prometheus}
+      # How old the time is that each query asks for. A busy VictoriaMetrics makes its
+      # newest samples visible to queries up to 7 s late. The same as `timeShift` in
+      # comparison.json.
+      DELAY_S: 7
+    volumes:
+      - *workload
+      # To measure the size of each system's data.
+      - asapdb:/disk/asapdb:ro
+      - compared-${COMPARED_SYSTEM:-prometheus}:/disk/compared:ro
+    depends_on:
+      sample-data: {condition: service_healthy}
+      compared-data: {condition: service_healthy}
+      grafana: {condition: service_healthy}  # so that the page opens when `up` returns
+    logging: *logging
+
+  monitoring:
+    restart: on-failure
+    configs: [{source: comparison-scrape, target: /etc/prometheus/scrape.d/comparison.yml}]
+
+  grafana:
+    restart: on-failure
+    environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/demo/comparison.json
+    configs:
+      - {source: compared-datasource, target: /etc/grafana/provisioning/datasources/compared.yml}
+    volumes:
+      # Grafana's own database in memory: creating it on a slow disk takes half a minute.
+      - {type: tmpfs, target: /var/lib/grafana}
+      - ../demo/comparison.json:/etc/demo/comparison.json:ro
+      - ../demo/architecture.svg:/usr/share/grafana/public/img/demo-architecture.svg:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      start_period: 2m
+      start_interval: 1s
+
+configs:
+  comparison-scrape:
+    content: |
+      scrape_configs:
+        # Often, so that a result shows on the page when it arrives.
+        - job_name: comparison
+          scrape_interval: 1s
+          static_configs: [{targets: ["comparison:9100"]}]
+        - job_name: compared
+          static_configs: [{targets: ["compared:9090"]}]
+  # For the page's query results, which Grafana asks both systems for.
+  compared-datasource:
+    content: |
+      apiVersion: 1
+      datasources:
+        - {name: "Compared system (${COMPARED_SYSTEM:-prometheus})", uid: compared, type: prometheus, url: "http://compared:9090"}
+  # Only the page of the comparison, not that of deployment/, which shows AsapDB alone.
+  grafana-dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - {name: demo, type: file, options: {path: /etc/demo}}
+
+volumes:
+  compared-prometheus:
+  compared-victoriametrics:
