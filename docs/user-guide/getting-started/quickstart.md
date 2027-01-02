@@ -46,11 +46,8 @@ quantile by (region) (0.99, sensor_reading)
 ```
 
 1. **Watch the query results refresh.** Every 30 seconds, the dashboard sends the selected
-   query to both systems. AsapDB's bars appear first. The gap grows to several seconds
+   query to both systems. AsapDB's bars update first. The gap grows to several seconds
    during the first 10 minutes, as Prometheus' latency increases.
-
-   **[Insert screenshot: the query results, with AsapDB's bars loaded before Prometheus']**
-
 2. **Select another percentile** under **Query** at the top of the page. AsapDB answers all
    four from the same summary.
 3. **After about 10 minutes, compare the graphs.** Prometheus' latency is stable by then.
