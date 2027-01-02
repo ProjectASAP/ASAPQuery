@@ -63,9 +63,8 @@ docker compose -f demo/standalone.yml up -d
 ```
 
 Then open [http://localhost:3000](http://localhost:3000). The
-[Quickstart](docs/user-guide/getting-started/quickstart.md) explains what you see
-and how to stop the demo. Stop it within 90 minutes: Prometheus writes about 13 GB
-of data per hour.
+[Quickstart](docs/user-guide/getting-started/quickstart.md) shows how AsapDB
+answers queries much faster than Prometheus with 10x lower CPU cost.
 
 To install AsapDB without the demo, see
 [Installation](docs/user-guide/getting-started/installation.md).
