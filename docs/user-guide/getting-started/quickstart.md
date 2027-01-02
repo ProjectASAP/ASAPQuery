@@ -69,9 +69,9 @@ The following results were measured on a server with 56 hardware threads:
 | CPU usage, in cores | 0.95 | 7.1 |
 
 Results vary with your hardware. On a slower machine, AsapDB can also need more
-than one second for a query. The
-[demo's README](https://github.com/ProjectASAP/AsapDB/blob/main/demo/README.md) describes
-how each value is measured.
+than one second for a query. To use fewer sensors, or to limit the CPU and memory of each
+system, see the settings at the top of
+[`demo/standalone.yml`](https://github.com/ProjectASAP/AsapDB/blob/main/demo/standalone.yml).
 
 ## How AsapDB reduces query cost
 
