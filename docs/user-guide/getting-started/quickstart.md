@@ -115,7 +115,9 @@ curl -sG http://localhost:9091/api/v1/query -o /dev/null -w '%{time_total} s\n' 
   --data-urlencode 'query=quantile by (region) (0.99, sensor_reading)'
 ```
 
-To list the queries in the workload, run `docker exec asapdb asapdb status`.
+AsapDB answers the queries in the workload. To run another query, add it to the workload
+file and restart the demo. To list the queries in the workload, run
+`docker exec asapdb asapdb status`.
 
 ## Stop the demo
 
