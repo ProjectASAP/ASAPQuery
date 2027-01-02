@@ -19,7 +19,7 @@ sample data ingest ──> Prometheus <──┘
 ## Prerequisites
 
 - Docker with Docker Compose
-- 4 CPU cores and 30 GB of free disk space
+- 4 CPU cores with 8 threads, and 30 GB of free disk space
 - Available ports: 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus)
 
 ## Start the demo
