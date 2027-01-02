@@ -9,9 +9,9 @@ and the same queries, and a Grafana dashboard compares their results, resource u
 latency and accuracy.
 
 ```text
-sample data ──> AsapDB     <──┐
+sample data ingest ──> AsapDB     <──┐
                               ├── the same queries, at the same time
-sample data ──> Prometheus <──┘
+sample data ingest ──> Prometheus <──┘
 ```
 
 **[Insert screenshot: the dashboard after about 10 minutes]**
