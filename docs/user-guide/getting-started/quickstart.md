@@ -56,7 +56,7 @@ For example, the following PromQL query computes the 99th percentile for each re
 quantile by (region) (0.99, sensor_reading)
 ```
 
-1. **Watch the results refresh.** Every 30 seconds, Grafana sends the selected
+1. **Watch the results refresh.** Every 5 seconds, Grafana sends the selected
    query to both systems and displays their results side by side. You should see
    AsapDB's query results update first. As Prometheus' query latency increases, the gap grows to several seconds.
 2. **Select another percentile.** Use the **Query** dropdown at the top of the
