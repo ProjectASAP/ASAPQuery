@@ -34,6 +34,7 @@ mod selectable;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+use asap_cost::plan::kept_results::answer_cache_cost_per_second;
 use asap_cost::{
     request_overhead_cost_per_second, ClusterObjective, CostInputs, CostModel, LatencyCalibration,
     ResourceUnitCost,
@@ -165,12 +166,15 @@ pub fn select_plan(
         .collect();
     let mut selectable =
         SelectableExecutions::new(physical, entries, &outputs, final_results_cache);
-    let request_overhead_cost_per_second = request_overhead_cost_per_second(entries, cost_inputs)
-        .map_err(|error| ErrorSelectingPlan::Cost {
-        candidate: "every plan (the request overhead)".into(),
-        node: 0,
-        error,
-    })?;
+    // What every plan pays, whichever nodes it has: no term of the MILP.
+    let fixed_cost_per_second =
+        request_overhead_cost_per_second(entries, cost_inputs).map_err(|error| {
+            ErrorSelectingPlan::Cost {
+                candidate: "every plan (the request overhead)".into(),
+                node: 0,
+                error,
+            }
+        })? + answer_cache_cost_per_second(cost_inputs);
     let costs = execution_costs(
         physical,
         &selectable,
@@ -421,7 +425,7 @@ pub fn select_plan(
             .collect::<Vec<_>>(),
     ) {
         if let Some(optimum) = solved.milp_optimum_per_second {
-            let optimum = optimum + request_overhead_cost_per_second;
+            let optimum = optimum + fixed_cost_per_second;
             let plan_cost = cost.cost_per_second.unwrap_or(f64::NAN);
             assert!(
                 (optimum - plan_cost).abs() <= 1e-6 * plan_cost.abs().max(1e-9),
@@ -483,9 +487,9 @@ pub fn select_plan(
                 },
             })
             .collect(),
-        selected_plan_cost_per_second: cluster_limits.is_none().then_some(
-            solved.cost_per_second_without_request_overhead + request_overhead_cost_per_second,
-        ),
+        selected_plan_cost_per_second: cluster_limits
+            .is_none()
+            .then_some(solved.cost_per_second_without_fixed_cost + fixed_cost_per_second),
         milp_variable_count: solved.variable_count,
         milp_constraint_count: solved.constraint_count,
         milp_construction_ms: solved.construction_ms,
@@ -496,10 +500,10 @@ pub fn select_plan(
         milp_root_lp_mean_latency_ms: root_lp,
         milp_upper_bound_cost_per_second: solved
             .upper_bound_per_second
-            .map(|bound| bound + request_overhead_cost_per_second),
+            .map(|bound| bound + fixed_cost_per_second),
         milp_lp_bound_cost_per_second: solved
             .lp_bound_per_second
-            .map(|bound| bound + request_overhead_cost_per_second),
+            .map(|bound| bound + fixed_cost_per_second),
         optimality_gap,
         executions_pruned_by_latency_bound: pruned_by_latency_bound,
     };

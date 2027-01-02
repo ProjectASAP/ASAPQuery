@@ -395,10 +395,10 @@ pub(crate) fn dominated_theta_families(
 /// Per execution, whether some term of the objective (cost model 1's, or
 /// one of `quantities`) charges it together with other executions, so its
 /// own cost and its edges' do not say what it adds: $h_v$, raw data kept,
-/// columns it builds, bytes it keeps in a bounded result cache or an
-/// answer cache, or a read (as the store read or as the consumer of the
-/// reading edge) of a store without $h_v$, of a resident window under the
-/// window cache, or charged once per source.
+/// columns it builds, bytes it keeps in a bounded result cache, or a read
+/// (as the store read or as the consumer of the reading edge) of a store
+/// without $h_v$, of a resident window under the window cache, or charged
+/// once per source.
 ///
 /// Example: under a result cache bounded at 0 bytes, a build keeping 1
 /// byte, charged 1 per byte, costs 1 in `per_execution` but adds 0 to the
@@ -423,11 +423,13 @@ fn charged_with_others(inputs: &SelectionInputs<'_>, quantities: &[&ExecutionCos
         }
         for (index, execution) in executions.iter().enumerate() {
             let v = execution.candidate;
-            let keeps = |bytes: &[f64]| bytes.get(index).is_some_and(|&bytes| bytes > 0.0);
             charged[index] |= costs.retention_cost_per_retained_second.contains_key(&v)
                 || costs.raw_data_source.contains_key(&v)
-                || (results_bounded && keeps(&costs.kept_result_bytes_per_execution))
-                || (inputs.answer_cache.is_some() && keeps(&costs.answer_bytes_per_execution));
+                || (results_bounded
+                    && costs
+                        .kept_result_bytes_per_execution
+                        .get(index)
+                        .is_some_and(|&bytes| bytes > 0.0));
         }
         for read in &costs.reads_of_stores_without_bound {
             mark_read(&mut charged, read.execution, read.reader);

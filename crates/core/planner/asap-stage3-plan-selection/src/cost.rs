@@ -10,8 +10,8 @@
 //! \rho_\kappa c_{\kappa,u,c,i} y_{\kappa,u,c,i} + \sum_v \pi_v h_v + \sum_s
 //! r_s,$$
 //!
-//! less the request overhead every plan pays (`crate::select_plan` adds
-//! it). Each candidate is costed as
+//! less the request overhead and the answer cache every plan pays
+//! (`crate::select_plan` adds them). Each candidate is costed as
 //! one plan node ([`candidate_node`],
 //! [`asap_cost::node_resource_usage_and_cost`]) over a baseline of each
 //! input: the most any producer it may read (on its admissible edges)
@@ -160,10 +160,6 @@ pub(crate) struct ExecutionCosts {
     /// `per_execution` already), by position in
     /// `SelectableExecutions::executions`; empty without them.
     pub(crate) kept_result_bytes_per_execution: Vec<f64>,
-    /// The bytes of each execution's output, its answer to a query output
-    /// it answers (`DataPlaneExecution::answer_cache`), by position; empty
-    /// without an answer cache.
-    pub(crate) answer_bytes_per_execution: Vec<f64>,
     /// The quantity of one byte kept in memory by the data plane's result
     /// and answer caches, and of a cached view's resident windows
     /// ([`Self::per_resident_window`]): the memory cost per byte-second
@@ -252,8 +248,8 @@ pub(crate) struct ChargedRead {
 /// A candidate costed at a rate (`execution_quantities`'s `cost_reading`;
 /// its `at_rate` per execution): its own quantity and a query-time scan's
 /// raw data kept apart ([`quantity_of`]), the executions per second it
-/// was costed at, and the bytes of results it keeps and of its output,
-/// which the result and answer caches hold.
+/// was costed at, and the bytes of results it keeps, which the result
+/// cache holds.
 struct QuantityAtRate {
     own: f64,
     raw_data: f64,
@@ -261,7 +257,6 @@ struct QuantityAtRate {
     columns: Option<(String, f64)>,
     per_second: f64,
     kept_result_bytes: f64,
-    output_bytes: f64,
 }
 
 /// The objective's coefficients of every execution and edge of
@@ -520,7 +515,6 @@ pub(crate) fn execution_quantities(
                     columns: columns_built(quantity, &usage, cost_inputs),
                     per_second,
                     kept_result_bytes: usage.kept_result_bytes,
-                    output_bytes: usage.output_facts.statistics.bytes as f64,
                 })
             })
         };
@@ -1106,7 +1100,6 @@ pub(crate) fn execution_quantities(
         resident_reads: Vec::new(),
         per_resident_window: BTreeMap::new(),
         kept_result_bytes_per_execution: Vec::new(),
-        answer_bytes_per_execution: Vec::new(),
         per_kept_byte: match quantity {
             Quantity::CostPerSecond => cost_inputs
                 .cost_model
@@ -1116,21 +1109,21 @@ pub(crate) fn execution_quantities(
             _ => None,
         },
     };
-    // With the data plane's result or answer cache, each execution's kept
-    // results and output at its rate and grid (`at_rate`).
-    let execution = &cost_inputs.data_plane_execution;
-    if execution.kept_query_time_results.is_some() || execution.answer_cache.is_some() {
-        (
-            costs.kept_result_bytes_per_execution,
-            costs.answer_bytes_per_execution,
-        ) = at_rate
+    // With the data plane's result cache, each execution's kept results at
+    // its rate and grid (`at_rate`).
+    if cost_inputs
+        .data_plane_execution
+        .kept_query_time_results
+        .is_some()
+    {
+        costs.kept_result_bytes_per_execution = at_rate
             .iter()
             .map(|at_rate| {
-                at_rate.as_ref().map_or((0.0, 0.0), |at_rate| {
-                    (at_rate.kept_result_bytes, at_rate.output_bytes)
-                })
+                at_rate
+                    .as_ref()
+                    .map_or(0.0, |at_rate| at_rate.kept_result_bytes)
             })
-            .unzip();
+            .collect();
     }
     costs.least_retention_ms_per_execution = least_retention_ms_per_execution(selectable, &costs);
     // Under a window cache, each cached view's resident windows, per read.

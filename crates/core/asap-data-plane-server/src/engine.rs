@@ -592,7 +592,6 @@ impl EngineOptions {
             query_time_results_max_bytes: self.query_time_results_max_bytes,
             result_cache: self.result_cache,
             result_cache_max_bytes: self.result_cache_max_bytes,
-            view_retention_margin_ms: self.ingestion.view_retention_margin_ms,
             has_existing_database,
             label_pushdown: self.label_pushdown,
         }

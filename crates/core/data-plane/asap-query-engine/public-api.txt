@@ -77,7 +77,6 @@ pub asap_query_engine::QueryOptions::query_time_results_max_bytes: usize
 pub asap_query_engine::QueryOptions::result_cache: bool
 pub asap_query_engine::QueryOptions::result_cache_max_bytes: usize
 pub asap_query_engine::QueryOptions::run_memory_limit_bytes: usize
-pub asap_query_engine::QueryOptions::view_retention_margin_ms: u64
 pub struct asap_query_engine::QueryRequest
 pub asap_query_engine::QueryRequest::eval: asap_query_engine::QueryEval
 pub asap_query_engine::QueryRequest::language: asap_types::workload::query::QueryLanguage

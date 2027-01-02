@@ -51,6 +51,11 @@ impl ReaderIntervals {
         }
     }
 
+    /// Whether query root `root` reads a materialized view.
+    pub(crate) fn reads_a_view(&self, root: PhysicalASAPNodeId) -> bool {
+        !self.views_read[&root].is_empty()
+    }
+
     /// Notes `root` evaluated at `time_ms` (an instant query's time, a
     /// range query's end). When that is after its newest evaluation, its
     /// interval becomes the gap between the two; when that changed its

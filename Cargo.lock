@@ -797,6 +797,7 @@ dependencies = [
 name = "asap-query-engine"
 version = "0.1.0"
 dependencies = [
+ "ahash",
  "anyhow",
  "asap-executor",
  "asap-installed-plan",

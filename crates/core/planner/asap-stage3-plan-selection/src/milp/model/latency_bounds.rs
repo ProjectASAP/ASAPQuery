@@ -240,7 +240,7 @@ impl LatencyModel<'_> {
     pub(super) fn feasible_cost_per_second(&self) -> Option<f64> {
         self.feasible
             .filter(|_| self.minimizes_cost())
-            .map(|plan| plan.cost_per_second_without_request_overhead)
+            .map(|plan| plan.cost_per_second_without_fixed_cost)
     }
 
     /// The most `limit`'s target may exceed it by, relative; `None`: no

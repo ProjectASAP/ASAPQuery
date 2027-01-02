@@ -36,9 +36,6 @@ pub struct QueryOptions {
     pub result_cache: bool,
     /// The most bytes of answers the result cache keeps.
     pub result_cache_max_bytes: usize,
-    /// How much longer than the plan's retention views are kept, which
-    /// bounds how far back the result cache keeps answers.
-    pub view_retention_margin_ms: u64,
     /// Another database answers what this engine does not. Without one, a
     /// plan with a query the engine cannot run is refused at install.
     pub has_existing_database: bool,
@@ -95,12 +92,9 @@ impl ExecutorQueryEngine {
             &plan.parallelism.query,
             limits,
             results,
-            options.result_cache.then(|| {
-                ResultCache::new(
-                    ResultCache::horizon_ms(&plan.plan.dag, options.view_retention_margin_ms),
-                    options.result_cache_max_bytes,
-                )
-            }),
+            options
+                .result_cache
+                .then(|| ResultCache::new(options.result_cache_max_bytes)),
         )?
         .with_label_pushdown(options.label_pushdown);
         tracing::info!(
@@ -281,7 +275,6 @@ mod tests {
             query_time_results_max_bytes: 1 << 20,
             result_cache: true,
             result_cache_max_bytes: 1 << 20,
-            view_retention_margin_ms: 60_000,
             has_existing_database: true,
             label_pushdown: true,
         };
@@ -365,7 +358,6 @@ mod tests {
             query_time_results_max_bytes: 1 << 20,
             result_cache: false,
             result_cache_max_bytes: 0,
-            view_retention_margin_ms: 0,
             has_existing_database: true,
             label_pushdown: true,
         };

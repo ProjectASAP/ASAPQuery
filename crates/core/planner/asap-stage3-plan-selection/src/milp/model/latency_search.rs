@@ -163,7 +163,7 @@ enum Broken {
 struct KeptPlan {
     solved: SolvedSelection,
     latency: PlanLatency,
-    /// Its cost per second, less the request overhead.
+    /// Its cost per second, less the fixed cost every plan pays.
     cost: f64,
 }
 
@@ -220,7 +220,7 @@ impl<'a> Search<'a> {
             &solved,
         );
         self.kept.push(KeptPlan {
-            cost: solved.cost_per_second_without_request_overhead,
+            cost: solved.cost_per_second_without_fixed_cost,
             solved,
             latency,
         });

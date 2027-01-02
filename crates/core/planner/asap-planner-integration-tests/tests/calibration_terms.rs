@@ -498,13 +498,11 @@ async fn c11_a_window_cache_keeps_only_recently_read_windows_in_memory() {
     );
 }
 
-/// C12. With an answer cache kept 1 min beyond the plan's longest
-/// retention, `max_over_time(m[5m])` every 10 s keeps an answer per
-/// evaluation time within that horizon: 300 s of retention and 60 s of
-/// margin keep 37, 120 s of margin 43; the memory per answer is what the
-/// six more cost, and 37 of them are the first margin's memory.
+/// C12. An answer's age never drops it, so an answer cache fills up to its
+/// bound: it adds 256 MiB to the memory of the plan of `max_over_time(m[5m])`
+/// every 10 s.
 #[tokio::test]
-async fn c12_an_answer_cache_keeps_an_answer_per_evaluation_time() {
+async fn c12_an_answer_cache_takes_its_whole_bound() {
     let workload = max_chain_workload(1000);
     let memory = |data_plane_execution: Value| {
         let workload = workload.clone();
@@ -525,11 +523,8 @@ async fn c12_an_answer_cache_keeps_an_answer_per_evaluation_time() {
         }
     };
     let without = memory(json!({})).await;
-    let one_minute = memory(json!({"answer_cache": {"retention_margin_ms": 60_000}})).await;
-    let two_minutes = memory(json!({"answer_cache": {"retention_margin_ms": 120_000}})).await;
-    let per_answer = (two_minutes - one_minute) / 6.0;
-    assert!(per_answer > 0.0, "{without} {one_minute} {two_minutes}");
-    assert_close("37 answers", one_minute - without, 37.0 * per_answer);
+    let with = memory(json!({"answer_cache": {"max_bytes": 268_435_456}})).await;
+    assert_close("256 MiB of answers", with - without, 268_435_456.0);
 }
 
 /// C13. A 1 h range at 15 s steps (241 steps) requested every 15 s: with
@@ -562,7 +557,7 @@ async fn c13_a_range_request_computes_only_its_new_steps_with_an_answer_cache() 
         }
     };
     let without = query_ms(json!({})).await;
-    let with = query_ms(json!({"answer_cache": {"retention_margin_ms": 60_000}})).await;
+    let with = query_ms(json!({"answer_cache": {"max_bytes": 268_435_456}})).await;
     assert_close("241 steps to 1", without / with, 241.0);
 }
 
@@ -598,7 +593,7 @@ async fn c14_a_range_request_reuses_the_steps_of_the_request_a_whole_number_of_s
         }
     };
     let without = query_ms(json!({})).await;
-    let with = query_ms(json!({"answer_cache": {"retention_margin_ms": 60_000}})).await;
+    let with = query_ms(json!({"answer_cache": {"max_bytes": 268_435_456}})).await;
     assert_close("241 steps to 4", without / with, 241.0 / 4.0);
 }
 

@@ -581,10 +581,7 @@ fn a_query_time_node_runs_at_the_steps_a_request_computes() {
         span_ms: 3_600_000,
     };
     let entries = entries(&[fixed(20_000, 0)], Some(range));
-    let answers = Some(crate::AnswerCache {
-        retention_margin_ms: 60_000,
-        max_bytes: None,
-    });
+    let answers = Some(crate::AnswerCache { max_bytes: 1 << 28 });
     let one_evaluation = Lifetime::OneEvaluation(asap_types::plan::StorageMedium::Memory);
     let across = Lifetime::AcrossEvaluations(asap_types::plan::StorageMedium::Memory);
     let rate = |lifetime, answer_cache| {

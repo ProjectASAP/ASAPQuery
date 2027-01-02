@@ -154,7 +154,8 @@ pub(super) fn freshness_big_m(
 /// and edge's share times its variable, each cost per retained second
 /// times $h_v$,
 /// and per source the most raw data a selected scan keeps (a variable at
-/// least each, added to `problem` with its rows).
+/// least each, added to `problem` with its rows), and the answer cache's
+/// bound, full under every plan.
 pub(super) fn quantity_expression(
     inputs: &ClusterInputs<'_>,
     costs: &ExecutionCosts,
@@ -164,7 +165,11 @@ pub(super) fn quantity_expression(
     rows: &mut Vec<Constraint>,
 ) -> Expression {
     let selectable = inputs.selection.selectable;
-    let mut expression = Expression::default();
+    let answer_cache_bytes = inputs
+        .selection
+        .answer_cache
+        .map_or(0.0, |answers| answers.max_bytes as f64);
+    let mut expression = Expression::from(costs.per_kept_byte.unwrap_or(0.0) * answer_cache_bytes);
     // Per source, the most raw data a selected scan keeps.
     let mut once_per_source: BTreeMap<OncePerSource, Variable> = BTreeMap::new();
     let (terms, raw_data_rows) = selection_cost_terms(costs, variables, kept, |charge| {
@@ -181,18 +186,9 @@ pub(super) fn quantity_expression(
     for r in once_per_source.into_values() {
         expression += r;
     }
-    for (per_unit, variable) in kept_result_terms(
-        &inputs.selection,
-        costs,
-        &KeptResultVariables {
-            x: &variables.x,
-            z: &variables.z,
-            h: &variables.h,
-        },
-        kept,
-        problem,
-        rows,
-    ) {
+    for (per_unit, variable) in
+        kept_result_terms(&inputs.selection, costs, &variables.x, kept, problem, rows)
+    {
         expression += per_unit * variable;
     }
     for (cost_of_most_windows, share) in

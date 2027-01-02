@@ -357,17 +357,13 @@ pub struct KeptQueryTimeResults {
 
 /// Answers kept per query and evaluation time
 /// (`docs/design/planner/proposals/cost-terms-from-calibration.md`, section
-/// 2). In JSON `{"retention_margin_ms": 60000}`, with `max_bytes` optional.
+/// 2). In JSON `{"max_bytes": 268435456}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerCache {
-    /// How far beyond the plan's longest retention an answer is kept, in
-    /// ms: answers are kept as far back as the plan's evaluations read,
-    /// plus this.
-    pub retention_margin_ms: u64,
-    /// The most bytes of answers kept; `None` (default): no bound.
-    #[serde(default)]
-    pub max_bytes: Option<u64>,
+    /// The most bytes of answers kept. An answer's age never drops it, so
+    /// over time the cache fills up to this under every plan.
+    pub max_bytes: u64,
 }
 
 /// A cache of decoded view windows over the files every window of a view
