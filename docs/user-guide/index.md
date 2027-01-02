@@ -19,7 +19,6 @@ Using AsapDB takes four steps:
 
 - [Quickstart](getting-started/quickstart.md): compare AsapDB with Prometheus on your machine, with one command.
 - [Installation](getting-started/installation.md): build from source or with Docker.
-- [Drop-in quickstart](getting-started/drop-in-quickstart.md): AsapDB in front of Prometheus.
 - [Two ways to run AsapDB](two-ways-to-run.md): standalone or drop-in.
 - Core concepts: [workload](concepts/workload.md), [plan and summaries](concepts/plan-and-summaries.md), [accuracy targets](concepts/accuracy-targets.md), [cost](concepts/cost.md), and the [glossary](concepts/glossary.md).
 - Write your workload: [writing a workload](workload/writing-a-workload.md), [limits in v1](workload/v1-limits.md).

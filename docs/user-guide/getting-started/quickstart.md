@@ -1,4 +1,4 @@
-# Quickstart: compare AsapDB with Prometheus
+# Quickstart: Run and compare AsapDB's performance against Prometheus
 
 AsapDB is designed to share computation across queries, and answers queries with low
 latency and resource usage. You can define the queries in advance, such as those behind a
@@ -13,6 +13,8 @@ sample data ──> AsapDB     <──┐
                               ├── the same queries, at the same time
 sample data ──> Prometheus <──┘
 ```
+
+**[Insert screenshot: the dashboard after about 10 minutes]**
 
 ## Prerequisites
 
@@ -31,7 +33,7 @@ docker compose -f demo/standalone.yml up -d --build
 The first run compiles AsapDB and the demo's tools, which takes 10 to 15 minutes on a large
 server and can take longer on a laptop. Subsequent runs start in less than a minute.
 
-## View the dashboard
+## See AsapDB's benefits
 
 When the command completes, open <http://localhost:3000>.
 
@@ -43,15 +45,24 @@ percentile of the readings in each region. For example:
 quantile by (region) (0.99, sensor_reading)
 ```
 
-The dashboard includes these panels:
+1. **Watch the query results refresh.** Every 10 seconds, the dashboard sends the selected
+   query to both systems. AsapDB's bars appear first. The gap grows to several seconds
+   during the first 10 minutes, as Prometheus' latency increases.
 
-| Panel | What it shows |
-|---|---|
-| **Query results** | The current results of both systems for the selected query. They should be nearly identical. |
-| **Latency, p50** | The median time to complete a query. Prometheus' latency increases for up to 10 minutes after startup before it stabilizes. |
-| **Queries not finished within the refresh interval** | The share of queries without a result before the next refresh. It includes queries that were skipped because the previous one was still running. |
-| **CPU cores** | The CPU usage of each system for the same workload. |
-| **Accuracy** | How close AsapDB's results are to those of Prometheus. This workload allows an error of up to 1%. |
+   **[Insert screenshot: the query results, with AsapDB's bars loaded before Prometheus']**
+
+2. **Select another percentile** under **Query** at the top of the page. AsapDB answers all
+   four from the same summary.
+3. **After about 10 minutes, compare the graphs.** Prometheus' latency is stable by then.
+   - **Latency, p50**: the median time to complete a query.
+   - **CPU cores**: the CPU usage of each system for the same workload.
+   - **Accuracy**: how close AsapDB's results are to those of Prometheus. This workload
+     allows an error of up to 1%.
+
+   **[Insert screenshot: the latency, CPU and accuracy graphs]**
+
+The bars of the two systems can differ by more than 1%, because the two queries can read
+slightly different moments. **Accuracy** compares results for the same moment.
 
 The following results were measured on a server with 56 hardware threads:
 
@@ -92,6 +103,19 @@ region     time            value
 region_0   1798839237.673  295.9947374692692
 region_1   1798839237.673  159.19327143165123
 ...
+```
+
+To compare the latency yourself, send the same query to each system and print how long it
+takes:
+
+```sh
+# AsapDB
+curl -sG http://localhost:8088/api/v1/query -o /dev/null -w '%{time_total} s\n' \
+  --data-urlencode 'query=quantile by (region) (0.99, sensor_reading)'
+
+# Prometheus
+curl -sG http://localhost:9091/api/v1/query -o /dev/null -w '%{time_total} s\n' \
+  --data-urlencode 'query=quantile by (region) (0.99, sensor_reading)'
 ```
 
 To list the queries in the workload, run `docker exec asapdb asapdb status`.
