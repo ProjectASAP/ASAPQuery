@@ -76,18 +76,15 @@ workload.
 
 ```mermaid
 flowchart LR
-    W["Your workload<br/>queries + accuracy"] --> P[Query planner]
+    W["Workload queries and<br/>accuracy requirement"] --> P[Query planner]
     P -->|Selects optimal plan| S[("Data summary store")]
     D[New data] -->|Inserts and updates incrementally| S
     Q[Query] --> S
     S --> R[Fast answer]
-    subgraph Legend[" "]
-        direction LR
-        L1["━▶ Planning"] ~~~ L2["━▶ New data"] ~~~ L3["━▶ Queries"]
-    end
+    L0[ ] ~~~ L1["━▶ Planning"] ~~~ L2["━▶ New data"] ~~~ L3["━▶ Queries"]
     style P fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
     style S fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
-    style Legend fill:none,stroke:none
+    style L0 fill:none,stroke:none
     style L1 fill:none,stroke:none,color:#6b7280
     style L2 fill:none,stroke:none,color:#1d9bf0
     style L3 fill:none,stroke:none,color:#9333ea
