@@ -9,8 +9,10 @@ on:
 permissions:
   contents: read
 
+# A push to a PR cancels the PR's earlier run. Each push to main has a group of its
+# own, so a merge does not cancel the run that shows whether the last one broke main.
 concurrency:
-  group: mvp-ci-${{ github.workflow }}-${{ github.ref }}
+  group: mvp-ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 # The planner library (crates/core/planner/) and the data plane are tested in
@@ -333,3 +335,20 @@ jobs:
           name: sketch-plan-snapshots
           path: target/tmp/corpus_snapshots/sketch_plans/
           if-no-files-found: ignore
+
+  # One message per failed run on main; PR failures show on the PR.
+  notify-slack:
+    name: Notify Slack
+    needs: [backend, planner-lint, planner-test, planner-standalone, sketch-plan-snapshots]
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify Slack
+        run: |
+          curl -sSf -X POST -H "Content-type: application/json" \
+            -d "{\"text\":\"${SLACK_MENTIONS} ❌ ${GITHUB_REPOSITORY} ${GITHUB_WORKFLOW} failed on main: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+            "$SLACK_WEBHOOK_URL"
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_MENTIONS: ${{ secrets.SLACK_MENTIONS }}

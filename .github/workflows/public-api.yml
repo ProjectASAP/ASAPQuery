@@ -14,8 +14,10 @@ on:
 permissions:
   contents: read
 
+# A push to a PR cancels the PR's earlier run. Each push to main has a group of its
+# own, so a merge does not cancel the run that shows whether the last one broke main.
 concurrency:
-  group: public-api-${{ github.ref }}
+  group: public-api-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -41,3 +43,14 @@ jobs:
 
       - name: Check public API snapshots
         run: scripts/public-api.sh
+
+      # PR failures show on the PR.
+      - name: Notify Slack
+        if: failure() && github.event_name == 'push'
+        run: |
+          curl -sSf -X POST -H "Content-type: application/json" \
+            -d "{\"text\":\"${SLACK_MENTIONS} ❌ ${GITHUB_REPOSITORY} ${GITHUB_WORKFLOW} failed on main: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+            "$SLACK_WEBHOOK_URL"
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_MENTIONS: ${{ secrets.SLACK_MENTIONS }}
