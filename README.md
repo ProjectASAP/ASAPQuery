@@ -78,7 +78,7 @@ workload.
 flowchart LR
     W["Your workload<br/>queries + accuracy"] --> P[Query planner]
     P -->|Selects optimal plan| S[("Data summaries")]
-    D[New data] -->|Updates incrementally| S
+    D[New data] -->|Inserts and updates incrementally| S
     Q[Query] --> S
     S --> R[Fast answer]
     subgraph Legend[" "]
