@@ -10,7 +10,7 @@ latency and accuracy.
 
 ```text
 sample data ingest ──> AsapDB     <──┐
-                              ├── the same queries, at the same time
+                                     ├── the same queries, at the same time
 sample data ingest ──> Prometheus <──┘
 ```
 
