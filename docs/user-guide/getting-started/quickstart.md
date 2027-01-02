@@ -53,15 +53,15 @@ The dashboard includes these panels:
 | **CPU cores** | The CPU usage of each system for the same workload. |
 | **Accuracy** | How close AsapDB's results are to those of Prometheus. This workload allows an error of up to 1%. |
 
-The following results were measured with 100,000 sensors on a server with 56 hardware
-threads:
+The following results were measured on a server with 56 hardware threads:
 
 | | AsapDB | Prometheus |
 |---|---|---|
-| Median query latency | 0.29 s | 3.18 s |
-| CPU usage, in cores | 0.48 | 5.4 |
+| Median query latency | 0.71 s | 6.91 s |
+| CPU usage, in cores | 0.95 | 7.1 |
 
-Results vary with your hardware. The
+Results vary with your hardware. On a slower machine, AsapDB's results can also arrive
+after the next refresh. The
 [demo's README](https://github.com/ProjectASAP/AsapDB/blob/main/demo/README.md) describes
 how each value is measured.
 
