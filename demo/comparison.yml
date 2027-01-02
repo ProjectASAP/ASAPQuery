@@ -5,6 +5,9 @@
 # itself after a reboot, where it would go on writing samples to disk.
 services:
   asapdb:
+    # Here and below: otherwise an image from an earlier download would run with a newer
+    # checkout. Without a network connection, `up` uses the image that is there.
+    pull_policy: always
     restart: on-failure
     # Without --config, so that no `existing_database` from your own settings can
     # receive the sample data. Two settings differ from the defaults:

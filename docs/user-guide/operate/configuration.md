@@ -220,10 +220,10 @@ WORKLOAD=/path/to/workload.json ASAPDB_CONFIG=/path/to/asapdb.yaml GRAFANA_PASSW
 
 After you change the settings or the workload file, run `docker restart asapdb`.
 
-Each `up` downloads the newest image of AsapDB's `main` branch. To update AsapDB, run
-`git pull` and then the `up` command again. To stay on one version, set `ASAPDB_TAG`. To
-build the image from your checkout instead, add `--build` to every `up`, and set
-`ASAPDB_COMMIT`.
+The first `up` downloads the image of AsapDB's `main` branch. Later, `up` keeps the version
+that you have. To update AsapDB, run `git pull`, and then the `up` command with
+`--pull always`. To build the image from your checkout instead, run `up` with `--build`, and
+set `ASAPDB_COMMIT`.
 
 For a database that you already run, write
 [`existing_database`](../../cli-reference/configuration.md#existing_database) in the
@@ -241,8 +241,8 @@ Docker Compose reads these environment variables:
 | `DATABASE` | `prometheus` | `drop-in.yml` only: `prometheus`, which keeps 15 days of data, or `victoriametrics`, which keeps 1 month. The files in `deployment/databases/` say how to change that. They set `existing_database` themselves and replace all of that group in your settings, also `timeout_seconds` and `write_queue_max_bytes`; to change those, add them in `deployment/databases/` |
 | `LISTEN_ADDRESS` | `127.0.0.1` | The host address of every port. With the default, only programs on the host can connect. Senders in containers or on other machines need `0.0.0.0`, and so does an existing Prometheus that sends AsapDB a copy from there. AsapDB asks for no password, so do this only on a network you trust |
 | `GRAFANA_PASSWORD` | `admin` | The password of Grafana's user `admin`, who can change everything. Set it before the first start; later, change it in Grafana. Anyone can view the dashboards without it |
-| `ASAPDB_TAG` | `main` | The tag of the image `ghcr.io/projectasap/asapdb`, for example a full git commit. [Releases](../../developer-guide/releases.md#docker-images) lists the tags |
-| `ASAPDB_COMMIT` | none | With `--build`: the git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
+| `ASAPDB_TAG` | `main` | The tag of the image `ghcr.io/projectasap/asapdb`, for example a full git commit. Not every commit has an image: if there is none, Compose builds your checkout under that tag. To see which version runs, use `docker exec asapdb asapdb --version` |
+| `ASAPDB_COMMIT` | none | For an image that Compose builds, with `--build` or because it cannot download one: the git commit of the build, shown by `asapdb --version`, with `-dirty` after it if there are uncommitted changes. Without it, the server plans again at every start |
 
 Set the same variables for every `up`, or write them in `deployment/.env`. When you change
 from one file or database to another, add `--remove-orphans`.

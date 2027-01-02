@@ -29,8 +29,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  # The licenses of the libraries in the executable ask for a copy of their text.
  && find LICENSE crates /usr/local/cargo/registry/src /usr/local/cargo/git/checkouts \
       /usr/local/rustup/toolchains/*/share/doc -type f \
-      \( -iname 'license*' -o -iname 'copying*' -o -iname 'copyright*' -o -iname 'notice*' \) -print0 \
-    | tar --null --files-from=- -czf /licenses.tar.gz
+      \( -iname 'license*' -o -iname 'copying*' -o -iname 'copyright*' -o -iname 'notice*' \) -print0 > /licenses \
+ && tar --null --files-from=/licenses -czf /licenses.tar.gz
 
 FROM debian:bookworm-20261104-slim
 LABEL org.opencontainers.image.source=https://github.com/ProjectASAP/AsapDB \
