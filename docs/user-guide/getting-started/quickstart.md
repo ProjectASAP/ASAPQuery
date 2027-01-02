@@ -2,7 +2,7 @@
 
 AsapDB is designed to share computation across queries, and answers queries with low
 latency and resource usage. You can define the queries in advance, such as those behind a
-dashboard, and AsapDB will plan the workloads for you. 
+dashboard, and AsapDB will plan the workloads for you.
 
 This quickstart runs AsapDB and Prometheus side by side. Both receive the same live data
 and the same queries, and a Grafana dashboard compares their results, resource usage,
@@ -17,7 +17,7 @@ sample data ──> Prometheus <──┘
 ## Prerequisites
 
 - Docker with Docker Compose
-- 4 CPU cores and 30 GB of free disk space, enough to run the demo for about 90 minutes
+- 4 CPU cores and 30 GB of free disk space
 - Available ports: 3000 (Grafana), 8088 (AsapDB) and 9091 (Prometheus)
 
 ## Start the demo
@@ -33,7 +33,7 @@ server and can take longer on a laptop. Subsequent runs start in less than a min
 
 ## View the dashboard
 
-When the command completes, open <http://localhost:3000>. No login is required.
+When the command completes, open <http://localhost:3000>.
 
 The sample data simulates 200,000 sensors, each reporting one reading per second. Every
 second, both systems receive four queries that compute the 99th, 95th, 90th and 50th
@@ -106,10 +106,3 @@ docker compose -p asapdb-demo down -v
 
 Stop the demo within about 90 minutes, or provide more disk space. Prometheus writes about
 13 GB per hour to disk.
-
-## Next steps
-
-- [Write a workload](../workload/writing-a-workload.md) for your own queries.
-- [Deploy AsapDB](../operate/configuration.md#docker) without the demo, and
-  [ingest your own data](../ingest-data.md).
-- [Install AsapDB](installation.md) from source, with Docker or Cargo.
