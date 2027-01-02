@@ -77,7 +77,7 @@ workload.
 ```mermaid
 flowchart LR
     W["Your workload<br/>queries + accuracy"] --> P[Query planner]
-    P -->|Selects optimal plan| S[("Data summaries")]
+    P -->|Selects optimal plan| S[("Data summary store")]
     D[New data] -->|Inserts and updates incrementally| S
     Q[Query] --> S
     S --> R[Fast answer]
