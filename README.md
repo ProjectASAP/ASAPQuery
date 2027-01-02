@@ -77,15 +77,18 @@ workload.
 ```mermaid
 flowchart LR
     W["Your workload<br/>queries + accuracy"] --> P[Query planner]
-    P -->|Selects, sizes, shares| S[("Data summaries")]
+    P -->|Chooses which summaries to keep| S[("Data summaries")]
     D[New data] -->|Updates incrementally| S
     Q[Query] --> S
     S --> R[Fast answer]
     style P fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
     style S fill:#4f2fd0,stroke:#4f2fd0,color:#ffffff
+    linkStyle 0,1 stroke:#6b7280,stroke-width:2px
     linkStyle 2 stroke:#1d9bf0,stroke-width:2px
     linkStyle 3,4 stroke:#9333ea,stroke-width:2px
 ```
+
+Gray arrows show planning, blue arrows show new data, and purple arrows show queries.
 
 1. **Specify your workload.** Provide the SQL or PromQL queries you want to
    accelerate and their accuracy requirements.
